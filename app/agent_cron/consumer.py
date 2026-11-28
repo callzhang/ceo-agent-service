@@ -19,7 +19,10 @@ from app.agent_cron.context import (
     validate_scheduled_execution_availability,
 )
 from app.agent_cron.models import ScheduledTaskRun
-from app.agent_cron.options import scheduled_route_order
+from app.agent_cron.options import (
+    ScheduledRuntimeTemporarilyUnavailableError,
+    scheduled_route_order,
+)
 from app.agent_cron.scheduler import EXECUTION_UNAVAILABLE
 from app.dispatcher.models import ClaimGuard, ClaimLostError, DispatchEnvelope
 from app.dws_client import is_transient_dependency_error
@@ -264,6 +267,17 @@ class ScheduledAgentConsumer:
             return
         try:
             validate_scheduled_execution_availability(self._option_service, built)
+        except ScheduledRuntimeTemporarilyUnavailableError:
+            guard.assert_current(self._now().astimezone(UTC))
+            available_at = (self._now().astimezone(UTC) + timedelta(seconds=60)).strftime(
+                "%Y-%m-%d %H:%M:%S"
+            )
+            self._store.defer_reply_task(
+                task.id, "runtime_provider_unreachable",
+                expected_execution_generation=task.execution_generation,
+                available_at=available_at, refund_attempt=True,
+            )
+            return
         except ValueError as exc:
             reason = f"{EXECUTION_UNAVAILABLE}: {exc}"
             guard.assert_current(self._now().astimezone(UTC))

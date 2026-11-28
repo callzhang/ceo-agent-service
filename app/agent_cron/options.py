@@ -19,7 +19,7 @@ from app.agent_runtime_contracts import (
     RuntimeRoute,
     runtime_route_surface_capabilities,
 )
-from app.agent_runtime_router import AgentRuntimeRouter
+from app.agent_runtime_router import AgentRuntimeRouter, route_unavailable_code
 from app.managed_skills import ManagedSkillRevision, RuntimeSkillSnapshot
 from app.skill_files import (
     SkillDocument,
@@ -32,6 +32,10 @@ from app.store import AutoReplyStore
 
 class ScheduledTaskOptionUnavailableError(ValueError):
     """The exact saved Runtime or Skill choice cannot currently execute."""
+
+
+class ScheduledRuntimeTemporarilyUnavailableError(ScheduledTaskOptionUnavailableError):
+    """All eligible runtime routes are temporarily unavailable."""
 
 
 @dataclass(frozen=True)
@@ -140,7 +144,15 @@ class ScheduledTaskOptionService:
             for candidate in scheduled_route_order(route, self._runtime_config.routes)
         ]
         if not any(option.available for option in options):
-            raise ScheduledTaskOptionUnavailableError(
+            reasons = tuple(
+                (option.route_name, option.unavailable_reason or "") for option in options
+            )
+            error_type = (
+                ScheduledRuntimeTemporarilyUnavailableError
+                if route_unavailable_code(reasons) == "runtime_provider_unreachable"
+                else ScheduledTaskOptionUnavailableError
+            )
+            raise error_type(
                 "; ".join(
                     f"runtime route {option.route_name}: {option.unavailable_reason}"
                     for option in options

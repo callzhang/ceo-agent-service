@@ -1126,6 +1126,49 @@ def test_execution_availability_loss_is_skipped_without_agent_run(tmp_path, loss
     assert ledger is not None and ledger["terminal_at"]
 
 
+def test_expired_runtime_snapshots_defer_dispatched_execution_until_recovery(tmp_path):
+    from tests.test_agent_cron_options import _service, _snapshot
+
+    store, run, options = fixture(tmp_path)
+    task_id = int(dispatch(store, run, options).execution_id)
+    snapshots = {
+        "codex_oauth": _snapshot("codex_oauth", healthy=True, expires_at=NOW),
+        "claude_api": _snapshot("claude_api", healthy=False),
+    }
+    runtime_options = _service(tmp_path, snapshots=snapshots, store=store)
+    options.resolve_runtime_route = lambda _name, **kwargs: runtime_options.resolve_runtime_route(
+        "codex_oauth", **kwargs
+    )
+    adapter = ScheduledExecutionQueueAdapter(store, owner_alive=lambda _pid: False)
+    envelope, guard = claim(adapter, task_id, "execution")
+    consumer = ScheduledAgentConsumer(
+        store=store, option_service=options,
+        orchestrator_factory=lambda _built: (_ for _ in ()).throw(AssertionError("must wait")),
+        now=lambda: NOW,
+    )
+    consumer(envelope, guard)
+    guard.complete(NOW)
+
+    task = store.get_reply_task(task_id)
+    assert task.status == "pending"
+    assert task.attempts == 0
+    assert task.available_at == "2026-09-08 12:01:00"
+    assert store.get_latest_reply_attempt_for_trigger(task.conversation_id, task.trigger_message_id) is None
+    assert not store.list_errors()
+    assert adapter.claim(NOW, owner="early", owner_pid=42, lease=timedelta(minutes=5)) is None
+    snapshots["codex_oauth"] = _snapshot("codex_oauth", healthy=True)
+    resumed_at = NOW + timedelta(seconds=60)
+    envelope, guard = claim(adapter, task_id, "resumed", now=resumed_at)
+    with pytest.raises(RuntimeError, match="reached orchestrator"):
+        ScheduledAgentConsumer(
+            store=store, option_service=options,
+            orchestrator_factory=lambda _built: (_ for _ in ()).throw(
+                RuntimeError("reached orchestrator")
+            ),
+            now=lambda: resumed_at,
+        )(envelope, guard)
+
+
 def test_terminal_provider_failure_notifies_even_if_previously_muted(tmp_path):
     store, run, options = fixture(tmp_path, previously_muted=True)
     task_id = int(dispatch(store, run, options).execution_id)
