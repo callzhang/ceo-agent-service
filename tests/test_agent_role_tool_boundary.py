@@ -384,7 +384,7 @@ def test_agent_cli_role_catalogue_excludes_controlled_effects() -> None:
     assert "ocr_original_page_number" in audit_catalogue[
         "read_dingtalk_drive_file"
     ].description
-    assert "premium OA comment attachment" in audit_catalogue[
+    assert "OA operation-record attachment" in audit_catalogue[
         "read_dingtalk_oa_comment_attachment"
     ].description
     assert "OA form attachment" in audit_catalogue[
