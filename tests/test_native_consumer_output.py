@@ -129,7 +129,56 @@ def test_native_consumer_schema_tracks_both_current_purposes():
         return {branch["properties"]["action"]["enum"][0]
                 for branch in schema["properties"]["decision"]["anyOf"]}
 
-    assert actions(oa) - actions(general) == {"approve", "reject", "return", "add_approver", "comment"}
+    assert actions(oa) - actions(general) == {"approve", "return", "add_approver", "comment"}
+
+
+def test_new_oa_rejection_is_unavailable_but_historical_result_is_readable():
+    from app.agent_contracts import parse_persisted_consumer_result
+
+    target = {"process_instance_id": "p", "task_id": "t"}
+    payload = {"remark": "An earlier rejection"}
+    native = _consumer("approve", purpose="oa", target=target, payload=payload)
+    native["decision"]["action"] = "reject"
+    assert not Draft202012Validator(native_output_schema(purpose="oa")).is_valid(native)
+    with pytest.raises(ResultParseError):
+        parse_native_output(_event(native), purpose="oa")
+
+    approved = _consumer("approve", purpose="oa", target=target, payload=payload)
+    decision = approved.pop("decision")
+    historical = parse_consumer_agent_wire_result(
+        _event({**approved, **decision}), purpose="oa"
+    ).model_dump(mode="json")
+    historical["proposal"]["actions"][0]["operation"] = "reject"
+    assert parse_persisted_consumer_result(historical).proposal.actions[0].operation == "reject"
+
+
+@pytest.mark.parametrize("purpose", ["general", "oa"])
+def test_consumer_wire_rejects_oa_rejection_embedded_in_a_plan(purpose):
+    plan = {
+        "objective": "Review",
+        "actions": [{
+            "description": "Reject",
+            "action_identity": "oa-rejection",
+            "capability": "dingtalk-oa",
+            "operation": "approve",
+            "target": {"process_instance_id": "p", "task_id": "t"},
+            "payload": {"remark": "Review"},
+        }],
+        "sourced_facts": [],
+        "authored_judgment": "Review",
+    }
+    native = _consumer("plan", purpose=purpose, payload=plan)
+    wire = native.pop("decision")
+    wire["payload"]["actions"][0]["operation"] = "reject"
+
+    with pytest.raises(ResultParseError):
+        parse_consumer_agent_wire_result(_event({**native, **wire}), purpose=purpose)
+
+    for name in ("target", "payload"):
+        action = wire["payload"]["actions"][0]
+        action[name] = _encode_dynamic(action[name])
+    with pytest.raises(ResultParseError):
+        parse_native_output(_event({**native, "decision": wire}), purpose=purpose)
 
 
 @pytest.mark.parametrize("purpose", ["general", "oa"])

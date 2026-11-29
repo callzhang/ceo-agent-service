@@ -171,6 +171,8 @@ class ConsumerAgentWireResult(RootModel[_ConsumerWire]):
             if plan is None:
                 continue
             for action in plan.actions:
+                if (action.capability, action.operation) == ("dingtalk-oa", "reject"):
+                    raise ValueError("OA rejection is reserved for the principal; keep the instance pending for handoff")
                 if action.capability != "dingtalk-chat":
                     continue
                 for field in DINGTALK_MESSAGE_IDENTIFIER_FIELDS:

@@ -418,74 +418,6 @@
             "action": {
               "type": "string",
               "enum": [
-                "reject"
-              ]
-            },
-            "target": {
-              "additionalProperties": false,
-              "properties": {
-                "process_instance_id": {
-                  "minLength": 1,
-                  "type": "string"
-                },
-                "task_id": {
-                  "minLength": 1,
-                  "type": "string"
-                }
-              },
-              "required": [
-                "process_instance_id",
-                "task_id"
-              ],
-              "type": "object"
-            },
-            "payload": {
-              "additionalProperties": false,
-              "properties": {
-                "remark": {
-                  "minLength": 1,
-                  "type": "string"
-                }
-              },
-              "required": [
-                "remark"
-              ],
-              "type": "object"
-            },
-            "decision_options": {
-              "items": {
-                "$ref": "#/$defs/DecisionOption"
-              },
-              "maxItems": 0,
-              "type": "array"
-            },
-            "requested_input": {
-              "type": "null"
-            },
-            "needs_human_reason": {
-              "type": "null"
-            },
-            "decision_basis": {
-              "type": "null"
-            }
-          },
-          "required": [
-            "action",
-            "target",
-            "payload",
-            "decision_options",
-            "requested_input",
-            "needs_human_reason",
-            "decision_basis"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "action": {
-              "type": "string",
-              "enum": [
                 "return"
               ]
             },
@@ -1125,7 +1057,6 @@
             "failed",
             "needs_human",
             "approve",
-            "reject",
             "return",
             "add_approver",
             "comment",

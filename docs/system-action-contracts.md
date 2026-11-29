@@ -43,7 +43,8 @@ an example or a previous instance. An unsupported operation fails explicitly.
 | `dingtalk-chat` | `add_message_text_emotion` | `conversation_id`, `message_id` | `text`, `emotion_id`, `emotion_name`, `background_id` | Provider reaction ID; otherwise uncertain |
 | `dingtalk-chat` | `create_message_text_emotion` | `resource: "text_emotion_template"` | `text`, `emotion_name`, optional `background_id` | Provider emotion ID; otherwise uncertain |
 | `dingtalk-calendar` | `respond_calendar_event` | `event_id` | `response_status` is `accepted`, `declined`, `tentative`, or `needsAction` | Exact event's `self_response_status` for the authenticated account. A matching pre-write readback completes the action without a write |
-| `dingtalk-oa` | `approve`, `reject` | `process_instance_id`, `task_id` | `remark` | Exact owned task completed with `AGREE` or `REFUSE` |
+| `dingtalk-oa` | `approve` | `process_instance_id`, `task_id` | `remark` | Exact owned task completed with `AGREE` |
+| `dingtalk-oa` | `reject` | `process_instance_id`, `task_id` | `remark` | Historical readback only: exact owned task completed with `REFUSE`. New rejections are reserved for the principal. |
 | `dingtalk-oa` | `revert_task` | `process_instance_id`, `task_id`, `target_activity_id` | `revert_action`, `remark` | Exact owned task completed with `REDIRECT_PROCESS` |
 | `dingtalk-oa` | `redirect_task` | `process_instance_id`, `task_id`, `to_actioner_id` | Optional `remark` | Source task redirected and a distinct running task owned by the named recipient |
 | `dingtalk-oa` | `append_task` | `process_instance_id`, `task_id`, `appender_user_id` (a verified DingTalk user ID) | `type`: `before` or `parallel` | The principal's source task is running and a new running task owned by the named user appears; refused when that user already has a running task |

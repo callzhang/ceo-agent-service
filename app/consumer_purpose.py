@@ -81,7 +81,6 @@ def action_contracts(purpose: str):
     if purpose == 'oa':
         return {**common,
             'approve': (OATask, Remark, 'dingtalk-oa', 'approve'),
-            'reject': (OATask, Remark, 'dingtalk-oa', 'reject'),
             'return': (OAReturnTarget, ReturnPayload, 'dingtalk-oa', 'revert_task'),
             'add_approver': (OAAppendTarget, AppendPayload, 'dingtalk-oa', 'append_task'),
             'comment': (OAProcess, Content, 'dingtalk-oa', 'comment'),

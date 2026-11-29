@@ -31,7 +31,7 @@ purpose 由服务从任务的 OA 链接、已选 Skill 或明确 OA 动作上下
 | 两者共有 | `no_action` | 无业务动作，`target` 和 `payload` 均为空对象。 |
 | 两者共有 | `retry` | 等待后重新读取，两个对象均为空；不直接调用外部发送工具。 |
 | 两者共有 | `failed`、`needs_human` | 两个对象均为空；沿用完整结果中的错误或人工决策元数据。 |
-| `oa` | `approve`、`reject` | 目标含字符串 `process_instance_id`、`task_id`；参数为 `remark`。 |
+| `oa` | `approve` | 目标含字符串 `process_instance_id`、`task_id`；参数为 `remark`。 |
 | `oa` | `return` | 目标额外含字符串 `target_activity_id`；参数为 `remark` 和 `revert_action`。 |
 | `oa` | `comment` | 目标为 `process_instance_id`，参数为 `content`；作为普通 OA 提案进入 Audit。 |
 | `oa` | `request_access` | 目标含 `process_instance_id` 和 `file_id`，参数为 `content`；Consumer 请求该文件只读访问。 |
@@ -40,7 +40,7 @@ purpose 由服务从任务的 OA 链接、已选 Skill 或明确 OA 动作上下
 
 未知 action、非字符串 ID、缺失的必填参数和额外参数均不能作为合法新输出。
 服务从同一动作定义生成 schema 并校验输出，再规范化为现有内部候选。普通会话的 `request_access` 使用与 `reply` 相同的回复候选和动作身份，经原 Audit 与系统执行器处理。仅 OA 的权限申请绑定文件 ID 和专用的申请回执、等待流程。OA 的
-approve、reject、return、comment 和普通 plan 都由 Audit 审阅；文件权限申请和权限等待 retry
+approve、return、comment 和普通 plan 都由 Audit 审阅。OA 驳回由本人决定，新 Consumer 不可在计划或选项中提议驳回；旧候选仍可读。文件权限申请和权限等待 retry
 是 Consumer purpose 动作，不提交给 Audit。
 
 ### OA 的 `return` 是真实退回
