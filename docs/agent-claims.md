@@ -5,7 +5,6 @@
 
 # Concurrent agent file claims
 
-| codex-okr-score-evidence-source-20261129 | `app/dingtang_okr_action.py` score evidence read; `app/agent_cli.py` read tool; `scripts/dingteam_okr_score.py` read adapter; score tests and behavior docs | Repair scheduled report #421672 by reading the current account, period, batch and ratings from the already-authorized API. Preserve score writes, their reconciliation and all review gates. | In progress |
 
 
 
