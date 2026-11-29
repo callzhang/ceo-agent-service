@@ -10,6 +10,7 @@ tests/test_agent_role_tool_boundary.py
 tests/test_agent_runtime_config.py
 tests/test_agent_runtime_contracts.py
 tests/test_agent_runtime_migration.py
+tests/test_agent_runtime_probe.py
 tests/test_agent_skill_usage.py
 tests/test_audit_candidate_field_evidence.py
 tests/test_bootstrap_local_components.py

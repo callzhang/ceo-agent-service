@@ -559,9 +559,11 @@ def _probe_stream_failure_code(raw: str) -> str | None:
         if payload.get("type") != "item.completed":
             continue
         item = payload.get("item")
+        # Reasoning items carry native model telemetry.
         if not isinstance(item, dict) or item.get("type") not in {
             "agent_message",
             "error",
+            "reasoning",
         }:
             return "runtime_probe_incomplete"
     if types.count("thread.started") != 1:

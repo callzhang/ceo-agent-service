@@ -30,19 +30,25 @@ def test_probe_schema_types_its_constant_boolean() -> None:
     }
 
 
-def test_probe_accepts_non_effectful_runtime_information_item() -> None:
+@pytest.mark.parametrize(
+    ("item", "expected_failure"),
+    [
+        ({"type": "error", "message": "runtime information"}, None),
+        ({"id": "item_0", "type": "reasoning", "text": "Return canonical JSON."}, None),
+        ({"type": "command_execution"}, "runtime_probe_incomplete"),
+        ({"type": "mcp_tool_call"}, "runtime_probe_incomplete"),
+    ],
+)
+def test_probe_distinguishes_native_telemetry_from_tool_calls(
+    item, expected_failure
+) -> None:
     from app.agent_runtime_probe import _probe_stream_failure_code
 
     stream = "\n".join(
         (
             json.dumps({"type": "thread.started", "thread_id": "probe"}),
             json.dumps({"type": "turn.started"}),
-            json.dumps(
-                {
-                    "type": "item.completed",
-                    "item": {"type": "error", "message": "runtime information"},
-                }
-            ),
+            json.dumps({"type": "item.completed", "item": item}),
             json.dumps(
                 {
                     "type": "item.completed",
@@ -53,7 +59,7 @@ def test_probe_accepts_non_effectful_runtime_information_item() -> None:
         )
     )
 
-    assert _probe_stream_failure_code(stream) is None
+    assert _probe_stream_failure_code(stream) == expected_failure
 
 
 def test_probe_accepts_codex_response_item_stream_with_valid_result() -> None:
