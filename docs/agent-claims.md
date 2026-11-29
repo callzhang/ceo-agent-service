@@ -54,6 +54,8 @@ reverts committed work they did not author.
 
 ## Current claims
 
+| codex-oa-principal-output-contract | app/consumer_purpose.py; app/agent_wire_contracts.py; app/schemas/consumer_oa_agent_native_output.schema.json; tests/test_native_consumer_output.py; docs/architecture.md; docs/runtime-mechanism.md; docs/consumer-purpose-output.md; docs/system-action-contracts.md | Align new Consumer output with the deployed principal-only OA rejection policy. Preserve historical candidates and receipts. | Active 2026-11-28 |
+
 
 
 
