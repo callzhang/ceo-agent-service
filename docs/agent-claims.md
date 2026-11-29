@@ -5,7 +5,8 @@
 
 # Concurrent agent file claims
 
-| codex-okr-analysis-reuse-20261129 | `ci/reviewed-skill-scripts/ceo-weekly-okr-report.json`, scoped architecture/runtime docs, this row | Release the reviewed active Skill script fix that excludes render-invalid analyses from reuse. Existing entrypoints and policies are unchanged. | Verified against private candidate; coordinated production release pending |
+| codex-okr-score-evidence-source-20261129 | `app/dingtang_okr_action.py` score evidence read; `app/agent_cli.py` read tool; `scripts/dingteam_okr_score.py` read adapter; score tests and behavior docs | Repair scheduled report #421672 by reading the current account, period, batch and ratings from the already-authorized API. Preserve score writes, their reconciliation and all review gates. | In progress |
+
 
 
 

@@ -2220,6 +2220,8 @@ unavailability.
 
 Reviewed Consumer Skill script implementation may live in a private installed package; the public `ci/reviewed-skill-scripts/` catalog pins its entrypoints and complete script-tree digest. Installation alone grants no script entrypoint. See [private script verification](private-skill-script-verification.md). The weekly OKR Skill marks a saved member analysis reusable only when its source digest and the renderer’s member and key-result checks pass. The next Consumer pass regenerates an invalid analysis while preserving valid analyses.
 
+叮当 OKR 的正式评分证据读取使用专用会话中的已认证 API，核实当前账号、目标所属周期和当前评分批次。供应商若明确返回该周期的空批次，读取结果为 `no_current_score_batch`；认证、网络或批次冲突仍保留为实际错误。周报按现有证据和评分规范撰写，并如实注明正式评分缺口。评分写入、原审核和写后对账流程保持原约束。
+
 Reporting policy, scoring, tenant destinations and their executable implementations belong to independently installable organization Skills. The public reporting baselines carry generic discovery/evidence/delivery workflow only; scheduled tasks explicitly select the organization package for normal frozen script binding. Generic report publication preconditions name the generic digest, never the existing company digest.
 
 

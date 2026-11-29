@@ -178,7 +178,29 @@ def _page_script(request: dict, result_attribute: str) -> str:
     )
 
 
+def _read_score_evidence(request: dict) -> dict:
+    from app.dingtang_okr_action import _read_current_score_evidence
+
+    period_id = _required(request, "period_id")
+    objective_id = _required(request, "objective_id")
+    headers = headless._get_headless_headers()
+    direct = headless.browser.direct
+
+    def read(path: str, body: dict) -> object:
+        read_headers = headers
+        if path == "objective/getScoreDetail":
+            read_headers = {**headers, "x-space-id": ""}
+        payload = direct._post("/data/okr/" + path, body, read_headers)
+        if not isinstance(payload, dict) or type(payload.get("code")) is not int or payload["code"] != 0:
+            raise ValueError(f"Dingteam OKR read was not accepted at {path}")
+        return direct._unwrap(payload)
+
+    return _read_current_score_evidence(period_id, objective_id, read)
+
+
 def run_request(request: dict, *, timeout_seconds: float = 45) -> dict:
+    if request.get("operation") == "read_score_evidence":
+        return _read_score_evidence(request)
     result_attribute = f"data-codex-dingteam-okr-score-{uuid.uuid4().hex}"
     page_script = _page_script(request, result_attribute)
     write_started = False

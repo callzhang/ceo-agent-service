@@ -8,7 +8,7 @@ from math import isclose, isfinite
 from pathlib import Path
 import subprocess
 import sys
-from typing import Mapping
+from typing import Callable, Mapping
 
 from app.agent_contracts import ProposedAction
 from app.system_executor import ActionOutcome
@@ -70,6 +70,13 @@ class DingtangOkrBrowserClient:
             "objective_id": objective_id,
         })
 
+    def read_score_evidence(self, *, period_id: str, objective_id: str) -> dict[str, object]:
+        return self._call({
+            "operation": "read_score_evidence",
+            "period_id": period_id,
+            "objective_id": objective_id,
+        })
+
     def score_kr(
         self, *, period_id: str, objective_id: str, batch_id: str,
         kr_id: str, evaluator_user_id: str, score: float, description: str,
@@ -84,6 +91,62 @@ class DingtangOkrBrowserClient:
             "score": score,
             "description": description,
         })
+
+
+def _read_current_score_evidence(
+    period_id: str,
+    objective_id: str,
+    read: Callable[[str, dict], object],
+) -> dict[str, object]:
+    account = read("auth/userAuth", {})
+    principal = account.get("userId") if isinstance(account, dict) else None
+    if not isinstance(principal, str) or not principal.strip():
+        raise ValueError("Dingteam OKR session did not establish its principal")
+    period_response = read("person/period/list", {"userId": principal})
+    periods = period_response.get("list") if isinstance(period_response, dict) else None
+    matches = [
+        p for p in periods
+        if isinstance(p, dict) and str(p.get("okrId")) == period_id
+    ] if isinstance(periods, list) else []
+    if len(matches) != 1 or not isinstance(matches[0].get("name"), str) or not matches[0]["name"]:
+        raise ValueError("requested OKR period is unavailable")
+    period_name = matches[0]["name"]
+
+    batches = read("objective/getObjectiveScoreBatch", {"okrId": period_id})
+    cells = batches.get("cells") if isinstance(batches, dict) else None
+    if not isinstance(cells, list) or any(not isinstance(cell, dict) for cell in cells):
+        raise ValueError("current OKR score batch response is invalid")
+    if len(cells) == 1:
+        cell = cells[0]
+        if (
+            cell.get("name") == period_name
+            and {"batchId", "isCurrent", "enableAppoint"} <= cell.keys()
+            and cell["batchId"] is None
+            and cell["isCurrent"] is None
+            and cell["enableAppoint"] is None
+        ):
+            return {
+                "status": "no_current_score_batch",
+                "principal_user_id": principal,
+                "batch_id": None,
+                "detail": None,
+            }
+
+    current = [cell for cell in cells if cell.get("isCurrent") is True]
+    if len(current) != 1 or not current[0].get("batchId") or current[0].get("name") != period_name:
+        raise ValueError("current OKR score batch is ambiguous or does not match the requested period")
+    batch_id = str(current[0]["batchId"])
+    settings = read("objective/findScoreInfos", {"mainId": period_id, "batchId": batch_id})
+    if not isinstance(settings, dict) or type(settings.get("scoreType")) is not int or settings["scoreType"] != 1:
+        raise ValueError("OKR period does not use KR-level scoring")
+    detail = read("objective/getScoreDetail", {"objectiveId": objective_id, "batchId": batch_id})
+    if (
+        not isinstance(detail, dict)
+        or str(detail.get("okrId")) != period_id
+        or str(detail.get("objectiveId")) != objective_id
+    ):
+        raise ValueError("OKR score detail does not match the requested period and objective")
+    return {"status": "available", "principal_user_id": principal, "batch_id": batch_id, "detail": detail}
 
 
 def _score_spec(action: ProposedAction) -> tuple[str, str, str, str, str, float, str]:

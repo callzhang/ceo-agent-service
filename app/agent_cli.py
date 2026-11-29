@@ -3384,10 +3384,14 @@ def build_role_server(
     def read_dingtang_okr_score_detail(
         period_id: str, objective_id: str
     ) -> dict[str, object]:
-        """Read the current score batch and evaluator details from Dingteam OKR."""
+        """Read verified formal scores for an exact current period and objective.
+
+        no_current_score_batch is a provider-confirmed absence of formal scores.
+        Keep it distinct from a login, transport or incomplete response error.
+        """
         from app.dingtang_okr_action import DingtangOkrBrowserClient
 
-        payload = DingtangOkrBrowserClient().read_score_detail(
+        payload = DingtangOkrBrowserClient().read_score_evidence(
             period_id=period_id, objective_id=objective_id
         )
         filename = (
@@ -3400,6 +3404,7 @@ def build_role_server(
             "period_id": period_id,
             "objective_id": objective_id,
             "batch_id": payload.get("batch_id"),
+            "score_status": payload["status"],
         }
 
     def read_meeting_archive(meeting_id: str) -> dict[str, str]:

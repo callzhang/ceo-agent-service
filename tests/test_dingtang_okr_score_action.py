@@ -256,3 +256,49 @@ def test_score_detail_read_is_declared_to_both_roles(role):
     tools = {tool.name: tool for tool in asyncio.run(build_role_server(role).list_tools())}
     assert tools["read_dingtang_okr_score_detail"].annotations.readOnlyHint is True
     assert "read_dingtang_okr_score_detail" in AGENT_CLI_READ_TOOLS
+
+
+@pytest.mark.parametrize("batch_state", ["available", "absent", "wrong-period", "ambiguous"])
+def test_current_score_evidence_uses_provider_identity_and_batch_result(batch_state):
+    from app.dingtang_okr_action import _read_current_score_evidence
+
+    cell = {"name": "2026 Q4", "batchId": "batch-1", "isCurrent": True}
+    if batch_state == "absent":
+        cell.update(batchId=None, isCurrent=None, enableAppoint=None)
+    if batch_state == "wrong-period":
+        cell["name"] = "2026 Q3"
+    cells = [cell, {**cell, "batchId": "batch-2"}] if batch_state == "ambiguous" else [cell]
+    expected_reads = [
+        ("auth/userAuth", {}, {"userId": "evaluator-1"}),
+        ("person/period/list", {"userId": "evaluator-1"}, {
+            "list": [{"okrId": "period-1", "name": "2026 Q4"}],
+        }),
+        ("objective/getObjectiveScoreBatch", {"okrId": "period-1"}, {"cells": cells}),
+    ]
+    detail = _detail()["detail"]
+    if batch_state == "available":
+        expected_reads.extend([
+            ("objective/findScoreInfos", {"mainId": "period-1", "batchId": "batch-1"}, {"scoreType": 1}),
+            ("objective/getScoreDetail", {"objectiveId": "objective-1", "batchId": "batch-1"}, detail),
+        ])
+    reads = iter(expected_reads)
+
+    def read(path, body):
+        expected_path, expected_body, response = next(reads)
+        assert (path, body) == (expected_path, expected_body)
+        return response
+
+    if batch_state in ("wrong-period", "ambiguous"):
+        with pytest.raises(ValueError, match="current OKR score batch"):
+            _read_current_score_evidence("period-1", "objective-1", read)
+    else:
+        result = _read_current_score_evidence("period-1", "objective-1", read)
+        assert result["principal_user_id"] == "evaluator-1"
+        if batch_state == "absent":
+            assert result["status"] == "no_current_score_batch"
+            assert result["batch_id"] is None and result["detail"] is None
+        else:
+            assert result["batch_id"] == "batch-1"
+            assert result["detail"] == detail
+
+    assert next(reads, None) is None

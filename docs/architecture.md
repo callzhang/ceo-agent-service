@@ -180,6 +180,8 @@ KR 与正式评价人 ID；评分动作只以 `dingtang-okr/score_kr` 的精确�
 页面目标读取成功只证明目标可评分，不代表已提交或完成评分。
 写入结果不明时只做读取核对，不对已发出的评分自动重发；Consumer/Audit 不直接写分。
 
+叮当 OKR 的正式评分证据读取使用专用会话中的已认证 API，核实当前账号、目标所属周期和当前评分批次。供应商若明确返回该周期的空批次，读取结果为 `no_current_score_batch`；认证、网络或批次冲突仍保留为实际错误。周报按现有证据和评分规范撰写，并如实注明正式评分缺口。评分写入、原审核和写后对账流程保持原约束。
+
 逐 KR 评审的 `StructuredCodexRunner` 通过专用 `app/schemas/okr_review.schema.json`
 向原生 CLI 声明输出结构。该快照保留通用 AgentEnvelope 的外围契约，并将
 `domain_payload` 固定为现有 `OkrReviewPayload`、`OkrReviewItem`、`OkrEvidence`
