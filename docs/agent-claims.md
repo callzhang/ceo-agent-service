@@ -54,6 +54,8 @@ reverts committed work they did not author.
 
 ## Current claims
 
+| codex-oa-native-comment-catalog-test | tests/test_agent_role_tool_boundary.py | Align the catalogue regression with the verified native OA comment reader. | Active 2026-11-28 |
+
 
 
 
