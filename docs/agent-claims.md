@@ -5,6 +5,8 @@
 
 # Concurrent agent file claims
 
+| codex-okr-analysis-reuse-20261129 | `ci/reviewed-skill-scripts/ceo-weekly-okr-report.json`, scoped architecture/runtime docs, this row | Release the reviewed active Skill script fix that excludes render-invalid analyses from reuse. Existing entrypoints and policies are unchanged. | Verified against private candidate; coordinated production release pending |
+
 
 
 
