@@ -170,7 +170,10 @@ def test_oa_pptx_process_reader_returns_bounded_slide_ocr_input(
     assert len(image_bytes) <= agent_cli.MAX_OCR_AGENT_INPUT_BYTES
 
 
-def test_process_attachment_cli_download_uses_exact_instance_and_bounded_signed_url(monkeypatch):
+@pytest.mark.parametrize("with_comment_attachment", [False, True])
+def test_process_attachment_cli_download_uses_exact_instance_and_bounded_signed_url(
+    monkeypatch, with_comment_attachment,
+):
     commands = []
 
     class FakeResponse:
@@ -193,10 +196,12 @@ def test_process_attachment_cli_download_uses_exact_instance_and_bounded_signed_
     with pytest.raises(ValueError, match="too_large"):
         FakeDws().download_oa_process_attachment_via_cli(
             "process-1", "file-1", max_bytes=5,
+            with_comment_attachment=with_comment_attachment,
         )
+    comment_flag = ["--with-comment-attachment"] if with_comment_attachment else []
     assert commands == [[
         "dws", "oa", "approval", "attachment", "download-url",
-        "--instance-id", "process-1", "--file-id", "file-1", "--format", "json",
+        "--instance-id", "process-1", "--file-id", "file-1", *comment_flag, "--format", "json",
     ]]
 
 
@@ -419,11 +424,10 @@ def test_oa_pdf_page_read_does_not_require_process_local_warmup(
     calls = []
 
     class FakeDws:
-        def download_oa_process_attachment_via_cli(self, process, file, *, max_bytes):
-            calls.append((process, file))
-            return body
-
-        def download_oa_process_comment_attachment(self, process, file):
+        def download_oa_process_attachment_via_cli(
+            self, process, file, *, max_bytes, with_comment_attachment=False,
+        ):
+            assert with_comment_attachment == (kind == "comment")
             calls.append((process, file))
             return body
 
@@ -481,9 +485,6 @@ def test_oa_pptx_first_call_can_read_a_bounded_page(role, tmp_path, monkeypatch)
 def test_oa_first_page_preserves_real_download_error(kind, monkeypatch):
     class FakeDws:
         def download_oa_process_attachment_via_cli(self, *_args, **_kwargs):
-            raise RuntimeError("fixture-provider-denied")
-
-        def download_oa_process_comment_attachment(self, *_args, **_kwargs):
             raise RuntimeError("fixture-provider-denied")
 
     monkeypatch.setattr("app.dws_client.DwsClient", FakeDws)

@@ -8,7 +8,7 @@ from io import BytesIO
 import pytest
 
 from app import agent_cli
-from app.dws_client import DwsClient, DwsError
+from app.dws_client import DwsError
 
 
 def test_oversized_image_is_reencoded_for_bounded_ocr_and_keeps_source_digest(
@@ -40,15 +40,18 @@ def test_oversized_image_is_reencoded_for_bounded_ocr_and_keeps_source_digest(
         assert bounded.format == "JPEG"
 
 
-def test_oa_comment_attachment_is_read_through_premium_endpoint_and_ocr_input(
+def test_oa_comment_attachment_uses_comment_mode_and_returns_ocr_input(
     tmp_path, monkeypatch
 ):
     image_bytes = b"comment image fixture"
     calls = []
 
     class FakeDws:
-        def download_oa_process_comment_attachment(self, process_instance_id, file_id):
-            calls.append((process_instance_id, file_id))
+        def download_oa_process_attachment_via_cli(
+            self, process_instance_id, file_id, *, max_bytes, with_comment_attachment,
+        ):
+            assert max_bytes == agent_cli.MAX_SPREADSHEET_BYTES
+            calls.append((process_instance_id, file_id, with_comment_attachment))
             return image_bytes
 
     monkeypatch.setattr(agent_cli, "read_text_file", lambda path: {
@@ -67,7 +70,7 @@ def test_oa_comment_attachment_is_read_through_premium_endpoint_and_ocr_input(
         material_root=tmp_path,
     )
 
-    assert calls == [("process-1", "comment-file-1")]
+    assert calls == [("process-1", "comment-file-1", True)]
     assert result["process_instance_id"] == "process-1"
     assert result["file_id"] == "comment-file-1"
     assert result["file_name"] == "meeting.png"
@@ -75,138 +78,16 @@ def test_oa_comment_attachment_is_read_through_premium_endpoint_and_ocr_input(
     assert result["sha256"] == hashlib.sha256(image_bytes).hexdigest()
 
 
-@pytest.mark.parametrize("single_attachment", [False, True])
-def test_comment_attachment_uses_existing_drive_access_when_premium_is_unavailable(
-    tmp_path, monkeypatch, single_attachment
-):
-    monkeypatch.setattr(agent_cli, "TEXT_MATERIAL_ROOTS", (tmp_path,))
-    contents = b"Subject: Legal review\r\n\r\nReviewed contract attachment.\r\n"
-    calls = []
+def test_comment_attachment_preserves_provider_permission_failure(tmp_path):
+    failure = DwsError("OA attachment access denied", code="Forbidden")
 
     class FakeDws:
-        def download_oa_process_comment_attachment(self, process_instance_id, file_id):
-            calls.append(("premium", process_instance_id, file_id))
-            raise DwsError("OA Premium unavailable", code="benefit.status.invalid")
-
-        def read_oa_approval_detail(self, process_instance_id):
-            calls.append(("approval", process_instance_id))
-            attachment = {
-                "fileId": "1001",
-                "fileName": "legal.eml",
-                "spaceId": "space-1",
-            }
-            return {
-                "success": True,
-                "result": {
-                    "processInstanceId": process_instance_id,
-                    "operationRecords": [{
-                        "attachments": attachment if single_attachment else [attachment],
-                    }],
-                },
-            }
-
-        def download_drive_file(self, node, *, file_name, space_id, max_bytes):
-            calls.append(("drive", node, file_name, space_id, max_bytes))
-            return contents
-
-    result = agent_cli._download_dingtalk_oa_comment_attachment(
-        dws=FakeDws(),
-        process_instance_id="process-1",
-        file_id="1001",
-        file_name="legal.eml",
-        material_root=tmp_path,
-    )
-
-    assert calls == [
-        ("premium", "process-1", "1001"),
-        ("approval", "process-1"),
-        ("drive", "1001", "legal.eml", "space-1", agent_cli.MAX_SPREADSHEET_BYTES),
-    ]
-    assert result["process_instance_id"] == "process-1"
-    assert result["file_id"] == "1001"
-    assert result["sha256"] == hashlib.sha256(contents).hexdigest()
-    assert "Reviewed contract attachment." in result["content"]
-
-
-@pytest.mark.parametrize("incomplete_config", [False, True])
-def test_comment_attachment_can_use_drive_without_premium_app_credentials(
-    tmp_path, monkeypatch, incomplete_config
-):
-    monkeypatch.setattr(agent_cli, "TEXT_MATERIAL_ROOTS", (tmp_path,))
-    legacy_config = tmp_path / "dingtalk-config"
-    if incomplete_config:
-        legacy_config.write_text("DINGTALK_APP_KEY=test-key\n")
-
-    class FakeDws(DwsClient):
-        def download_oa_process_comment_attachment(self, process_instance_id, file_id):
-            return super().download_oa_process_comment_attachment(
-                process_instance_id, file_id, config_path=str(legacy_config)
-            )
-
-        def _http_json(self, *_args, **_kwargs):
-            pytest.fail("a Premium request requires configured app credentials")
-
-        def read_oa_approval_detail(self, process_instance_id):
-            return {"success": True, "result": {
-                "processInstanceId": process_instance_id,
-                "operationRecords": [{"attachments": [{
-                    "fileId": "file-1",
-                    "fileName": "legal.eml",
-                    "spaceId": "space-1",
-                }]}],
-            }}
-
-        def download_drive_file(self, node, *, file_name, space_id, max_bytes):
-            assert (node, file_name, space_id) == ("file-1", "legal.eml", "space-1")
-            return b"Subject: Legal review\r\n\r\nAttachment read via Drive.\r\n"
-
-    result = agent_cli._download_dingtalk_oa_comment_attachment(
-        dws=FakeDws(),
-        process_instance_id="process-1",
-        file_id="file-1",
-        file_name="legal.eml",
-        material_root=tmp_path,
-    )
-
-    assert "Attachment read via Drive." in result["content"]
-
-
-@pytest.mark.parametrize(
-    ("premium_code", "process_id", "file_name", "spaces"),
-    [
-        ("Forbidden", "process-1", "legal.eml", ["space-1"]),
-        ("benefit.status.invalid", "process-2", "legal.eml", ["space-1"]),
-        ("benefit.status.invalid", "process-1", "unrelated.eml", ["space-1"]),
-        ("benefit.status.invalid", "process-1", "legal.eml", []),
-        ("benefit.status.invalid", "process-1", "legal.eml", ["space-1", "space-2"]),
-    ],
-)
-def test_comment_attachment_does_not_download_unverified_drive_identity(
-    tmp_path, premium_code, process_id, file_name, spaces
-):
-    failure = DwsError("OA download failed", code=premium_code)
-
-    class FakeDws:
-        def download_oa_process_comment_attachment(self, *_args):
+        def download_oa_process_attachment_via_cli(
+            self, process_instance_id, file_id, *, max_bytes, with_comment_attachment,
+        ):
+            assert (process_instance_id, file_id) == ("process-1", "1001")
+            assert with_comment_attachment is True
             raise failure
-
-        def read_oa_approval_detail(self, _process_instance_id):
-            assert premium_code == "benefit.status.invalid"
-            return {
-                "success": True,
-                "result": {
-                    "processInstanceId": process_id,
-                    "operationRecords": [{
-                        "attachments": [
-                            {"fileId": "1001", "fileName": file_name, "spaceId": space}
-                            for space in spaces
-                        ],
-                    }],
-                },
-            }
-
-        def download_drive_file(self, *_args, **_kwargs):
-            pytest.fail("a Drive download requires a matching attachment identity")
 
     with pytest.raises(DwsError) as raised:
         agent_cli._download_dingtalk_oa_comment_attachment(
@@ -221,7 +102,7 @@ def test_comment_attachment_does_not_download_unverified_drive_identity(
 
 def test_oa_comment_attachment_rejects_path_like_name_before_download(tmp_path):
     class FakeDws:
-        def download_oa_process_comment_attachment(self, *_args):
+        def download_oa_process_attachment_via_cli(self, *_args, **_kwargs):
             pytest.fail("invalid filename must not trigger provider access")
 
     with pytest.raises(agent_cli.AgentReadOnlyViolationError, match="file_name_invalid"):
@@ -241,7 +122,7 @@ def test_comment_attachment_tool_keeps_large_scanned_pdf_for_paged_ocr(
     monkeypatch.setattr(agent_cli.tempfile, "tempdir", str(tmp_path))
 
     class FakeDws:
-        def download_oa_process_comment_attachment(self, *_args):
+        def download_oa_process_attachment_via_cli(self, *_args, **_kwargs):
             return b"PDF fixture bytes"
 
     monkeypatch.setattr("app.dws_client.DwsClient", lambda: FakeDws())

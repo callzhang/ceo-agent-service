@@ -2740,16 +2740,19 @@ class DwsClient:
         )
 
     def download_oa_process_attachment_via_cli(
-        self, process_instance_id: str, file_id: str, *, max_bytes: int
+        self, process_instance_id: str, file_id: str, *, max_bytes: int,
+        with_comment_attachment: bool = False,
     ) -> bytes:
-        """Read an OA form attachment using the configured DWS account."""
+        """Read a bounded OA attachment through the current DWS account."""
         if not process_instance_id.strip() or not file_id.strip() or max_bytes <= 0:
             raise ValueError("OA attachment identity or size limit is invalid")
-        response = self.run_json([
+        command = [
             self.dws_bin, "oa", "approval", "attachment", "download-url",
             "--instance-id", process_instance_id, "--file-id", file_id,
-            "--format", "json",
-        ])
+        ]
+        if with_comment_attachment:
+            command.append("--with-comment-attachment")
+        response = self.run_json([*command, "--format", "json"])
         data = response.get("data") if isinstance(response, dict) else None
         download_uri = data.get("downloadUri") if isinstance(data, dict) else None
         if not isinstance(download_uri, str) or not download_uri:
@@ -2759,23 +2762,6 @@ class DwsClient:
         if len(contents) > max_bytes:
             raise ValueError("oa_process_attachment_file_too_large")
         return contents
-
-    def download_oa_process_comment_attachment(
-        self,
-        process_instance_id: str,
-        file_id: str,
-        *,
-        config_path: str | None = None,
-    ) -> bytes:
-        """Download one exact OA operation-record attachment via premium API."""
-        return self._download_oa_process_attachment_from_endpoint(
-            process_instance_id,
-            file_id,
-            endpoint=(
-                "/v1.0/workflow/premium/processInstances/spaces/files/urls/download"
-            ),
-            config_path=config_path,
-        )
 
     def _download_oa_process_attachment_from_endpoint(
         self,
