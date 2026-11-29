@@ -56,8 +56,6 @@ reverts committed work they did not author.
 
 ## Current claims
 
-| codex-runtime-probe-reasoning-20261129 | app/agent_runtime_probe.py native JSONL parsing; tests/test_agent_runtime_probe.py focused regression; tests/gate_files.txt; docs/architecture.md runtime probe paragraph; own claim row | Repair GPU4 route health false negative reproduced against the production-configured route. Recognize native reasoning telemetry while preserving all required completion and no-tool checks. | 2026-11-29 |
-
 
 
 
