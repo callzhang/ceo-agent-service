@@ -54,7 +54,6 @@ reverts committed work they did not author.
 
 ## Current claims
 
-| codex-oa-native-comment-reader | app/agent_cli.py; app/dws_client.py; tests/test_oa_comment_attachment_reader.py; tests/test_oa_process_attachment_reader.py; tests/test_dws_client.py; docs/architecture.md; docs/runtime-mechanism.md; docs/system-action-contracts.md | Reproduce and fix OA comment file reading with the exact native OA download path. | Active 2026-11-28 |
 
 
 
