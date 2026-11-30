@@ -74,6 +74,7 @@ class ManualRerunInstruction:
     skill_update_requested: bool = False
     skill_update_receipts_json: str = "[]"
     prior_audit_feedback: tuple[AuditFeedback, ...] = ()
+    prior_send_attempts: tuple[dict[str, object], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -379,9 +380,18 @@ class AgentTaskContext:
                             feedback.model_dump(mode="json")
                             for feedback in self.manual_rerun.prior_audit_feedback
                         ],
+                        **({"prior_send_attempts": self.manual_rerun.prior_send_attempts}
+                           if self.manual_rerun.prior_send_attempts else {}),
                     }
                 )
             )
+            if self.manual_rerun.prior_send_attempts:
+                sections.append(
+                    "Prior send attempts are execution records for this task. "
+                    "A failure with reason wechat_delivery_not_creatable and no delivery "
+                    "or dispatch recorded stopped before the WeChat Sender was called. "
+                    "Use recent conversation evidence to decide whether a reply is still needed."
+                )
             if self.manual_rerun.prior_audit_feedback:
                 sections.append(
                     "Prior Audit rejections remain relevant on rerun. Resolve each "

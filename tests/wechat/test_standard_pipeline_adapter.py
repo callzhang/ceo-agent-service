@@ -234,3 +234,52 @@ def test_a_claimed_wechat_rerun_passes_saved_feedback_to_consumer_and_audit(tmp_
         audit_rules="Review the proposal against the task and saved feedback.",
     )
     assert feedback in audit.render()
+
+
+def test_wechat_rerun_includes_action_attempt_from_an_older_generation(tmp_path):
+    from app.external_action_identity import expected_external_action
+    from app.manual_rerun import build_manual_rerun_instruction
+    from app.wechat.standard_review import DELIVERY_RECONCILIATION_REQUIRED
+    from tests.wechat.test_standard_review_gate import _reviewed
+
+    store, task, context = _context(tmp_path)
+    proposal = _proposal(context)
+    candidate, review = _reviewed(store, task, proposal)
+    execution = store.claim_candidate_execution(candidate["id"], review["id"], "system", 60)
+    action_key = expected_external_action(
+        proposal.proposal.actions[0], business_object_key=task.business_object_key,
+    )["external_action_key"]
+    receipt = store.begin_candidate_action(execution["id"], "system", 0, action_key)
+    store.record_candidate_action_outcome(execution["id"], "system", 0, "failed", {
+        "reason": "wechat_delivery_not_creatable", "detail": DELIVERY_RECONCILIATION_REQUIRED,
+    })
+    store.finish_candidate_execution(execution["id"], "system", "failed", {})
+
+    for _ in range(2):
+        store.fail_reply_task(task.id, "external_action_failed",
+                              expected_execution_generation=task.execution_generation)
+        attempt_id = store.record_reply_attempt(
+            conversation_id=task.conversation_id, conversation_title=task.conversation_title,
+            trigger_message_id=task.trigger_message_id, trigger_sender=task.trigger_sender,
+            trigger_text=task.trigger_text, action="send_reply", sensitivity_kind="normal",
+            send_status="failed", channel="wechat",
+        )
+        store.enqueue_manual_rerun_reply_task(
+            conversation_id=task.conversation_id, conversation_title=task.conversation_title,
+            single_chat=task.single_chat, trigger_message_id=task.trigger_message_id,
+            trigger_create_time=task.trigger_create_time, trigger_sender=task.trigger_sender,
+            trigger_text=task.trigger_text, trigger_message_json=task.trigger_message_json,
+            attempt_id=attempt_id, channel="wechat",
+            expected_execution_generation=task.execution_generation,
+        )
+        [task] = store.claim_reply_tasks(1, channel="wechat")
+
+    instruction = build_manual_rerun_instruction(store, task)
+    rerun_context = build_wechat_task_context(
+        task, reader=Reader(), account=ACCOUNT, manual_rerun=instruction,
+    )
+    rendered = rerun_context.render()
+    assert '"reason":"wechat_delivery_not_creatable"' in rendered
+    assert f'"action_attempt_id":{receipt["id"]}' in rendered
+    assert '"delivery_id":null' in rendered
+    assert '"provider_receipt_id":null' in rendered

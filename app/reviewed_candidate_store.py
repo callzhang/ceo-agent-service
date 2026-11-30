@@ -832,6 +832,25 @@ class ReviewedCandidateStoreMixin:
         with self._connect() as db:
             return [candidate_action_attempt_row(row) for row in db.execute(f"select * from ({NATIVE_CANDIDATE_ACTION_ATTEMPT_SQL}) where execution_id=? order by action_index", (execution_id,))]
 
+    def list_prior_wechat_send_attempts(
+        self, task_id: int, current_generation: str,
+    ) -> tuple[dict[str, object], ...]:
+        """Return historical dispatch facts without reply bodies or provider payloads."""
+        with self._connect() as db:
+            rows = db.execute(f"""select attempt.id as action_attempt_id,
+                owner.execution_generation, attempt.status, receipt.dispatched_at,
+                attempt.provider_receipt_id,
+                json_extract(receipt.outcome_json, '$.reason') as reason,
+                json_extract(receipt.outcome_json, '$.delivery_id') as delivery_id
+                from runs owner
+                join ({NATIVE_CANDIDATE_ACTION_ATTEMPT_SQL}) attempt on attempt.execution_id=owner.id
+                join actions action on action.id=attempt.action_owner_id
+                join action_receipts receipt on receipt.id=attempt.id
+                where owner.task_id=? and owner.execution_generation<>?
+                  and action.action_operation='send_message'
+                order by attempt.id""", (task_id, current_generation)).fetchall()
+            return tuple(dict(row) for row in rows)
+
     def record_candidate_external_action(self, execution_id: int, owner: str, action_index: int, external_action_key: str, operation: str, target_identifiers: dict[str, Any], provider_result: dict[str, Any]) -> dict[str, Any]:
         target_json = _json(target_identifiers)
         provider_json = _json(provider_result)

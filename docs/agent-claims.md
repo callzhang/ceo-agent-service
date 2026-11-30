@@ -56,6 +56,7 @@ reverts committed work they did not author.
 
 ## Current claims
 
+| codex-wechat-rerun-18482 | app/agent_context.py; app/manual_rerun.py; app/reviewed_candidate_store.py; app/system_action_handlers.py; tests/wechat/test_standard_pipeline_adapter.py; tests/wechat/test_send_message_handler.py; docs/architecture.md; docs/runtime-mechanism.md | Restore WeChat rerun evidence and separately repair confirmed pre-delivery rejection recovery. | 2026-11-30 |
 
 
 

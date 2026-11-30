@@ -48,5 +48,9 @@ def build_manual_rerun_instruction(
                 skill_update_requested=source_attempt.skill_update_requested,
                 skill_update_receipts_json=source_attempt.skill_update_receipts_json,
                 prior_audit_feedback=tuple(prior_audit_feedback),
+                prior_send_attempts=(
+                    store.list_prior_wechat_send_attempts(task.id, task.execution_generation)
+                    if task.channel == "wechat" else ()
+                ),
             )
     return manual_rerun
