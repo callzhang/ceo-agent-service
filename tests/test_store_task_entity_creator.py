@@ -250,6 +250,62 @@ def test_pending_single_chat_merge_stale_generation_cas_returns_without_mutation
         assert current["input_version"] == 1
 
 
+def test_pending_single_chat_merge_preserves_manually_retried_tasks_with_runs(tmp_path):
+    from app import run_entity_storage
+
+    store = _target_store(tmp_path / "single-chat-history.sqlite3")
+    older = store.ensure_reply_task(**_creator_kwargs(_spec(
+        "older", single_chat=True, trigger_create_time="2026-10-22T10:00:00Z", manual_rerun_attempt_id=101,
+    )))
+    newer = store.ensure_reply_task(**_creator_kwargs(_spec(
+        "newer", single_chat=True, trigger_create_time="2026-10-22T10:01:00Z", manual_rerun_attempt_id=102,
+    )))
+    with store._immediate_write_transaction() as db:
+        for task in (older, newer):
+            run_entity_storage.create_run(db, values={
+                "task_id": task.id, "execution_generation": task.execution_generation,
+                "role": "consumer", "proposal_revision": 0, "turn_attempt": 0,
+                "operation_id": f"retained-{task.id}", "status": "completed", "session_id": "",
+                "transcript_start": 0, "transcript_end": 0, "structured_error_json": "{}",
+                "error": "", "lease_owner": "", "lease_expires_at": "",
+                "started_at": "start", "completed_at": "done", "updated_at": "done",
+            })
+        before = [tuple(row) for row in db.execute(
+            "select id,status,execution_generation,current_input_id,input_version from tasks order by id"
+        )]
+
+    assert store.replace_pending_single_chat_reply_task_trigger(
+        conversation_id="conversation", trigger_message_id="incoming",
+        trigger_create_time="2026-10-22T10:02:00Z", trigger_sender="sender",
+        trigger_text="incoming body", trigger_message_json='{"id":"incoming"}',
+    ) == 0
+    with store._connect() as db:
+        assert [tuple(row) for row in db.execute(
+            "select id,status,execution_generation,current_input_id,input_version from tasks order by id"
+        )] == before
+        assert db.execute("select count(*) from runs").fetchone()[0] == 2
+        assert db.execute("select count(*) from task_inputs").fetchone()[0] == 2
+
+
+def test_pending_single_chat_merge_leaves_manual_retry_beside_new_task(tmp_path):
+    store = _target_store(tmp_path / "single-chat-mixed.sqlite3")
+    manual = store.ensure_reply_task(**_creator_kwargs(_spec(
+        "manual", single_chat=True, trigger_create_time="2026-10-22T10:00:00Z",
+        manual_rerun_attempt_id=101,
+    )))
+    automatic = store.ensure_reply_task(**_creator_kwargs(_spec(
+        "automatic", single_chat=True, trigger_create_time="2026-10-22T10:01:00Z",
+    )))
+    assert store.replace_pending_single_chat_reply_task_trigger(
+        conversation_id="conversation", trigger_message_id="incoming",
+        trigger_create_time="2026-10-22T10:02:00Z", trigger_sender="sender",
+        trigger_text="incoming", trigger_message_json='{"id":"incoming"}',
+    ) == 1
+    with store._connect() as db:
+        assert task_entity_storage.get_task_with_inputs(db, manual.id)["current_input"]["trigger_message_id"] == "manual"
+        assert task_entity_storage.get_task_with_inputs(db, automatic.id)["current_input"]["trigger_message_id"] == "incoming"
+
+
 def test_pending_single_chat_merge_rolls_back_when_duplicate_task_has_retained_run(tmp_path):
     from app import run_entity_storage
 
