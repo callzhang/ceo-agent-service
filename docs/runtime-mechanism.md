@@ -12,11 +12,11 @@ Attempt HTML／JSON详情只接受当前公开Attempt ID；不再把Actions物�
 
 Derek于2026-10-24批准分阶段退役历史迁移链：部署路径 `prepare_database_schema_release` 只处理当前 Store／Email 版本、Store `2026-10-29.2`→`2026-10-30.1` 的 Email Action 所有权迁移，以及仅 Email 变化的发布；其他版本一律以 `Store schema release needs a verified inverse for this transition` 或 `unsupported current Action source schema; explicit paired release required` 拒绝，较旧提交不再有自动逆迁。部署进度 DAO（`ExistingSchemaUpgradeStateStore`）只接受 Email 账本版本 52／53／54，Email 51 及更早的账本报 `unsupported committed Email schema role`。
 
-闸门进锁并按提交复用（Derek 2026-10-28）：闸门测试在仓库互斥锁（`GitRepository.mutex`，阻塞的 flock）里面跑，和安装同一把锁；拿到锁后先看生产是否已被别人推进（是则直接返回「another deploy got there first」，有发布请求的按 `_ProductionMoved` 重来），再跑测试。通过的结果记在服务数据库同目录 `deploy-gate-passed/<sha>.json`（提交、时间、文件数、摘要行），同一提交再部署或安装失败后重试不再跑；失败、超时、检出失败都不记。10-28 当天 Codex 和两个 Claude 会话同时部署，闸门并行，9 次只过 1 次，7 次超 10 分钟、2 次撞 2 GB，这就是起因。
+发布门禁和安装用同一把仓库互斥锁（`GitRepository.mutex`）。拿到锁后先检查生产是否已被别的发布推进，再对待发布的精确提交运行测试。通过结果记录在服务数据库同目录 `deploy-gate-passed/<sha>.json`，包括提交、时间、选择项数和测试摘要。同一提交重试可复用通过记录。测试失败、超时和检出失败均不写入通过记录。
 
 门禁通过 `tests.support.gate_collection` 复用本次不可变检出副本中原生目录收集器的子节点。逐文件的相同目录枚举只做一次，文件选择、参数化、Package 初始化和夹具仍保留原生行为；错误继续抛出，不缓存测试结果或放宽门禁清单。目录枚举缓存只存于当前 pytest 进程中的收集器，跨提交／进程不复用。回归覆盖原生目录枚举次数、完整用例 ID／顺序、包级夹具、未选文件不执行及收集／断言失败传播；正式门禁仍执行全部选中用例并保持 600 秒／2 GB 限制。
 
-正式部署使用 pytest-xdist 的六个工作进程运行同一份门禁清单，每个进程继续受 600 秒／2 GB 约束，整轮仍受原正式超时约束。进程崩溃或被上限终止时拒绝发布，不启动替代进程。IMAP 慢速 TLS 响应回归在会话初始化后开始测量，继续断言命令本身受 120 毫秒总时限约束。仓库互斥锁、测试失败传播及按已验证提交部署均沿用原逻辑。
+正式部署在一个 pytest 进程中执行 `tests/deploy_gate_cases.txt` 指定的关键用例，覆盖发布、回滚、数据库兼容、队列保留和发送去重。进程继续受 600 秒／2 GB 约束，失败或中止拒绝发布。广覆盖回归由 GitHub Quality CI 分片执行。IMAP 慢速 TLS 响应回归在会话初始化后开始测量，继续断言命令本身受 120 毫秒总时限约束。
 
 功能门禁用少量合成记录复现反馈不在通用列表首屏的场景，验证批次详情仍返回该项已保存的摘要。
 

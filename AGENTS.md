@@ -79,8 +79,8 @@ ceiling and a fixed 10 minute budget (Derek, 2026-10-27: raised from 5) (`tests/
 `tests/support/memory_limit.py`). A process that passes either is ended at once
 and names the test it was running. A parallel run had put six workers at 13-23 GB
 each (about 80 GB) and froze the machine. Do not raise a limit or add a way to
-change it; fix or remove the test that reaches it. A run therefore cannot be the
-whole old suite: the gate suite is `tests/gate_files.txt`.
+change it; fix the test that reaches it. Broad regression coverage runs in
+GitHub Quality CI, and local work runs focused tests for the behavior changed.
 
 ## Production checkout and deploys
 
@@ -121,15 +121,17 @@ production to `origin/main`. Committed-but-unpushed
 work never goes live, so a restart no longer carries another session's
 half-written edits.
 
-Derek, 2026-10-25: `python -m app.deploy` first runs the gate suite (the files
-in `tests/gate_files.txt`, up to six pytest-xdist workers; `tests/conftest.py`
-stops each worker at 2 GB or 10 minutes of real time) at the commit it is going to
-install, in a throwaway clone with a clean environment, and refuses to deploy if any
-test fails, a worker crashes, or the run is stopped. There is no bypass option and no switch: the
-requirement is `TEST_GATE_ENABLED = True` in `app/deploy.py`. The deploy then installs exactly the commit the gate tested, even if `main` moved
-while it ran. A busy machine can make
-the run take longer; the run is stopped at 10 minutes, not extended. Add a test to the
-manifest when it covers current behaviour and is fast.
+Derek, 2026-11-30: `python -m app.deploy` first runs the explicit smoke cases in
+`tests/deploy_gate_cases.txt` in one pytest process at the commit it will
+install. The cases cover release, rollback, database compatibility, queue recovery
+and duplicate delivery. Add a case when it guards a critical release path and
+runs quickly. Run feature-specific regressions during development. GitHub
+Quality CI retains the broader coverage.
+
+The gate uses a temporary checkout and a clean environment. It refuses deployment
+if any case fails or the process stops, including at the 2 GB or 10 minute limit.
+There is no bypass switch. The deploy installs exactly the tested commit even if
+`main` moved while the gate ran.
 `--restart` runs no new code and is not gated.
 
 Derek, 2026-10-28: the gate runs inside the same repository mutex as the install.

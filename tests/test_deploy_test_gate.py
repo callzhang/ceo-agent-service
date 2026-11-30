@@ -1,4 +1,4 @@
-"""`python -m app.deploy` is refused unless the whole suite passes at the target."""
+"""`python -m app.deploy` is refused unless its smoke tests pass at the target."""
 
 from pathlib import Path
 import shutil
@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.deploy import TEST_GATE_ARGS, TEST_GATE_MANIFEST, TEST_GATE_PARALLEL_ARGS, require_green_suite
+from app.deploy import TEST_GATE_ARGS, TEST_GATE_MANIFEST, require_green_suite
 from tests.test_repository_updater import fixture_repo
 
 
@@ -28,7 +28,9 @@ def _runner(*, pytest_code=0, pytest_output="", checkout_code=0, timeout=False):
             if command[1] == "clone" and not checkout_code:
                 clone = Path(command[-1])
                 (clone / "tests").mkdir(parents=True)
-                (clone / TEST_GATE_MANIFEST).write_text("tests/test_a.py\ntests/test_b.py\n")
+                (clone / TEST_GATE_MANIFEST).write_text(
+                    "tests/test_a.py::test_start\ntests/test_b.py::test_rollback\n"
+                )
             return SimpleNamespace(returncode=checkout_code, stderr=b"checkout failed" if checkout_code else b"")
         if timeout:
             raise subprocess.TimeoutExpired(command, kwargs["timeout"])
@@ -44,9 +46,8 @@ def test_gate_passes_and_leaves_nothing_behind(tmp_path: Path):
     require_green_suite(tmp_path / "root", "a" * 40, run=run)
 
     suite = calls[-1]
-    assert suite[0][1:] == [*TEST_GATE_ARGS, *TEST_GATE_PARALLEL_ARGS, "tests/test_a.py", "tests/test_b.py"]
-    assert suite[0][-5:] == [
-        "-n", "6", "--max-worker-restart=0", "tests/test_a.py", "tests/test_b.py",
+    assert suite[0][1:] == [
+        *TEST_GATE_ARGS, "tests/test_a.py::test_start", "tests/test_b.py::test_rollback",
     ]
     workdir = suite[1]["cwd"].parent
     assert not workdir.exists()
@@ -181,7 +182,7 @@ def test_a_missing_manifest_refuses_the_deploy(tmp_path: Path):
     def run(command, **kwargs):
         return SimpleNamespace(returncode=0, stderr=b"")
 
-    with pytest.raises(SystemExit, match="gate_files.txt is missing or empty.*nothing was deployed"):
+    with pytest.raises(SystemExit, match="deploy_gate_cases.txt is missing or empty.*nothing was deployed"):
         require_green_suite(tmp_path / "root", "e" * 40, run=run)
 
 

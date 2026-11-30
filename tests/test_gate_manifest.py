@@ -1,4 +1,4 @@
-"""The deploy gate runs exactly the files in tests/gate_files.txt."""
+"""Validate the targeted deploy manifest and the broader regression manifest."""
 
 from pathlib import Path
 
@@ -39,3 +39,15 @@ def test_manifest_contains_the_tests_of_the_gate_itself():
         "tests/test_deploy_test_gate.py",
         "tests/test_gate_manifest.py",
     } <= listed
+
+
+def test_deploy_gate_uses_a_dedicated_list_of_explicit_cases():
+    from app.deploy import TEST_GATE_MANIFEST
+
+    assert TEST_GATE_MANIFEST == "tests/deploy_gate_cases.txt"
+    cases = (ROOT / TEST_GATE_MANIFEST).read_text().split()
+    assert cases and len(cases) == len(set(cases))
+    for case in cases:
+        path, separator, test = case.partition("::")
+        assert path.startswith("tests/test_") and (ROOT / path).is_file(), case
+        assert separator and test.startswith("test_"), case

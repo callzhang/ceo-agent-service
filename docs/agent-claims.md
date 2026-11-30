@@ -56,7 +56,6 @@ reverts committed work they did not author.
 
 ## Current claims
 
-| codex-deploy-smoke-gate-20261130 | `app/deploy.py` local test scope, `tests/deploy_gate_cases.txt`, `tests/test_deploy_test_gate.py`, `tests/test_gate_manifest.py`, `AGENTS.md` and release gate documentation | User requested focused local release checks instead of the broad regression suite. Preserve selected-commit execution, failure refusal, resource limits, and release safety. | 2026-11-30 |
 
 
 
