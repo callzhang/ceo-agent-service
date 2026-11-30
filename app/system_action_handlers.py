@@ -1081,6 +1081,10 @@ class WechatSendMessageHandler:
 
     def _reconcile_failed_delivery(self, action, candidate, prior) -> ActionOutcome:
         result = json.loads(prior.get("result_json", "{}"))
+        if result.get("reason") == "wechat_delivery_not_creatable":
+            evidence = self.store.wechat_pre_delivery_rejection(prior, candidate["task_id"])
+            if evidence is not None:
+                return ActionOutcome("confirmed_no_effect", evidence)
         delivery_id = result.get("delivery_id")
         delivery = self.store.get_wechat_delivery_by_id(delivery_id) if type(delivery_id) is int else None
         old = self.store.get_review_candidate(prior["execution_id"])

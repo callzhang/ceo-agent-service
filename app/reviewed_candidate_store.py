@@ -575,6 +575,51 @@ class ReviewedCandidateStoreMixin:
             ).fetchone()
             return candidate_action_attempt_row(row)
 
+    @staticmethod
+    def _wechat_pre_delivery_rejection(db, prior, task_id):
+        from app.wechat.standard_review import DELIVERY_RECONCILIATION_REQUIRED
+
+        result = json.loads(prior["result_json"])
+        if result != {
+            "reason": "wechat_delivery_not_creatable",
+            "detail": DELIVERY_RECONCILIATION_REQUIRED,
+        }:
+            return None
+        row = db.execute(f"""select owner.execution_generation from action_receipts receipt
+            join runs owner on owner.id=receipt.execution_run_id
+            join run_execution_progress execution on execution.consumer_run_id=owner.id
+            join run_adopted_reviews review on review.audit_run_id=execution.approved_audit_run_id
+                and review.consumer_run_id=owner.id and review.decision='approve'
+            where receipt.id=? and owner.id=? and owner.task_id=?
+              and receipt.status='failed' and receipt.outcome_json=?
+              and execution.status='failed' and execution.lease_owner=''
+              and not exists (
+                  select 1 from action_receipts effect
+                  where effect.action_id=receipt.action_id
+                    and (coalesce(effect.dispatched_at, '')<>''
+                        or effect.provider_receipt_id is not null
+                        or effect.provider_result_id is not null
+                        or effect.provider_result_json is not null)
+              )
+              and not exists (
+                  select 1 from ({task_delivery_projection('wechat_deliveries')}) delivery
+                  where delivery.reply_task_id=owner.task_id
+                    and delivery.execution_generation=owner.execution_generation
+              )""", (prior["id"], prior["execution_id"], task_id, prior["result_json"])).fetchone()
+        if row is None:
+            return None
+        return {
+            "reason": "wechat_pre_delivery_rejection",
+            "previous_result": result,
+            "action_attempt_id": prior["id"],
+            "execution_generation": row["execution_generation"],
+        }
+
+    def wechat_pre_delivery_rejection(self, prior, task_id):
+        """Read proof that the previous reviewed action stopped before dispatch."""
+        with self._connect() as db:
+            return self._wechat_pre_delivery_rejection(db, prior, task_id)
+
     def record_prior_candidate_action_reconciliation(
         self, execution_id: int, owner: str, action_index: int,
         external_action_key: str, status: str, result: Any,
@@ -615,7 +660,13 @@ class ReviewedCandidateStoreMixin:
                     or prior_action.get("operation") != action.get("operation")
                     or prior_action.get("target") != action.get("target")):
                 raise ValueError("prior action identity differs from the current approved action")
-            if prior_result.get("reason") != "reviewed_message_preparation_mismatch":
+            if result.get("reason") == "wechat_pre_delivery_rejection":
+                if (action.get("capability") != "wechat" or action.get("operation") != "send_message"
+                        or prior_candidate["task_id"] != candidate["task_id"]
+                        or status != "confirmed_no_effect"
+                        or result != self._wechat_pre_delivery_rejection(db, prior, candidate["task_id"])):
+                    raise ValueError("prior WeChat failure lacks pre-delivery rejection evidence")
+            elif prior_result.get("reason") != "reviewed_message_preparation_mismatch":
                 delivery_id = prior_result.get("delivery_id")
                 delivery = (self._native_wechat_delivery(db, delivery_id)
                             if type(delivery_id) is int else None)

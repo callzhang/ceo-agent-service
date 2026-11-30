@@ -131,6 +131,85 @@ def test_a_failure_before_dispatch_fails_and_a_retry_can_send(tmp_path):
     assert store.get_wechat_delivery_for_task(task.id).status == "sent"
 
 
+@pytest.mark.parametrize("case", ["recovered", "blocked", "dispatch_recorded", "delivery_exists"])
+def test_reviewed_retry_after_delivery_creation_rejection(tmp_path, case):
+    from app.system_executor import SystemExecutor
+    from tests.wechat.support import approve_delivery, create_wechat_delivery
+
+    store, task, review, _action, handler, runner, _ = _setup(tmp_path)
+    older = store.ensure_reply_task(
+        channel="wechat", conversation_id=task.conversation_id, conversation_title="Alex",
+        single_chat=True, trigger_message_id="older", trigger_create_time="2026-10-24T09:55:00",
+        trigger_sender="Alex", trigger_text="A previous question",
+    )
+    old_delivery_id = create_wechat_delivery(
+        store, reply_task_id=older.id, account_id="acct-1", target_type="direct",
+        target_id=task.conversation_id, conversation_id=task.conversation_id,
+        reply_text="A previous reply",
+    )
+    approve_delivery(store, old_delivery_id)
+    store.mark_wechat_delivery_sending(old_delivery_id, now="2026-10-24 10:00:01")
+    executor = SystemExecutor(store, handlers={("wechat", "send_message"): handler})
+    first = executor.execute(task, review["candidate_id"], review["review_id"])
+    assert first.error.code == "external_action_failed"
+    assert store.get_wechat_delivery_for_task(task.id) is None and runner.calls == []
+    prior, = store.list_candidate_action_attempts(review["candidate_id"])
+    assert prior["status"] == "failed"
+    assert not prior["provider_receipt_id"]
+
+    if case != "blocked":
+        store.set_wechat_delivery_status(old_delivery_id, "sent")
+    if case == "dispatch_recorded":
+        with store._connect() as db:
+            db.execute("update action_receipts set dispatched_at=current_timestamp where id=?",
+                       (prior["id"],))
+    if case == "delivery_exists":
+        store.create_standard_wechat_delivery(
+            candidate_id=review["candidate_id"], review_id=review["review_id"],
+            action_identity=IDENTITY,
+        )
+    store.fail_reply_task(task.id, "external_action_failed",
+                          expected_execution_generation=task.execution_generation)
+    source_attempt_id = store.record_reply_attempt(
+        conversation_id=task.conversation_id, conversation_title=task.conversation_title,
+        trigger_message_id=task.trigger_message_id, trigger_sender=task.trigger_sender,
+        trigger_text=task.trigger_text, action="send_reply", sensitivity_kind="normal",
+        send_status="failed", channel="wechat",
+    )
+    store.enqueue_manual_rerun_reply_task(
+        conversation_id=task.conversation_id, conversation_title=task.conversation_title,
+        single_chat=task.single_chat, trigger_message_id=task.trigger_message_id,
+        trigger_create_time=task.trigger_create_time, trigger_sender=task.trigger_sender,
+        trigger_text=task.trigger_text, trigger_message_json=task.trigger_message_json,
+        attempt_id=source_attempt_id, channel="wechat",
+        expected_execution_generation=task.execution_generation,
+    )
+    rerun, = store.claim_reply_tasks(1, channel="wechat")
+    key = agent_message_delivery_key(
+        business_object_key=rerun.business_object_key, action_identity=IDENTITY,
+        execution_generation=rerun.execution_generation, proposal_revision=0,
+    )
+    prepared = store.prepare_outbound_postfix("wechat", key, "收到，稍后回复你。", "hi")
+    candidate, approval = _reviewed(store, rerun, _result(text=prepared.final_body))
+    result = executor.execute(rerun, candidate["id"], approval["id"])
+    if case in ("dispatch_recorded", "delivery_exists"):
+        assert result.error.code == "external_action_reconciliation_incomplete"
+        assert runner.calls == []
+        current, = store.list_candidate_action_attempts(review["candidate_id"])
+        assert current["status"] == "failed"
+        return
+    if case == "blocked":
+        assert result.error.code == "external_action_failed"
+        assert store.get_wechat_delivery_for_task(task.id) is None and runner.calls == []
+    else:
+        assert result.outcome == "executed"
+        assert runner.calls == [("Alex", prepared.final_body)]
+        assert store.get_wechat_delivery_for_task(task.id).status == "sent"
+    recovered, = store.list_candidate_action_attempts(review["candidate_id"])
+    assert recovered["status"] == "confirmed_no_effect"
+    assert not recovered["provider_receipt_id"]
+
+
 def test_nothing_is_created_or_sent_while_sending_is_disabled(tmp_path):
     store, task, row, action, handler, runner, _ = _setup(tmp_path, enabled=False)
     outcome = handler.dispatch(action, action_key="k", candidate=row)
