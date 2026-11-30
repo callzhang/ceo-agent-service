@@ -15456,7 +15456,8 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             target_row = db.execute(
                 "select tasks.id from tasks join task_inputs on task_inputs.id=tasks.current_input_id "
                 "and task_inputs.task_id=tasks.id where tasks.kind='reply' and tasks.status='pending' "
-                "and tasks.attempts=0 and task_inputs.channel=? and task_inputs.conversation_id=? "
+                "and tasks.attempts=0 and coalesce(json_extract(tasks.parameters_json, '$.manual_rerun_attempt_id'), 0)=0 "
+                "and task_inputs.channel=? and task_inputs.conversation_id=? "
                 "and task_inputs.single_chat=1 and task_inputs.trigger_create_time<=? "
                 "order by task_inputs.trigger_create_time desc,tasks.id desc limit 1",
                 (channel, conversation_id, trigger_create_time),
@@ -15514,7 +15515,8 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             duplicate_rows = db.execute(
                 "select tasks.id from tasks join task_inputs on task_inputs.id=tasks.current_input_id "
                 "and task_inputs.task_id=tasks.id where tasks.kind='reply' and tasks.status='pending' "
-                "and tasks.attempts=0 and task_inputs.channel=? and task_inputs.conversation_id=? "
+                "and tasks.attempts=0 and coalesce(json_extract(tasks.parameters_json, '$.manual_rerun_attempt_id'), 0)=0 "
+                "and task_inputs.channel=? and task_inputs.conversation_id=? "
                 "and task_inputs.single_chat=1 and tasks.id<>?",
                 (channel, conversation_id, task_id),
             ).fetchall()
