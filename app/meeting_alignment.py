@@ -934,7 +934,7 @@ def reconcile_confirmed_meeting_delivery(
     if job.status != "failed" or job.locked_at or job.send_result_json != "{}":
         return report
     decision, _ = load_persisted_meeting_alignment_decision(job.decision_json)
-    if decision.sensitive_private_messages or decision.target is None:
+    if decision.ordinary_follow_up_messages or decision.sensitive_private_messages or decision.target is None:
         return report
     if decision.target.kind != job.target_kind:
         return report
@@ -2576,7 +2576,11 @@ def _record_where_the_message_landed(dws: Any, delivery: MeetingDeliveryResult) 
     neither has to ask again. A provider that cannot answer leaves the receipt as
     it was: the follow-up itself was delivered either way.
     """
-    receipts = [delivery.send_result, *(private.send_result for private in delivery.sensitive_private_deliveries)]
+    receipts = [
+        delivery.send_result,
+        *(item.send_result for item in delivery.ordinary_follow_up_deliveries),
+        *(item.send_result for item in delivery.sensitive_private_deliveries),
+    ]
     references = {}
     for receipt in receipts:
         if not isinstance(receipt, dict):

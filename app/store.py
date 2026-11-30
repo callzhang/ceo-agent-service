@@ -14184,6 +14184,7 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
         result = MeetingDeliveryResult.model_validate_json(result_json)
         if (result.message_text != prepared.final_body or result.send_result != receipt
                 or result.target_kind != job.target_kind or result.target_id != job.target_id
+                or result.ordinary_follow_up_deliveries
                 or result.sensitive_private_deliveries or result.sensitive_private_merged):
             return False
         try:
@@ -14207,7 +14208,7 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                 return False
             target = db.execute(f"select value from ({state_projection('service_state')}) where key=?",
                 (f"meeting_delivery_target:v1:dingtalk:{key}",)).fetchone()
-            if decision.target is None:
+            if decision.target is None or decision.ordinary_follow_up_messages:
                 return False
             binding_target_kind = (
                 "group" if decision.target.kind == "group"
@@ -14375,6 +14376,7 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                 expected_candidate_sha256,
             )
             or decision.action != "send" or decision.target is None
+            or decision.ordinary_follow_up_messages
             or decision.sensitive_private_messages
             or decision.final_message != current.final_message
         ):

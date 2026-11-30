@@ -269,6 +269,8 @@ class MeetingAlignmentAgent:
             "若会议原文明确把后续工作分配给精确收件人，该分配本身是分享完成该任务所需信息的依据；"
             "候选仅限简要转达该工作和必要会议结论时，不要求另有逐字‘请发送给他’的指示。"
             "不能据此扩大到与该工作无关的内容；敏感内容须另按本次会议敏感私聊规则核验，职位本身也不构成授权。"
+            "逐条核对 ordinary_follow_up_messages 的精确收件人、会议分工证据、独立提醒的必要性和正文，"
+            "每条仅含该负责人所需的普通业务信息。已明确需要独立提醒的普通工作缺失、证据或身份不符、含敏感信息时退回修订。"
             "不执行工具、不联系任何人、不改写候选。只有候选内容和精确收件目标均有证据支持"
             "且适合发送时才能 approve；证据不足或存在实质问题时必须 return 或 reject。"
             "outcome=return 时，feedback 必须包含"
@@ -595,6 +597,7 @@ def build_meeting_alignment_prompt(
 - topic_discussion_evidence 是群内近期消息与本次会议摘要的词项交集线索，必须阅读其具体内容和业务负责人，再判断是否承接本次议题。人员匹配只看 member_precision=匹配参会人数/完整群成员数（3/N），不得使用参会人召回率（3/3）；参考参会名单不完整时保留缺口。准确率不证明业务归属；群成员多不代表更合适。优先选择讨论过同一工作线、负责本次行动且参会人匹配度较高的群。
 - personal 只适用于整场会议均为个人事项，必须返回 audience_scope=personal；只有完整日历 1:1（attendee_evidence=calendar、attendee_roster_complete=true、恰好两名参会人）时，才可以使用 target.kind=direct，目标只能是另一位参会人。
 - 裁员、减员、人员优化的存在、进展和安排本身就是敏感信息，没有具体名单或人数也不得作为普通业务内容发到业务群。业务会议中出现这类组织层面信息，或人员评价、绩效、薪酬、晋升、去留、候选人结论、健康或请假等人员敏感内容时，必须从 final_message 和 message_title 中移除全部敏感详情及间接暗示，并放入独立 sensitive_private_messages；即使群是 HR 群或群成员与会人员高度匹配，也不得把敏感详情放入群消息。
+- ordinary_follow_up_messages 只用于和普通业务总结一起发送的独立任务提醒。会议须明确分配工作，提醒须有独立发送的业务价值。按来源参会人的稳定 user_id 和姓名匹配负责人，每人一条 direct，并在 assignment_evidence 写明来源里的具体分工。普通提醒不得带敏感细节或暗示，无符合项填 []。
 - sensitive_private_messages[].target 必须是 direct，稳定 user_id 必须唯一匹配来源参会人，recipient_evidence 写明具体敏感内容与收件人的参与、决定或后续工作关系。
 {MEETING_SENSITIVE_PRIVATE_SCOPE}
 - 普通的工作分工、交付进展、项目风险和业务结果不是人员敏感内容，不得因为出现姓名就从群消息中删除。
@@ -642,7 +645,7 @@ def build_meeting_alignment_prompt(
 - 措辞不同、补充信息、探索性讨论或已经自然顺畅推进，不算实质分歧。
 - 沉默不算对齐。只有相关各方明确同意、承诺或复述一致，才把议题标为 aligned；主持人单方面宣布结论不够。
 - topics 中有 aligned 时，trigger_reasons 必须包含 aligned_disagreement；topics 中有 unresolved 时，trigger_reasons 必须包含 unresolved_disagreement。两类议题同时存在时两个 trigger 都必须包含。
-- 每场会议最多生成一条业务总结与一条敏感私聊消息；同一合适受众的多个议题必须合并，不得按议题拆成多条，仅当受众不同时拆分。
+- 每场会议最多生成一条普通业务总结；普通跟进和敏感私聊消息分别按目标合同，每种内容每位收件人最多一条，同一人的多项事项合并。
 
 共享消息受众合同：
 {MESSAGE_AUDIENCE_CONTRACT}
@@ -660,7 +663,7 @@ def build_meeting_alignment_prompt(
 - 能只靠会议证据解释时，historical_sources 必须为空数组。只有实际引用了工作人格中的具体判断或案例时才记录工作人格来源。
 - 记录注入的工作人格来源时，historical_sources 的数组元素必须逐字填写 `{work_profile_source}`，不得改写、加标题或写成说明性文字。
 - message_title 必须按完整接收受众的实际披露权限核验，安全时沿用会议原题，否则给出中性业务标题；不得在标题暗示未授权的人员方案。final_message 只写正文；发送层只加 message_title 和时间，不会自动加原始会议标题，不要重复标题或时间。用 Markdown 把正文结构化，提高可读性和信息密度——钉钉按 Markdown 渲染这些消息，加粗、标题和列表都会生效。按实际内容用加粗小节标签（如 **结论**、**后续行动**、**待确认**），小节之间空一行；没有内容的小节不写。多条并列的结论、事项或行动写成 `- ` 列表，列表前空一行、每条单独一行，写清责任人、动作与时间或验收点；单条内容直接成段即可，不必强行套列表。真实 @ 保留在对应的列表项或句子内，不集中到开头。
-- final_message 和 sensitive_private_messages[].message 都不要暴露工具、审计过程、本地路径或置信度。
+- final_message、ordinary_follow_up_messages[].message 和 sensitive_private_messages[].message 都不要暴露工具、审计过程、本地路径或置信度。
 
 目标合同：
 {target_contract}
@@ -935,6 +938,11 @@ def _validate_source_aware_target(
                 raise MeetingAlignmentTargetError(str(exc)) from exc
         elif target is not None and target.kind != "group":
             raise MeetingAlignmentTargetError("business summary requires a verified audience")
+        for followup in decision.ordinary_follow_up_messages:
+            try:
+                meeting_business_direct_recipient(source, followup.target, participant_only=True)
+            except ValueError as exc:
+                raise MeetingAlignmentTargetError(str(exc)) from exc
         for private_message in decision.sensitive_private_messages:
             try:
                 meeting_source_direct_recipient(

@@ -3979,6 +3979,7 @@ def test_delivery_records_the_conversation_the_follow_up_reached():
     dws = FakeDws()
     delivery = SimpleNamespace(
         send_result={"data": {"result": {"openTaskId": "task-1"}}},
+        ordinary_follow_up_deliveries=[SimpleNamespace(send_result={"openTaskId": "task-2"})],
         sensitive_private_deliveries=[],
     )
 
@@ -3986,12 +3987,16 @@ def test_delivery_records_the_conversation_the_follow_up_reached():
 
     assert delivery.send_result["openConversationId"] == "cid-for-task-1"
     assert delivery.send_result["openMessageId"] == "msg-for-task-1"
+    followup_receipt = delivery.ordinary_follow_up_deliveries[0].send_result
+    assert followup_receipt["openConversationId"] == "cid-for-task-2"
+    assert followup_receipt["openMessageId"] == "msg-for-task-2"
 
 
 def test_delivery_does_not_ask_twice_for_a_conversation_it_already_has():
     dws = FakeDws()
     delivery = SimpleNamespace(
         send_result={"openTaskId": "task-1", "openConversationId": "cid-known"},
+        ordinary_follow_up_deliveries=[],
         sensitive_private_deliveries=[],
     )
 

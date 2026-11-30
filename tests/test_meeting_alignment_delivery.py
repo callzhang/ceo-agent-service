@@ -1629,3 +1629,57 @@ def test_invalid_second_sensitive_recipient_blocks_all_meeting_delivery():
     with pytest.raises(MeetingDeliveryError):
         deliver_meeting_alignment(_multi_private_decision(second_id="unknown"), meeting_source(), dws)
     assert not dws.sent
+
+
+def _ordinary_followup(name, user_id):
+    return {
+        "target": {"kind": "direct", "conversation_id": "", "direct_user_id": user_id,
+                   "title": name, "candidates": []},
+        "message": f"Ordinary task for {name}.",
+        "assignment_evidence": f"The transcript explicitly assigned the ordinary task to {name}.",
+    }
+
+
+def test_ordinary_followups_deliver_separately_and_resume_by_exact_recipient(tmp_path):
+    class FailOnceDws(FakeDws):
+        blocked = True
+
+        def send_message(self, conversation_id, text, **kwargs):
+            if kwargs.get("user_id") == "u-b" and "Ordinary task" in text and self.blocked:
+                self.blocked = False
+                raise DwsError("provider unavailable before send")
+            return super().send_message(conversation_id, text, **kwargs)
+
+    payload = _multi_private_decision().model_dump(mode="json")
+    payload["ordinary_follow_up_messages"] = [
+        _ordinary_followup("A", "u-a"), _ordinary_followup("B", "u-b"),
+    ]
+    decision = MeetingAlignmentDecision.model_validate(payload)
+    dws = FailOnceDws()
+    db = tmp_path / "meeting.sqlite3"
+    key = "meeting-alignment:meeting-42:job-42"
+    sender = ServiceMessageSender(store=AutoReplyStore(db), dingtalk=dws)
+    with pytest.raises(MeetingDeliveryRetry):
+        deliver_meeting_alignment(decision, meeting_source(), dws, message_sender=sender, delivery_key=key)
+    assert [m.get("user_id") for m in dws.sent] == [None, "u-a"]
+    assert "Ordinary task for A." in dws.sent[1]["text"]
+
+    result = deliver_meeting_alignment(
+        decision, meeting_source(), dws,
+        message_sender=ServiceMessageSender(store=AutoReplyStore(db), dingtalk=dws), delivery_key=key,
+    )
+    assert [m.get("user_id") for m in dws.sent] == [None, "u-a", "u-b", "u-a", "u-b"]
+    assert {r.target_id for r in result.ordinary_follow_up_deliveries} == {"u-a", "u-b"}
+    assert {r.target_id for r in result.sensitive_private_deliveries} == {"u-a", "u-b"}
+    assert "Private feedback" not in dws.sent[1]["text"]
+    assert "Ordinary task" not in dws.sent[3]["text"]
+
+
+def test_unverified_ordinary_followup_blocks_every_send():
+    payload = send_decision(mention_names=[]).model_dump(mode="json")
+    payload["ordinary_follow_up_messages"] = [_ordinary_followup("B", "unknown")]
+    decision = MeetingAlignmentDecision.model_validate(payload)
+    dws = FakeDws()
+    with pytest.raises(MeetingDeliveryError):
+        deliver_meeting_alignment(decision, meeting_source(), dws)
+    assert not dws.sent

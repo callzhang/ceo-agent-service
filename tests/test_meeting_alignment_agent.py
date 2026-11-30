@@ -376,7 +376,16 @@ def test_audit_prompt_accepts_same_project_group_and_asks_for_a_better_candidate
 
 
 def test_meeting_audit_treats_explicit_followup_assignment_as_limited_share_evidence():
-    decision = MeetingAlignmentDecision.model_validate(valid_send_decision())
+    payload = valid_send_decision()
+    payload["ordinary_follow_up_messages"] = [{
+        "target": {
+            "kind": "direct", "direct_user_id": "mina", "title": "Avery",
+            "conversation_id": "", "candidates": [],
+        },
+        "message": "请在下周带回方案。",
+        "assignment_evidence": "Avery，下周继续梳理方案并带回讨论。",
+    }]
+    decision = MeetingAlignmentDecision.model_validate(payload)
     meeting_source_payload = source().model_dump(mode="json")
     meeting_source_payload["transcript"].append({
         "speaker_name": "Derek",
@@ -404,6 +413,9 @@ def test_meeting_audit_treats_explicit_followup_assignment_as_limited_share_evid
     assert "该分配本身是分享完成该任务所需信息的依据" in codex.prompt
     assert "不能据此扩大到与该工作无关的内容" in codex.prompt
     assert "Avery，下周继续梳理方案并带回讨论。" in codex.prompt
+    assert "逐条核对 ordinary_follow_up_messages" in codex.prompt
+    assert '"direct_user_id":"mina"' in codex.prompt
+    assert "请在下周带回方案。" in codex.prompt
 
 
 def source_with_unresolved_one_to_one_counterpart() -> MeetingSource:

@@ -56,7 +56,6 @@ reverts committed work they did not author.
 
 ## Current claims
 
-| codex-meeting-ordinary-followups-20261129 | app/meeting_alignment_models.py, app/meeting_alignment_agent.py, app/meeting_alignment_delivery.py, app/meeting_alignment.py; app/store.py (meeting recovery checks); focused meeting tests and behavior docs | Approved by Derek. Add independently audited ordinary follow-ups with identity and assignment evidence and verified per-recipient delivery. Preserve sensitive delivery rules and existing receipts. | 2026-11-29 |
 
 
 

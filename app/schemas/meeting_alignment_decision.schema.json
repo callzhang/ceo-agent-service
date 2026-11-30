@@ -197,6 +197,31 @@
       "title": "KeyQuestion",
       "type": "object"
     },
+    "OrdinaryMeetingFollowUp": {
+      "additionalProperties": false,
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/DeliveryTarget"
+        },
+        "message": {
+          "minLength": 1,
+          "title": "Message",
+          "type": "string"
+        },
+        "assignment_evidence": {
+          "description": "会议来源中清楚指派这项普通业务工作的具体依据。",
+          "title": "Assignment Evidence",
+          "type": "string"
+        }
+      },
+      "required": [
+        "target",
+        "message",
+        "assignment_evidence"
+      ],
+      "title": "OrdinaryMeetingFollowUp",
+      "type": "object"
+    },
     "SensitivePrivateMessage": {
       "additionalProperties": false,
       "properties": {
@@ -260,7 +285,7 @@
     }
   },
   "additionalProperties": false,
-  "description": "跨字段规则（由 MeetingAlignmentDecision 及其子模型的校验器生成，违反任意一条整轮判定失败）：\n- aligned topic requires conclusion and alignment_reason：topics[].state=aligned 时，同一条 topic 的 conclusion 与 alignment_reason 都必须非空；state=unresolved 时两者写空字符串\n- aligned_disagreement requires an aligned topic：trigger_reasons 含 aligned_disagreement 时，topics 中至少一条 state=aligned\n- aligned topic requires aligned_disagreement trigger：topics 中出现 state=aligned 时，trigger_reasons 必须含 aligned_disagreement；与上一条互为充要，两者要么同时成立要么同时不成立\n- unresolved_disagreement requires an unresolved topic：trigger_reasons 含 unresolved_disagreement 时，topics 中至少一条 state=unresolved\n- unresolved topic requires unresolved_disagreement trigger：topics 中出现 state=unresolved 时，trigger_reasons 必须含 unresolved_disagreement；与上一条互为充要，两者要么同时成立要么同时不成立\n- unresolved_disagreement requires key_questions：trigger_reasons 含 unresolved_disagreement 时，key_questions 至少一条\n- derek_viewpoint trigger and payload must appear together：trigger_reasons 含 derek_viewpoint 与 derek_viewpoint 为对象必须同时成立；不含该 trigger 时 derek_viewpoint 必须是 null\n- skip actions carry nothing to send：action=skip_interview 或 skip_no_content 时，final_message 必须为空串，target 必须是 null，mention_names 必须是空数组，sensitive_private_messages 必须是 []；原因写入 audit_summary\n- send requires trigger_reasons：trigger_reasons 至少一项\n- send requires final_message：有普通内容时 final_message 必须非空；仅敏感私聊时 final_message 为空、target=null、mention_names=[]，且 sensitive_private_messages 非空\n- send requires an explicit delivery target：有普通内容时 target 必须是对象；仅敏感私聊时 target=null，使用 sensitive_private_messages[].target\n- group target requires candidates and conversation_id：target.kind=group 时，conversation_id 非空且 candidates 至少一条\n- group target must select the first ranked candidate：target.kind=group 时，conversation_id 必须等于 candidates[0].conversation_id\n- group target cannot contain direct_user_id：target.kind=group 时，direct_user_id 这个键仍然必填，但值必须是空字符串 \"\"\n- direct target cannot contain group delivery fields：target.kind=direct 时，conversation_id 与 candidates 两个键仍然必填，但值必须分别是空字符串 \"\" 与空数组 []\n- direct target requires title：target.kind=direct 时，title 必须非空\n- sensitive private message requires business scope：sensitive_private_messages 非空时，audience_scope 必须是 business\n- sensitive private message requires a direct target：sensitive_private_messages[].target.kind 必须是 direct\n- sensitive private message requires a stable direct user id：sensitive_private_messages[].target.direct_user_id 必须是非空的稳定 user_id，写收件人本人在名册里的 user_id，不能留空\n- sensitive private message requires non-empty recipient evidence：sensitive_private_messages[].recipient_evidence 至少一项，且每一项都非空\n- sensitive private messages must have distinct recipients：sensitive_private_messages 每条对应一位不同的收件人，同一人需收取的内容放在同一条中",
+  "description": "跨字段规则（由 MeetingAlignmentDecision 及其子模型的校验器生成，违反任意一条整轮判定失败）：\n- aligned topic requires conclusion and alignment_reason：topics[].state=aligned 时，同一条 topic 的 conclusion 与 alignment_reason 都必须非空；state=unresolved 时两者写空字符串\n- aligned_disagreement requires an aligned topic：trigger_reasons 含 aligned_disagreement 时，topics 中至少一条 state=aligned\n- aligned topic requires aligned_disagreement trigger：topics 中出现 state=aligned 时，trigger_reasons 必须含 aligned_disagreement；与上一条互为充要，两者要么同时成立要么同时不成立\n- unresolved_disagreement requires an unresolved topic：trigger_reasons 含 unresolved_disagreement 时，topics 中至少一条 state=unresolved\n- unresolved topic requires unresolved_disagreement trigger：topics 中出现 state=unresolved 时，trigger_reasons 必须含 unresolved_disagreement；与上一条互为充要，两者要么同时成立要么同时不成立\n- unresolved_disagreement requires key_questions：trigger_reasons 含 unresolved_disagreement 时，key_questions 至少一条\n- derek_viewpoint trigger and payload must appear together：trigger_reasons 含 derek_viewpoint 与 derek_viewpoint 为对象必须同时成立；不含该 trigger 时 derek_viewpoint 必须是 null\n- skip actions carry nothing to send：action=skip_interview 或 skip_no_content 时，final_message 必须为空串，target 必须是 null，mention_names、ordinary_follow_up_messages 和 sensitive_private_messages 都必须是 []；原因写入 audit_summary\n- send requires trigger_reasons：trigger_reasons 至少一项\n- send requires final_message：有普通内容时 final_message 必须非空；仅敏感私聊时 final_message 为空、target=null、mention_names=[]，且 sensitive_private_messages 非空\n- send requires an explicit delivery target：有普通内容时 target 必须是对象；仅敏感私聊时 target=null，使用 sensitive_private_messages[].target\n- group target requires candidates and conversation_id：target.kind=group 时，conversation_id 非空且 candidates 至少一条\n- group target must select the first ranked candidate：target.kind=group 时，conversation_id 必须等于 candidates[0].conversation_id\n- group target cannot contain direct_user_id：target.kind=group 时，direct_user_id 这个键仍然必填，但值必须是空字符串 \"\"\n- direct target cannot contain group delivery fields：target.kind=direct 时，conversation_id 与 candidates 两个键仍然必填，但值必须分别是空字符串 \"\" 与空数组 []\n- direct target requires title：target.kind=direct 时，title 必须非空\n- sensitive private message requires business scope：sensitive_private_messages 非空时，audience_scope 必须是 business\n- sensitive private message requires a direct target：sensitive_private_messages[].target.kind 必须是 direct\n- sensitive private message requires a stable direct user id：sensitive_private_messages[].target.direct_user_id 必须是非空的稳定 user_id，写收件人本人在名册里的 user_id，不能留空\n- sensitive private message requires non-empty recipient evidence：sensitive_private_messages[].recipient_evidence 至少一项，且每一项都非空\n- sensitive private messages must have distinct recipients：sensitive_private_messages 每条对应一位不同的收件人，同一人需收取的内容放在同一条中\n- ordinary follow-up requires a direct target with a stable user ID and name：ordinary_follow_up_messages[].target 必须是 direct，填写来源里的稳定 user_id 和姓名，群字段留空\n- ordinary follow-up requires a message and explicit assignment evidence：ordinary_follow_up_messages 中每条 message 与 assignment_evidence 都必须非空\n- ordinary follow-ups require a primary business summary：ordinary_follow_up_messages 非空时，audience_scope 必须是 business，且普通总结正文和目标必填\n- ordinary follow-ups must have distinct recipients：ordinary_follow_up_messages 每位负责人一条，本人的多项工作放在同一条中",
   "properties": {
     "action": {
       "description": "send=发送会议总结；skip_interview=面试，由 Derek 单独处理，不发送；skip_no_content=没有可共享的信息量，不发送。skip_* 时 final_message 为空串、target 为 null、mention_names 为空数组、sensitive_private_messages 为 []。",
@@ -351,6 +376,14 @@
       "title": "Final Message",
       "type": "string"
     },
+    "ordinary_follow_up_messages": {
+      "description": "仅在发送普通业务总结时填写。会议明确指派且需要独立提醒的普通业务工作，按来源中身份唯一匹配的负责人，每人一条 direct 消息，附明确分工证据。普通跟进不得包含敏感内容；无符合项则为 []。",
+      "items": {
+        "$ref": "#/$defs/OrdinaryMeetingFollowUp"
+      },
+      "title": "Ordinary Follow Up Messages",
+      "type": "array"
+    },
     "sensitive_private_messages": {
       "description": "没有人员敏感内容时写 []；只要存在人员敏感内容就必须独立私聊；每个收件人一条，正文与证据单独对应，即使业务群是 HR 群或参会人高度匹配也不得合并；按具体敏感内容选择来源中身份唯一匹配的应知情个人，可包括有依据的当前用户，不自动发给本人。recipient_evidence 记录稳定来源身份及参与该敏感讨论、承担相关决定或后续工作的依据；非空时 audience_scope 必须是 business。",
       "items": {
@@ -400,6 +433,7 @@
     "target",
     "message_title",
     "final_message",
+    "ordinary_follow_up_messages",
     "sensitive_private_messages",
     "audit_summary",
     "risk",

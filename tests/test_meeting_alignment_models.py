@@ -814,6 +814,19 @@ def cross_field_rule_payloads() -> dict[str, dict]:
     )
     payloads[models.PRIVATE_MESSAGE_EVIDENCE_RULE.message] = private_without_evidence
 
+    followup = ordinary_follow_up_payload()
+    for rule, item in (
+        (models.ORDINARY_FOLLOW_UP_TARGET_RULE, followup | {"target": valid_send_decision()["target"]}),
+        (models.ORDINARY_FOLLOW_UP_EVIDENCE_RULE, followup | {"assignment_evidence": " "}),
+    ):
+        payloads[rule.message] = valid_send_decision() | {"ordinary_follow_up_messages": [item]}
+    payloads[models.ORDINARY_FOLLOW_UP_SUMMARY_RULE.message] = direct_send_decision() | {
+        "ordinary_follow_up_messages": [followup],
+    }
+    payloads[models.DISTINCT_ORDINARY_FOLLOW_UP_RECIPIENTS_RULE.message] = valid_send_decision() | {
+        "ordinary_follow_up_messages": [followup, followup],
+    }
+
     return payloads
 
 
@@ -836,6 +849,14 @@ def private_send_decision():
     payload = valid_send_decision()
     payload["sensitive_private_message"] = sensitive_private_payload()
     return payload
+
+
+def ordinary_follow_up_payload():
+    return {
+        "target": direct_target(),
+        "message": "Report on the rollout by Tuesday.",
+        "assignment_evidence": "The meeting lead assigned the rollout report to this participant.",
+    }
 
 
 def cross_field_rule_satisfying_payloads() -> dict[str, dict]:
@@ -894,6 +915,16 @@ def cross_field_rule_satisfying_payloads() -> dict[str, dict]:
     )
     payloads[models.PRIVATE_MESSAGE_USER_ID_RULE.message] = private_send_decision()
     payloads[models.PRIVATE_MESSAGE_EVIDENCE_RULE.message] = private_send_decision()
+
+    for rule in (
+        models.ORDINARY_FOLLOW_UP_TARGET_RULE,
+        models.ORDINARY_FOLLOW_UP_EVIDENCE_RULE,
+        models.ORDINARY_FOLLOW_UP_SUMMARY_RULE,
+        models.DISTINCT_ORDINARY_FOLLOW_UP_RECIPIENTS_RULE,
+    ):
+        payloads[rule.message] = valid_send_decision() | {
+            "ordinary_follow_up_messages": [ordinary_follow_up_payload()],
+        }
 
     return payloads
 
@@ -1125,6 +1156,24 @@ def test_meeting_audit_persistence_is_bound_to_the_exact_candidate():
     assert not meeting_decision_audit_is_approved(json.dumps(stored))
 
 
+def test_ordinary_follow_up_is_bound_to_the_audit_and_absent_from_legacy_digests():
+    audit = MeetingAlignmentAuditResult(outcome="approve", summary="approved", feedback=None)
+    original = MeetingAlignmentDecision.model_validate(valid_send_decision())
+    old_payload = original.model_dump(mode="json", exclude={"ordinary_follow_up_messages", "sensitive_private_messages"})
+    old_payload["sensitive_private_message"] = None
+    envelope = json.loads(persist_audited_meeting_decision(original, audit, audit_session_id="test"))
+    old_payload["_service_audit"] = envelope["_service_audit"]
+    assert meeting_decision_audit_is_approved(json.dumps(old_payload))
+
+    proposal = valid_send_decision() | {"ordinary_follow_up_messages": [ordinary_follow_up_payload()]}
+    decision = MeetingAlignmentDecision.model_validate(proposal)
+    approved = persist_audited_meeting_decision(decision, audit, audit_session_id="test")
+    assert meeting_decision_audit_is_approved(approved)
+    changed = json.loads(approved)
+    changed["ordinary_follow_up_messages"][0]["assignment_evidence"] = "different evidence"
+    assert not meeting_decision_audit_is_approved(json.dumps(changed))
+
+
 def _skip_payload(action, **override):
     payload = {
         **valid_send_decision(), "action": action, "trigger_reasons": [], "topics": [],
@@ -1149,7 +1198,7 @@ def test_legacy_single_private_message_keeps_its_exact_audit_binding():
     from hashlib import sha256
 
     decision = MeetingAlignmentDecision.model_validate(private_send_decision())
-    payload = decision.model_dump(mode="json")
+    payload = decision.model_dump(mode="json", exclude={"ordinary_follow_up_messages"})
     [payload["sensitive_private_message"]] = payload.pop("sensitive_private_messages")
     digest = sha256(json.dumps(
         payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"),

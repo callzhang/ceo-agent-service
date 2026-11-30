@@ -48,6 +48,22 @@ DISTINCT_PRIVATE_RECIPIENTS_RULE = CrossFieldRule(
     "sensitive private messages must have distinct recipients",
     "sensitive_private_messages 每条对应一位不同的收件人，同一人需收取的内容放在同一条中",
 )
+ORDINARY_FOLLOW_UP_TARGET_RULE = CrossFieldRule(
+    "ordinary follow-up requires a direct target with a stable user ID and name",
+    "ordinary_follow_up_messages[].target 必须是 direct，填写来源里的稳定 user_id 和姓名，群字段留空",
+)
+ORDINARY_FOLLOW_UP_EVIDENCE_RULE = CrossFieldRule(
+    "ordinary follow-up requires a message and explicit assignment evidence",
+    "ordinary_follow_up_messages 中每条 message 与 assignment_evidence 都必须非空",
+)
+ORDINARY_FOLLOW_UP_SUMMARY_RULE = CrossFieldRule(
+    "ordinary follow-ups require a primary business summary",
+    "ordinary_follow_up_messages 非空时，audience_scope 必须是 business，且普通总结正文和目标必填",
+)
+DISTINCT_ORDINARY_FOLLOW_UP_RECIPIENTS_RULE = CrossFieldRule(
+    "ordinary follow-ups must have distinct recipients",
+    "ordinary_follow_up_messages 每位负责人一条，本人的多项工作放在同一条中",
+)
 ALIGNED_TRIGGER_NEEDS_TOPIC_RULE = CrossFieldRule(
     "aligned_disagreement requires an aligned topic",
     "trigger_reasons 含 aligned_disagreement 时，topics 中至少一条 state=aligned",
@@ -78,7 +94,7 @@ DEREK_VIEWPOINT_PAIRING_RULE = CrossFieldRule(
 NO_SEND_EMPTY_RULE = CrossFieldRule(
     "skip actions carry nothing to send",
     "action=skip_interview 或 skip_no_content 时，final_message 必须为空串，target 必须是 null，"
-    "mention_names 必须是空数组，sensitive_private_messages 必须是 []；原因写入 audit_summary",
+    "mention_names、ordinary_follow_up_messages 和 sensitive_private_messages 都必须是 []；原因写入 audit_summary",
 )
 SEND_FINAL_MESSAGE_RULE = CrossFieldRule(
     "send requires final_message",
@@ -145,6 +161,10 @@ MEETING_ALIGNMENT_CROSS_FIELD_RULES: tuple[CrossFieldRule, ...] = (
     PRIVATE_MESSAGE_USER_ID_RULE,
     PRIVATE_MESSAGE_EVIDENCE_RULE,
     DISTINCT_PRIVATE_RECIPIENTS_RULE,
+    ORDINARY_FOLLOW_UP_TARGET_RULE,
+    ORDINARY_FOLLOW_UP_EVIDENCE_RULE,
+    ORDINARY_FOLLOW_UP_SUMMARY_RULE,
+    DISTINCT_ORDINARY_FOLLOW_UP_RECIPIENTS_RULE,
 )
 
 
@@ -317,6 +337,26 @@ class SensitivePrivateMessage(StrictModel):
         return self
 
 
+class OrdinaryMeetingFollowUp(StrictModel):
+    target: DeliveryTarget
+    message: str = Field(min_length=1)
+    assignment_evidence: str = Field(
+        description="会议来源中清楚指派这项普通业务工作的具体依据。"
+    )
+
+    @model_validator(mode="after")
+    def validate_assignment(self) -> Self:
+        target = self.target
+        if (
+            target.kind != "direct" or not target.direct_user_id.strip()
+            or not target.title.strip() or target.conversation_id.strip() or target.candidates
+        ):
+            raise ValueError(ORDINARY_FOLLOW_UP_TARGET_RULE.message)
+        if not self.message.strip() or not self.assignment_evidence.strip():
+            raise ValueError(ORDINARY_FOLLOW_UP_EVIDENCE_RULE.message)
+        return self
+
+
 def meeting_source_direct_recipient(
     source: MeetingSource,
     target: DeliveryTarget,
@@ -468,6 +508,14 @@ class MeetingAlignmentDecision(StrictModel):
             "普通业务群选群无需逐一核验成员披露授权。"
         )
     )
+    ordinary_follow_up_messages: list[OrdinaryMeetingFollowUp] = Field(
+        default_factory=list,
+        description=(
+            "仅在发送普通业务总结时填写。会议明确指派且需要独立提醒的普通业务工作，"
+            "按来源中身份唯一匹配的负责人，每人一条 direct 消息，附明确分工证据。"
+            "普通跟进不得包含敏感内容；无符合项则为 []。"
+        ),
+    )
     sensitive_private_messages: list[SensitivePrivateMessage] = Field(
         default_factory=list,
         description=(
@@ -527,6 +575,7 @@ class MeetingAlignmentDecision(StrictModel):
                 self.final_message.strip()
                 or self.target is not None
                 or self.mention_names
+                or self.ordinary_follow_up_messages
                 or self.sensitive_private_messages
             ):
                 raise ValueError(NO_SEND_EMPTY_RULE.message)
@@ -534,6 +583,13 @@ class MeetingAlignmentDecision(StrictModel):
         recipient_ids = {message.target.direct_user_id.strip() for message in self.sensitive_private_messages}
         if len(recipient_ids) != len(self.sensitive_private_messages):
             raise ValueError(DISTINCT_PRIVATE_RECIPIENTS_RULE.message)
+        ordinary_followups = self.ordinary_follow_up_messages
+        if ordinary_followups and (
+            self.audience_scope != "business" or self.target is None or not self.final_message.strip()
+        ):
+            raise ValueError(ORDINARY_FOLLOW_UP_SUMMARY_RULE.message)
+        if len({item.target.direct_user_id.strip() for item in ordinary_followups}) != len(ordinary_followups):
+            raise ValueError(DISTINCT_ORDINARY_FOLLOW_UP_RECIPIENTS_RULE.message)
         trigger_reasons = set(self.trigger_reasons)
         topic_states = {topic.state for topic in self.topics}
         if (
@@ -617,6 +673,8 @@ class MeetingAlignmentAuditResult(StrictModel):
 
 def meeting_alignment_decision_digest(decision: MeetingAlignmentDecision) -> str:
     payload = decision.model_dump(mode="json")
+    if not payload["ordinary_follow_up_messages"]:
+        payload.pop("ordinary_follow_up_messages")
     messages = payload["sensitive_private_messages"]
     if len(messages) < 2:
         # Preserve the exact Audit digest of stored zero/one-recipient decisions.

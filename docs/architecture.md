@@ -2572,6 +2572,8 @@ The explicit stalled Reply Task recovery API (`POST /api/console/history/tasks/{
 
 Stalled recovery also refuses live dispatcher owners, unexpired or unparseable Run/runtime leases, and missing dispatcher ownership history. These checks run inside the same immediate transaction as the task/generation transition.
 
+会议的普通业务总结候选可以携带面向多位负责人的普通任务提醒。每位负责人使用来源参会名册中的稳定身份，候选记录会议明确分工的依据，独立 Audit 逐条核验收件人、依据与正文。总结、普通提醒和敏感私聊各有独立投递回执，同一人需要多项普通提醒时合并成一条。所有批准的消息完成后才结束本次投递。
+
 仅有敏感结论或行动时，Meeting 仍为 `send`，普通 `target=null`、`final_message=""`、`mention_names=[]`，只投递 `sensitive_private_messages`，不生成群占位消息，也不使用 `skip_no_content`。单收件人的既有 `:sensitive` 投递键及回执继续有效；日历回写跳过。混合会议的共享日历只使用普通总结正文，即使两部分合并在同一条单聊中。会议 Skill 的安装文件、不可变修订、运行绑定和定时任务引用须通过现有托管 Skill 设置与正式重启流程一起更新。
 涉及不同收件人时，候选为每人提供独立私聊、来源身份和内容相关的披露依据，Audit 对完整候选逐条核验。敏感私聊正文不进入系统通知预览；混合会议的通知只取普通正文，仅敏感会议只提示私聊已发送。
 

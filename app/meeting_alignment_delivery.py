@@ -15,6 +15,7 @@ from app.meeting_alignment_models import (
     MeetingAlignmentDecision,
     MeetingParticipant,
     MeetingSource,
+    OrdinaryMeetingFollowUp,
     SensitivePrivateMessage,
     meeting_business_direct_recipient,
     meeting_source_direct_recipient,
@@ -26,7 +27,7 @@ class MeetingDeliveryError(RuntimeError):
     """The delivery target contradicts the authoritative meeting source."""
 
 
-class SensitivePrivateDeliveryResult(BaseModel):
+class MeetingDirectDeliveryResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     target_id: str
@@ -46,7 +47,8 @@ class MeetingDeliveryResult(BaseModel):
     unresolved_mention_names: list[str]
     send_result: dict[str, Any]
     message_text: str = ""
-    sensitive_private_deliveries: list[SensitivePrivateDeliveryResult] = Field(default_factory=list)
+    ordinary_follow_up_deliveries: list[MeetingDirectDeliveryResult] = Field(default_factory=list)
+    sensitive_private_deliveries: list[MeetingDirectDeliveryResult] = Field(default_factory=list)
     sensitive_private_merged: bool = False
 
 
@@ -164,18 +166,28 @@ def deliver_meeting_alignment(
     direct_open_dingtalk_id = ""
     target_title = source.title
     private_messages = decision.sensitive_private_messages
+    ordinary_followups = decision.ordinary_follow_up_messages
     if target is None and not private_messages:
         raise MeetingDeliveryError("meeting delivery requires an explicit target")
     recipient_ids = {message.target.direct_user_id.strip() for message in private_messages}
     if len(recipient_ids) != len(private_messages):
         raise MeetingDeliveryError("sensitive private messages must have distinct recipients")
-    for private_message in private_messages:
-        try:
-            meeting_source_direct_recipient(
-                source, private_message.target, participant_only=True
+    try:
+        private_recipients = {
+            item.target.direct_user_id: meeting_source_direct_recipient(
+                source, item.target, participant_only=True
             )
-        except ValueError as exc:
-            raise MeetingDeliveryError(str(exc)) from exc
+            for item in private_messages
+        }
+        ordinary_recipients = {
+            item.target.direct_user_id: meeting_business_direct_recipient(
+                source, item.target, participant_only=True
+            )
+            for item in ordinary_followups
+        }
+    except ValueError as exc:
+        raise MeetingDeliveryError(str(exc)) from exc
+    for private_message in private_messages:
         if not private_message.recipient_evidence or any(
             not evidence.strip() for evidence in private_message.recipient_evidence
         ):
@@ -213,14 +225,12 @@ def deliver_meeting_alignment(
         raise ValueError("meeting delivery key is required")
     base_delivery_key = delivery_key
     if target is None:
-        prepared_private = _prepare_private_deliveries(
-            private_messages, decision, source, message_sender=message_sender,
-            legacy_key=delivery_key, base_key=base_delivery_key,
+        prepared_private = _prepare_direct_deliveries(
+            [(message, _private_delivery_key(decision, message, legacy_key=delivery_key, base_key=base_delivery_key))
+             for message in private_messages],
+            private_recipients, decision, source, message_sender=message_sender,
         )
-        private_deliveries = [
-            _deliver_sensitive_private_message(message, decision, source, message_sender=message_sender, prepared=prepared)
-            for message, prepared in prepared_private
-        ]
+        private_deliveries = _deliver_direct_messages(prepared_private, decision, message_sender, kind="sensitive")
         first = private_deliveries[0]
         return MeetingDeliveryResult(
             target_kind="direct", target_id=first.target_id,
@@ -345,7 +355,7 @@ def deliver_meeting_alignment(
         # A confirmed same-target action is an immutable delivery fact, not a
         # request to send revised prose under its old idempotency key.
         receipt = message_sender.store.get_outbound_postfix_receipt("dingtalk", delivery_key)
-        if (not private_messages and receipt is not None
+        if (not private_messages and not ordinary_followups and receipt is not None
                 and message_sender.store.get_outbound_postfix("dingtalk", f"{delivery_key}:sensitive") is None
                 and dws.verify_message_send_result(receipt).get("state") == "sent"):
             return MeetingDeliveryResult(
@@ -366,10 +376,14 @@ def deliver_meeting_alignment(
         )
         if message_sender.store.get_outbound_postfix("dingtalk", split_key) is not None:
             raise MeetingDeliveryError("merged primary conflicts with a prepared sensitive action")
-    prepared_private = _prepare_private_deliveries(
-        [message for message in private_messages if message is not merged_private],
-        decision, source, message_sender=message_sender,
-        legacy_key=delivery_key, base_key=base_delivery_key,
+    prepared_private = _prepare_direct_deliveries(
+        [(message, _private_delivery_key(decision, message, legacy_key=delivery_key, base_key=base_delivery_key))
+         for message in private_messages if message is not merged_private],
+        private_recipients, decision, source, message_sender=message_sender,
+    )
+    prepared_ordinary = _prepare_direct_deliveries(
+        [(message, _ordinary_followup_delivery_key(base_delivery_key, message)) for message in ordinary_followups],
+        ordinary_recipients, decision, source, message_sender=message_sender,
     )
     message_text = prepared.final_body
     message_title = f"会议跟进｜{decision.message_title}"
@@ -398,10 +412,8 @@ def deliver_meeting_alignment(
         raise MeetingDeliveryRetry(f"meeting send failed: {exc}") from exc
     if send_result.get("success") is False:
         raise MeetingDeliveryError("provider rejected primary meeting message")
-    private_deliveries = [
-        _deliver_sensitive_private_message(message, decision, source, message_sender=message_sender, prepared=prepared)
-        for message, prepared in prepared_private
-    ]
+    ordinary_deliveries = _deliver_direct_messages(prepared_ordinary, decision, message_sender, kind="ordinary")
+    private_deliveries = _deliver_direct_messages(prepared_private, decision, message_sender, kind="sensitive")
     return MeetingDeliveryResult(
         target_kind=target_kind,
         target_id=target_id,
@@ -410,6 +422,7 @@ def deliver_meeting_alignment(
         unresolved_mention_names=unresolved_names,
         send_result=send_result,
         message_text=message_text,
+        ordinary_follow_up_deliveries=ordinary_deliveries,
         sensitive_private_deliveries=private_deliveries,
         sensitive_private_merged=merged_private is not None,
     )
@@ -451,66 +464,64 @@ def _private_delivery_key(
     return f"{base_key}:target:sensitive:{recipient}"
 
 
-def _prepare_private_deliveries(
-    messages: list[SensitivePrivateMessage],
+def _ordinary_followup_delivery_key(base_key: str, message: OrdinaryMeetingFollowUp) -> str:
+    recipient = sha256(message.target.direct_user_id.strip().encode()).hexdigest()
+    return f"{base_key}:target:ordinary-follow-up:{recipient}"
+
+
+def _prepare_direct_deliveries(
+    messages: list[tuple[SensitivePrivateMessage | OrdinaryMeetingFollowUp, str]],
+    recipients: dict[str, MeetingParticipant],
     decision: MeetingAlignmentDecision,
     source: MeetingSource,
     *,
     message_sender: ServiceMessageSender,
-    legacy_key: str,
-    base_key: str,
-) -> list[tuple[SensitivePrivateMessage, PreparedOutboundMessage]]:
+) -> list[tuple[MeetingParticipant, PreparedOutboundMessage]]:
     prepared_messages = []
-    for message in messages:
+    for message, key in messages:
+        recipient = recipients[message.target.direct_user_id]
         body = meeting_followup_message(decision, source, final_message=message.message)
         try:
             prepared = message_sender.prepare_meeting_alignment(
-                delivery_key=_private_delivery_key(
-                    decision, message, legacy_key=legacy_key, base_key=base_key,
-                ),
+                delivery_key=key,
                 body=body, original_text=source.summary,
-                target_kind="user", target_id=message.target.direct_user_id.strip(),
+                target_kind="user", target_id=recipient.user_id.strip(),
             )
         except ValueError as exc:
             raise MeetingDeliveryError(str(exc)) from exc
         if not _prepared_content_matches(prepared, body):
-            raise MeetingDeliveryError("prepared sensitive body does not match the original content")
-        prepared_messages.append((message, prepared))
+            raise MeetingDeliveryError("prepared direct meeting body does not match the original content")
+        prepared_messages.append((recipient, prepared))
     return prepared_messages
 
 
-def _deliver_sensitive_private_message(
-    private_message: SensitivePrivateMessage,
+def _deliver_direct_messages(
+    messages: list[tuple[MeetingParticipant, PreparedOutboundMessage]],
     decision: MeetingAlignmentDecision,
-    source: MeetingSource,
-    *,
     message_sender: ServiceMessageSender,
-    prepared: PreparedOutboundMessage,
-) -> SensitivePrivateDeliveryResult:
-    target = private_message.target
-    try:
-        recipient = meeting_source_direct_recipient(
-            source, target, participant_only=True
-        )
-    except ValueError as exc:
-        raise MeetingDeliveryError(str(exc)) from exc
-    try:
-        send_result = message_sender.send_meeting_alignment_prepared(
-            prepared,
-            conversation_id=None,
-            user_id=recipient.user_id.strip(),
-            title=f"会议跟进｜{decision.message_title}",
-        ).provider_result
-    except (DwsError, subprocess.TimeoutExpired, TimeoutError) as exc:
-        raise MeetingDeliveryRetry("sensitive meeting message send failed") from exc
-    if send_result.get("success") is False:
-        raise MeetingDeliveryError("provider rejected sensitive meeting message")
-    return SensitivePrivateDeliveryResult(
-        target_id=recipient.user_id,
-        target_title=recipient.name,
-        send_result=send_result,
-        message_text=prepared.final_body,
-    )
+    *,
+    kind: Literal["ordinary", "sensitive"],
+) -> list[MeetingDirectDeliveryResult]:
+    results = []
+    for recipient, prepared in messages:
+        try:
+            send_result = message_sender.send_meeting_alignment_prepared(
+                prepared,
+                conversation_id=None,
+                user_id=recipient.user_id.strip(),
+                title=f"会议跟进｜{decision.message_title}",
+            ).provider_result
+        except (DwsError, subprocess.TimeoutExpired, TimeoutError) as exc:
+            raise MeetingDeliveryRetry(f"{kind} meeting message send failed") from exc
+        if send_result.get("success") is False:
+            raise MeetingDeliveryError(f"provider rejected {kind} meeting message")
+        results.append(MeetingDirectDeliveryResult(
+            target_id=recipient.user_id,
+            target_title=recipient.name,
+            send_result=send_result,
+            message_text=prepared.final_body,
+        ))
+    return results
 
 
 def _group_delivery_state(
