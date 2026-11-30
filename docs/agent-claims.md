@@ -56,6 +56,8 @@ reverts committed work they did not author.
 
 ## Current claims
 
+| codex-meeting-group-summary-once-20261130 | `app/meeting_alignment_agent.py` ordinary meeting audience instructions, `tests/test_meeting_alignment_agent.py`, matching meeting behavior docs | User confirmed group coverage suffices for ordinary assignments and duplicate direct reminders must be removed. Keep the separate sensitive audience rules. | 2026-11-30 |
+
 
 
 
