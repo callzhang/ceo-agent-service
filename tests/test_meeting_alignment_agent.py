@@ -1956,6 +1956,29 @@ def test_planner_and_audit_compare_group_purpose_with_whole_meeting_summary():
         assert "exact attendee/group equality is not required" in prompt
 
 
+def test_planner_and_audit_treat_group_coverage_as_sufficient_for_ordinary_actions():
+    decision = MeetingAlignmentDecision.model_validate({
+        **valid_send_decision(),
+        "final_message": "普通行动：Alex 完成灰度验证，Avery 提交结果。",
+        "ordinary_follow_up_messages": [],
+    })
+    routed = FakeRoutedMeetingExecution(_audit_result_json())
+    planner_prompt = build_meeting_alignment_prompt(
+        source(), work_profile="", work_profile_source="test"
+    )
+    MeetingAlignmentAgent(MeetingAlignmentCodexRunner(routed_execution=routed)).audit(
+        source(), decision, run_id=9,
+    )
+    for prompt in (planner_prompt, routed.calls[0]["prompt"]):
+        assert "群总结能送达负责人且已写清负责人和行动时，一条群消息就够了" in prompt
+        assert "仅在有独立提醒需要的具体证据时才单独私信" in prompt
+        assert "同一负责人的多项独立提醒合成一条" in prompt
+
+    audit_prompt = routed.calls[0]["prompt"]
+    assert "不因缺少私信而退回已覆盖的普通行动" in audit_prompt
+    assert "有重复私信时要求移除" in audit_prompt
+
+
 def test_sensitive_private_summary_can_address_source_identified_principal():
     payload = summary_payload()
     payload['sensitive_private_message'] = {

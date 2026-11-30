@@ -60,6 +60,12 @@ MEETING_BUSINESS_GROUP_SCOPE = (
     "equality is not required. Group size, overlap and discovery rank cannot replace "
     "the actual work relationship. "
 )
+MEETING_ORDINARY_FOLLOW_UP_SCOPE = (
+    "群总结能送达负责人且已写清负责人和行动时，一条群消息就够了。"
+    "普通行动优先写进合适的业务群总结，必要时在对应事项旁 @ 负责人。"
+    "仅在有独立提醒需要的具体证据时才单独私信。"
+    "任务已明确指派本身不构成另发理由，同一负责人的多项独立提醒合成一条。"
+)
 MEETING_SENSITIVE_PRIVATE_SCOPE = (
     "Ordinary meeting information goes to the appropriate business group; sensitive information "
     "goes into separate sensitive_private_messages, one independently supported message per recipient, "
@@ -270,7 +276,8 @@ class MeetingAlignmentAgent:
             "候选仅限简要转达该工作和必要会议结论时，不要求另有逐字‘请发送给他’的指示。"
             "不能据此扩大到与该工作无关的内容；敏感内容须另按本次会议敏感私聊规则核验，职位本身也不构成授权。"
             "逐条核对 ordinary_follow_up_messages 的精确收件人、会议分工证据、独立提醒的必要性和正文，"
-            "每条仅含该负责人所需的普通业务信息。已明确需要独立提醒的普通工作缺失、证据或身份不符、含敏感信息时退回修订。"
+            "每条仅含该负责人所需的普通业务信息。不因缺少私信而退回已覆盖的普通行动，有重复私信时要求移除。"
+            "缺少有证据支持的必要独立提醒、证据或身份不符、含敏感信息时退回修订。"
             "不执行工具、不联系任何人、不改写候选。只有候选内容和精确收件目标均有证据支持"
             "且适合发送时才能 approve；证据不足或存在实质问题时必须 return 或 reject。"
             "outcome=return 时，feedback 必须包含"
@@ -287,6 +294,7 @@ class MeetingAlignmentAgent:
             + "Never include sensitive details or indirect hints in the group body or title, even when the group is HR-only or attendee matching is high. "
             + "Prefer the business group selected from relevant group discussion and attendee-member matching for the sanitized ordinary summary. If complete discovery finds no suitable group, send it by direct message to one source-identified meeting attendee; when there is only one attendee other than the principal, use that attendee, otherwise prefer the attendee most relevant to the discussion. The ordinary direct target may be any source-identified attendee other than the principal. Bind the target to that attendee's stable source user_id and never choose the principal. do not require an explicit owner assignment for the recipient. Do not review each group member's individual disclosure authorization for ordinary business content. "
             + MEETING_BUSINESS_GROUP_SCOPE
+            + MEETING_ORDINARY_FOLLOW_UP_SCOPE
             + "The group's recent topics need not repeat this meeting's topic (a project group that discussed annotation statistics fits a meeting about acceptance sampling for the same project). "
             + "If you return the target, name the better candidate from the supplied candidates and say why; do not return only to say the proof is missing. "
             + MEETING_SENSITIVE_PRIVATE_SCOPE
@@ -597,7 +605,8 @@ def build_meeting_alignment_prompt(
 - topic_discussion_evidence 是群内近期消息与本次会议摘要的词项交集线索，必须阅读其具体内容和业务负责人，再判断是否承接本次议题。人员匹配只看 member_precision=匹配参会人数/完整群成员数（3/N），不得使用参会人召回率（3/3）；参考参会名单不完整时保留缺口。准确率不证明业务归属；群成员多不代表更合适。优先选择讨论过同一工作线、负责本次行动且参会人匹配度较高的群。
 - personal 只适用于整场会议均为个人事项，必须返回 audience_scope=personal；只有完整日历 1:1（attendee_evidence=calendar、attendee_roster_complete=true、恰好两名参会人）时，才可以使用 target.kind=direct，目标只能是另一位参会人。
 - 裁员、减员、人员优化的存在、进展和安排本身就是敏感信息，没有具体名单或人数也不得作为普通业务内容发到业务群。业务会议中出现这类组织层面信息，或人员评价、绩效、薪酬、晋升、去留、候选人结论、健康或请假等人员敏感内容时，必须从 final_message 和 message_title 中移除全部敏感详情及间接暗示，并放入独立 sensitive_private_messages；即使群是 HR 群或群成员与会人员高度匹配，也不得把敏感详情放入群消息。
-- ordinary_follow_up_messages 只用于和普通业务总结一起发送的独立任务提醒。会议须明确分配工作，提醒须有独立发送的业务价值。按来源参会人的稳定 user_id 和姓名匹配负责人，每人一条 direct，并在 assignment_evidence 写明来源里的具体分工。普通提醒不得带敏感细节或暗示，无符合项填 []。
+- {MEETING_ORDINARY_FOLLOW_UP_SCOPE}
+- ordinary_follow_up_messages 只填写有必要单独发送、且会议明确分配的普通行动。按来源参会人的稳定 user_id 和姓名匹配负责人，在 assignment_evidence 写明来源里的具体分工。普通提醒不得带敏感细节或暗示，无符合项填 []。
 - sensitive_private_messages[].target 必须是 direct，稳定 user_id 必须唯一匹配来源参会人，recipient_evidence 写明具体敏感内容与收件人的参与、决定或后续工作关系。
 {MEETING_SENSITIVE_PRIVATE_SCOPE}
 - 普通的工作分工、交付进展、项目风险和业务结果不是人员敏感内容，不得因为出现姓名就从群消息中删除。
