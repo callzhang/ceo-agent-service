@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -77,6 +78,70 @@ def test_failed_remove_survives_restart_for_retry(setup):
     provider.reject = False
     ProcessingReaction(AutoReplyStore(store.path), provider).sync()
     assert provider.calls[-1] == ('remove', 'm1')
+
+
+@pytest.mark.parametrize(
+    ('source_conversation', 'returned_message', 'replies', 'settled'),
+    [
+        ('native-cid', 'm1', [], True),
+        ('native-cid', 'm1', [{'emoji': '👍', 'replyUsers': ['someone']}], True),
+        ('native-cid', 'm1', [{'text': '处理中', 'replyUsers': ['someone']}], False),
+        ('native-cid', 'm1', [{'unknown': True}], False),
+        ('native-cid', 'm1', None, False),
+        ('native-cid', 'm1', ConnectionError('temporarily unavailable'), False),
+        ('native-cid', 'different-message', [], False),
+        ('c1', 'm1', [], False),
+    ],
+)
+def test_reconcile_legacy_progress_only_with_exact_provider_absence(
+    setup, source_conversation, returned_message, replies, settled,
+):
+    store, provider, progress = setup
+    provider.reject = True
+    progress.start('c1', 'm1')
+    progress.finish('c1', 'm1')
+    with store._connect() as db:
+        db.execute("update tasks set status='done' where kind='reply'")
+    provider.calls.clear()
+
+    def read_source(message_id):
+        provider.calls.append(('read_source', message_id))
+        return SimpleNamespace(open_message_id=message_id, open_conversation_id=source_conversation)
+
+    def read_replies(message_id):
+        provider.calls.append(('read_replies', message_id))
+        if isinstance(replies, ConnectionError):
+            raise replies
+        return {'success': True, 'result': {'messages': [
+            {'openMessageId': returned_message, 'emotionReplyList': replies},
+        ]}}
+
+    provider.read_exact_message_by_id = read_source
+    provider.list_message_emotion_replies = read_replies
+    progress.sync()
+    key = progress._key('c1', 'm1')
+    saved = json.loads(store.get_service_state(key))
+
+    if not settled:
+        assert 'reconciliation' not in saved
+        assert saved['removing'] is True
+        if source_conversation != 'c1':
+            assert provider.calls == [('read_source', 'm1'), ('read_replies', 'm1')]
+        return
+
+    receipt = saved['reconciliation']
+    assert receipt['message_id'] == 'm1'
+    assert receipt['conversation_id'] == 'native-cid'
+    assert receipt['matching_reactions'] == 0
+    assert receipt['task_id'] == store.get_reply_task_for_message('c1', 'm1').id
+    assert saved['added'] is False
+    assert provider.calls == [('read_source', 'm1'), ('read_replies', 'm1')]
+
+    restarted = ProcessingReaction(AutoReplyStore(store.path), provider)
+    restarted.sync()
+    restarted.finish('c1', 'm1')
+    assert provider.calls == [('read_source', 'm1'), ('read_replies', 'm1')]
+    assert json.loads(store.get_service_state(key)) == saved
 
 
 def test_interrupted_add_intent_resumes(setup):

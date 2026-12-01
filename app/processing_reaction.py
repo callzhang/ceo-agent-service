@@ -1,11 +1,15 @@
 """Service-owned temporary DingTalk progress reactions."""
 from __future__ import annotations
-from app.state_definitions import state_projection
 
 import hashlib
 import json
 import logging
+from datetime import datetime, timezone
 from threading import RLock
+
+from app.state_definitions import state_projection
+from app.state_storage import update_state_rows
+from app.task_entity_storage import get_task
 
 logger = logging.getLogger(__name__)
 TEMPLATE_KEY = 'dingtalk_processing_reaction_template'
@@ -77,6 +81,11 @@ class ProcessingReaction:
                 if not saved:
                     return
                 state = json.loads(saved)
+                if state.get('reconciliation') is not None:
+                    return
+                if state['removing'] and state['added'] is False:
+                    if self._reconcile_alias_removal(key, saved, state):
+                        return
                 state['removing'] = True
                 self.store.set_service_state(key, json.dumps(state, ensure_ascii=False))
                 result = self.dws.remove_message_text_emotion(conversation_id, message_id,
@@ -87,13 +96,84 @@ class ProcessingReaction:
         except Exception:
             logger.warning('Could not remove processing reaction for %s', message_id, exc_info=True)
 
+    def _reconcile_alias_removal(self, key, saved, state) -> bool:
+        """Handle a proved alias without sending a removal to either conversation."""
+        alias, message_id = state['conversation_id'], state['message_id']
+        if self._key(alias, message_id) != key:
+            return True
+        task = self.store.get_reply_task_for_message(alias, message_id, channel='dingtalk')
+        if task is None or task.status not in {'done', 'skipped', 'failed'}:
+            return False
+        source = self.dws.read_exact_message_by_id(message_id)
+        if (source is None or source.open_message_id != message_id
+                or not source.open_conversation_id or source.open_conversation_id == alias):
+            return False
+        response = self.dws.list_message_emotion_replies(message_id)
+        replies = self._exact_reaction_list(response, message_id)
+        if replies is None or not self._progress_is_absent(replies, state['template']):
+            return True
+
+        state['reconciliation'] = {
+            'outcome': 'confirmed_absent',
+            'task_id': task.id,
+            'execution_generation': task.execution_generation,
+            'message_id': message_id,
+            'conversation_id': source.open_conversation_id,
+            'matching_reactions': 0,
+            'provider_reactions': len(replies),
+            'observed_at': datetime.now(timezone.utc).isoformat(),
+        }
+        with self.store._immediate_write_transaction() as db:
+            current = get_task(db, task.id)
+            if (current is not None and current['status'] == task.status
+                    and current['execution_generation'] == task.execution_generation
+                    and current['input_version'] == task.input_version):
+                update_state_rows(
+                    db, 'service_state',
+                    {'value': json.dumps(state, ensure_ascii=False)},
+                    where_sql='key=? and value=?', parameters=(key, saved),
+                )
+        return True
+
+    @staticmethod
+    def _exact_reaction_list(response, message_id):
+        if not isinstance(response, dict) or response.get('success') is not True:
+            return None
+        result = response.get('result')
+        messages = result.get('messages') if isinstance(result, dict) else None
+        if not isinstance(messages, list) or len(messages) != 1:
+            return None
+        message = messages[0]
+        if not isinstance(message, dict) or message.get('openMessageId') != message_id:
+            return None
+        replies = message.get('emotionReplyList')
+        return replies if isinstance(replies, list) else None
+
+    @staticmethod
+    def _progress_is_absent(replies, template) -> bool:
+        expected = {template['text'], template['emotion_name'], template['emotion_id']}
+        for reply in replies:
+            if not isinstance(reply, dict):
+                return False
+            identities = {
+                str(value)
+                for field in ('emoji', 'text', 'emotionName', 'emotionId')
+                if type(value := reply.get(field)) in (str, int) and value != ''
+            }
+            if not identities or identities & expected:
+                return False
+        return True
+
     def sync(self):
         """Recover progress using existing delivery/task facts on normal passes."""
         try:
             with _LOCK:
                 with self.store._connect() as db:
-                    rows = db.execute('select value from (' + state_projection('service_state') + ') where key like ?',
-                                      (SOURCE_PREFIX + '%',)).fetchall()
+                    rows = db.execute(
+                        'select value from (' + state_projection('service_state') + ') where key like ?'
+                        " and json_type(value, '$.reconciliation') is null",
+                        (SOURCE_PREFIX + '%',),
+                    ).fetchall()
                 for row in rows:
                     state = json.loads(row['value'])
                     cid, mid = state['conversation_id'], state['message_id']

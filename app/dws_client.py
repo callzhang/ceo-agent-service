@@ -2307,6 +2307,18 @@ class DwsClient:
     def read_message_by_id(
         self, conversation: DingTalkConversation, message_id: str,
     ) -> DingTalkMessage | None:
+        message = self.read_exact_message_by_id(
+            message_id, conversation_title=conversation.title,
+            single_chat=conversation.single_chat,
+        )
+        if message is None or message.open_conversation_id != conversation.open_conversation_id:
+            return None
+        return self.resolve_native_reply_sender(message) if message.raw_payload.get("senderId") else message
+
+    def read_exact_message_by_id(
+        self, message_id: str, *, conversation_title: str = "", single_chat: bool = False,
+    ) -> DingTalkMessage | None:
+        """Read one exact message and its provider conversation, with no sender enrichment."""
         payload = self.run_json([
             self.dws_bin, "chat", "+messages-mget", "--msg-ids", message_id,
             "--no-reactions", "--no-threads", "--format", "json",
@@ -2328,16 +2340,14 @@ class DwsClient:
                 or (row["text"] is not None and not isinstance(row["text"], str))):
             return None
         messages = self.parse_messages(
-            payload, conversation_title=conversation.title,
-            single_chat=conversation.single_chat,
+            payload, conversation_title=conversation_title, single_chat=single_chat,
         )
         if len(messages) != 1:
             return None
         message = messages[0]
-        if (message.open_message_id != message_id
-                or message.open_conversation_id != conversation.open_conversation_id):
+        if message.open_message_id != message_id or not message.open_conversation_id.strip():
             return None
-        return self.resolve_native_reply_sender(message) if message.raw_payload.get("senderId") else message
+        return message
 
     def read_mentioned_messages(
         self,
