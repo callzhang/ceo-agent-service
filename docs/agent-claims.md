@@ -5,8 +5,6 @@
 
 # Concurrent agent file claims
 
-| codex-meeting-quote-20261201 | app/meeting_alignment_models.py; tests/test_meeting_alignment_delivery.py; docs/runtime-mechanism.md | Normalize enclosing citation labels for exact transcript checks on the approved ordinary assignee workflow. | 2026-12-01 |
-
 
 
 
