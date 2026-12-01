@@ -5,8 +5,6 @@
 
 # Concurrent agent file claims
 
-| codex-active-failures-20261201 | app/worker.py DingTalk intake, app/dingtalk_delivery_repair.py and History task route registration; focused tests and behavior docs | Meeting change committed. Own approved intake deduplication and exact provider-receipt duplicate closure only. | 2026-12-01 |
-
 
 
 
