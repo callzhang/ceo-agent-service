@@ -2357,6 +2357,7 @@ def test_oa_read_only_followup_preserves_verified_decision(tmp_path: Path, same_
         **_consumer_result_payload(information_completeness=0.5),
         "outcome": "no_action", "proposal": None,
         "summary": "当前没有新的待办。", "stage_index": 1,
+        "purpose_output": {"action": "no_action", "reason": "等待财务和人力核实事前记录。"},
         "predecessor_review_id": review["review_id"],
     }
     last_consumer = _complete_consumer_run(
@@ -2391,6 +2392,11 @@ def test_oa_read_only_followup_preserves_verified_decision(tmp_path: Path, same_
         assert item["approval_review"]["scores"]["information_completeness"] == "100%"
     else:
         assert decision is None
+        assert item["action_pills"][0]["status"] == "pending"
+        assert item["actions"]["terminal"] is False
+        assert item["status"]["requires_decision"] is False
+        assert "等待财务和人力核实事前记录。" in item["approval_review"]["status_message"]
+        assert {entry["label"]: entry["value"] for entry in item["metadata"]}["send status"] == "skipped"
     assert store.get_reply_attempt(attempt_id).send_status == "skipped"
 
 

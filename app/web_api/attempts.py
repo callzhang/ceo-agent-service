@@ -565,6 +565,7 @@ def _action_links(
     *,
     rerun_block_reason: str = "",
     reassess_current_oa: bool = False,
+    oa_open_after_review: bool = False,
 ) -> dict[str, Any]:
     from app.audit_web import _sent_reply_has_recall_target
 
@@ -574,7 +575,9 @@ def _action_links(
         and str(getattr(attempt, "action", "") or "").strip().lower()
         == "direct_unsubscribe"
     )
-    terminal = status in {"done", "sent", "skipped", "completed", "commented", "calendar", "document", "reacted"}
+    terminal = not oa_open_after_review and status in {
+        "done", "sent", "skipped", "completed", "commented", "calendar", "document", "reacted",
+    }
     dingtalk_url = ""
     approval_url = _oa_url(attempt, reply_task)
     if approval_url:
@@ -1442,6 +1445,13 @@ def build_attempt_detail(
                 if attempt.oa_action == "comment" and attempt.send_status != "skipped"
                 else f"钉钉仍待{waiting_for}，本轮审阅未执行审批动作。"
             )
+            if attempt.send_status == "skipped" and display_reviewed is not None:
+                reviewed_result = _stored_json(display_reviewed["candidate_json"], {})
+                purpose = reviewed_result.get("purpose_output") if isinstance(reviewed_result, dict) else None
+                if isinstance(purpose, dict) and purpose.get("action") == "no_action":
+                    reason = purpose.get("reason")
+                    if isinstance(reason, str) and reason.strip():
+                        status_message = f"钉钉仍待{waiting_for}。{reason.strip()}"
     if oa_decision is not None:
         if oa_decision["receipt"] is not None:
             status_message = f"审批已{oa_decision['label']}，操作结果已核验。"
@@ -1536,7 +1546,11 @@ def build_attempt_detail(
     elif what_happened["reached_the_outside_world"] or what_happened.get("reused_external_actions"):
         external_effect = _external_effect_sentence(what_happened)
     oa_action = oa_decision["operation"] if oa_decision is not None else attempt.oa_action
-    action_pills = [{"label": _attempt_action_label_text(attempt), "status": attempt.send_status}]
+    display_status = "pending" if oa_open_after_review else attempt.send_status
+    action_pills = [{
+        "label": "审批待处理" if oa_open_after_review else _attempt_action_label_text(attempt),
+        "status": display_status,
+    }]
     if oa_action.strip():
         action_pills.append({"label": f"🧾 {oa_action.strip()}", "status": oa_action})
     if attempt.calendar_response_status.strip():
@@ -1620,7 +1634,7 @@ def build_attempt_detail(
             "trigger_sender": normalize_display_value(attempt.trigger_sender),
         },
         "status": {
-            "raw": "pending" if oa_open_after_review else normalize_display_value(attempt.send_status),
+            "raw": normalize_display_value(display_status),
             "subject": normalize_display_value(next((line.strip() for line in attempt.trigger_text.splitlines() if line.strip()), "未记录事项摘要")[:180]),
             "message": status_message,
             "requires_decision": requires_decision,
@@ -1700,6 +1714,7 @@ def build_attempt_detail(
             attempt, agent_sessions, reply_task, sent_reply, rerun,
             rerun_block_reason=rerun_block_reason,
             reassess_current_oa=reassess_current_oa,
+            oa_open_after_review=oa_open_after_review,
         ),
         "agent_sessions": agent_sessions,
         "runtime_attempts": runtime_attempts,

@@ -14,6 +14,7 @@
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-oa-pending-attempt-display | app/web_api/attempts.py; tests/test_console_attempt_detail_api.py; OA Attempt detail display documentation | Use the verified current-screen OA pending state for the badge, wait reason and terminal hint. | 2026-11-30 |
 
 Several agents (Claude Code sessions and Codex) edit this working tree at the
 same time. This file is the shared claim board: it exists so that two agents
