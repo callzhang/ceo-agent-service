@@ -14,6 +14,7 @@
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex/repair-email-discovery-diagnostics-20261201 | app/email_scheduled_command.py, tests/test_email_scheduled_command.py, docs/runtime-mechanism.md and this row | Preserve sanitized failed-account diagnostics in the scheduled Email discovery occurrence. Preserve retry eligibility, classification and delivery. | Active in /private/tmp/ceo-repair-email-discovery-20261201 |
 
 Several agents (Claude Code sessions and Codex) edit this working tree at the
 same time. This file is the shared claim board: it exists so that two agents
