@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -30,6 +31,7 @@ from app.email_task_producer import (
     EmailClassificationTaskProducer,
 )
 from app.email_worker import (
+    _account_id,
     _build_email_source_factory,
     _close_email_source,
     _email_worker_health_recorder,
@@ -289,7 +291,8 @@ class EmailMessageCheckOnceCommand:
                 (("discovered", 0), ("failures", 0)), True,
             )
         active_model = bootstrap.load_active_model()
-        account_errors: list[Exception] = []
+        account_errors: dict[str, Exception] = {}
+        failure_details: list[str] = []
 
         def scan_with_backoff(account: Mapping[str, object], model: object) -> object:
             for attempt in range(DISCOVERY_NETWORK_MAX_ATTEMPTS):
@@ -308,34 +311,54 @@ class EmailMessageCheckOnceCommand:
                         not is_transient_connection_error(exc)
                         or attempt == DISCOVERY_NETWORK_MAX_ATTEMPTS - 1
                     ):
-                        account_errors.append(exc)
+                        account_errors[_account_id(account)] = exc
                         raise
                     self.sleep(retry_delay_seconds(1.0, attempt))
             raise AssertionError("unreachable email discovery retry loop exit")
+
+        def record_health(scope: str, payload: Mapping[str, object]) -> object:
+            prefix = "account:"
+            if scope.startswith(prefix) and payload.get("status") == "failed":
+                account_id = scope.removeprefix(prefix)
+                account_label = (
+                    account_id
+                    if re.fullmatch(r"[A-Za-z0-9_-]{1,160}", account_id)
+                    else "unknown"
+                )
+                error = account_errors.get(account_id)
+                error_code = (
+                    CONNECTION_UNAVAILABLE
+                    if error is not None and is_transient_connection_error(error)
+                    else payload["error_code"]
+                )
+                error_type = payload.get("error_type")
+                detail = f"{account_label}={error_code}"
+                if error_type:
+                    detail += f"/{error_type}"
+                failure_details.append(detail)
+            return bootstrap.record_health(scope, payload)
 
         try:
             metrics = run_email_discovery_once(
                 accounts,
                 active_model,
                 scan_account=scan_with_backoff,
-                record_health=bootstrap.record_health,
+                record_health=record_health,
             )
         finally:
             close_model = getattr(active_model, "close", None)
             if callable(close_model):
                 close_model()
         if metrics["failures"]:
-            if len(account_errors) == metrics["failures"] and all(
-                is_transient_connection_error(exc) for exc in account_errors
-            ):
-                raise TransientEmailDiscoveryError(
-                    "email discovery failed for "
-                    f"{metrics['failures']} account operation(s)"
-                ) from account_errors[0]
-            raise RuntimeError(
+            message = (
                 "email discovery failed for "
-                f"{metrics['failures']} account operation(s)"
+                f"{metrics['failures']} account operation(s): {', '.join(failure_details)}"
             )
+            if len(account_errors) == metrics["failures"] and all(
+                is_transient_connection_error(exc) for exc in account_errors.values()
+            ):
+                raise TransientEmailDiscoveryError(message) from next(iter(account_errors.values()))
+            raise RuntimeError(message)
         summary = (
             "email-message-check-once "
             f"accounts={metrics['accounts']} "

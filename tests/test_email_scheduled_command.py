@@ -243,6 +243,38 @@ def test_email_discovery_mixed_external_and_internal_failures_remain_internal() 
     assert delays == [1.0, 2.0]
 
 
+def test_email_discovery_failure_report_keeps_safe_details_for_each_failed_account() -> None:
+    def scan_account(account, _model):
+        if account["account_id"] == "available":
+            return {"persisted_count": 1}
+        if account["account_id"] == "offline":
+            raise TimeoutError("private provider response")
+        raise ValueError("secret local input")
+
+    health = []
+    bootstrap = SimpleNamespace(
+        load_enabled_accounts=lambda: tuple(
+            {"account_id": account} for account in ("available", "offline", "invalid")
+        ),
+        load_active_model=lambda: object(),
+        scan_account=scan_account,
+        record_health=lambda scope, payload: health.append((scope, payload)),
+    )
+    command = EmailMessageCheckOnceCommand(
+        SimpleNamespace(), dependency_builder=lambda _: bootstrap, sleep=lambda _: None,
+    )
+
+    with pytest.raises(RuntimeError) as raised:
+        command()
+
+    assert str(raised.value) == (
+        "email discovery failed for 2 account operation(s): "
+        "offline=connection_unavailable/TimeoutError, "
+        "invalid=provider_runtime_error/ValueError"
+    )
+    assert dict(health)["account:available"]["persisted_count"] == 1
+
+
 def test_scheduled_loader_widens_only_the_history_embedding_deadline(
     tmp_path, monkeypatch
 ) -> None:
@@ -728,12 +760,13 @@ def test_email_discovery_retries_reported_account_connection_outage(
 
     with pytest.raises(
         TimeoutError if transient else RuntimeError, match="email discovery failed"
-    ):
+    ) as raised:
         EmailMessageCheckOnceCommand(
             SimpleNamespace(),
             dependency_builder=lambda _settings: bootstrap,
             sleep=delays.append,
         )()
 
+    assert f"account-1={error_code}" in str(raised.value)
     assert len(attempts) == retry_count
     assert delays == ([1.0, 2.0] if transient else [])
