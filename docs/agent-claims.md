@@ -56,8 +56,6 @@ reverts committed work they did not author.
 
 ## Current claims
 
-| codex-dingtalk-duplicate-restart-20261201 | app/dingtalk_delivery_repair.py; app/store.py restart reconciliation only; tests/test_dingtalk_delivery_repair.py; docs/runtime-mechanism.md; own claim | Preserve the approved verified duplicate settlement through service restart for the same terminal Run only. Follow existing production deploy gate and reverify receipt without dispatch. | Active |
-
 
 
 
