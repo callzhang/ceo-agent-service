@@ -158,6 +158,9 @@ class PanelController:
     def update(self, snapshot, *, idle_seconds, window=None, frame=None):
         if idle_seconds < IDLE_SECONDS:
             self.highest_activation_attempt = 0
+            if not self.visible:
+                self.hide()
+                return
         draft = snapshot.presentation if snapshot is not None else None
         if self.draft != draft:
             self.hide()
@@ -165,7 +168,7 @@ class PanelController:
             self.hide()
             return
         if self.activation_deadline is not None:
-            if idle_seconds < IDLE_SECONDS or self.clock() >= self.activation_deadline:
+            if self.clock() >= self.activation_deadline:
                 self.hide()
                 return
             if window is None or frame is None or not window.frontmost or self.window != window.identity:

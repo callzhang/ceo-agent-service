@@ -155,6 +155,20 @@ def test_no_presentation_is_recorded_until_the_native_view_is_visible():
     save.assert_called_once_with(DRAFT.id)
 
 
+def test_invisible_native_view_waits_for_idle_again_after_user_activity():
+    view, save = Mock(), Mock()
+    controller = PanelController(view, Mock(), highest_presented=0, save_presented=save)
+    front = replace(WINDOW, frontmost=True)
+    view.show.side_effect = [False, True]
+    controller.update(BATCH, idle_seconds=30, window=front, frame=FRAME)
+    controller.update(BATCH, idle_seconds=1, window=front, frame=FRAME)
+    view.show.assert_called_once_with(FRAME, DRAFT)
+    save.assert_not_called()
+
+    controller.update(BATCH, idle_seconds=30, window=front, frame=FRAME)
+    save.assert_called_once_with(DRAFT.id)
+
+
 def test_restart_only_presents_drafts_newer_than_the_persisted_batch():
     view, activate = Mock(), Mock(return_value=True)
     state = {"highest": 0}
