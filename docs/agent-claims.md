@@ -56,8 +56,6 @@ reverts committed work they did not author.
 
 ## Current claims
 
-| codex-repair-dingtalk-roster-throttle-20261201 | app/dws_client.py native chat group members read handling in run_json, tests/test_dws_client.py focused group-read cases, runtime note and this row | Fix current meeting roster collection restart on the documented-in-production DWS read throttle 430104 by using existing bounded rate backoff for the same group and cursor. No writes, permission retries, audience selection or changes to other claimant hunks. | 2026-12-01 |
-
 
 
 
