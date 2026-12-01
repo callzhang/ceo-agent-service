@@ -56,8 +56,6 @@ reverts committed work they did not author.
 
 ## Current claims
 
-| codex-fix-imap-login-transport | app/email_imap_readonly.py login exception cleanup only; tests/test_email_scheduled_command.py scheduled login regression; docs/runtime-mechanism.md; own claim | Retain typed IMAP interruptions through login so scheduled discovery uses existing bounded per-account retry, with credential failures unchanged. Production deploy and receipt readback. | Active |
-
 
 
 
