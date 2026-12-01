@@ -763,6 +763,7 @@ Email 的分类确认不是 Agent 运行，也不会创建通用 `reply_task`。
 Reply Task 的 stale 恢复另由独立 Email watchdog 周期执行，不依赖 Agent consumer 处理完当前任务。它复用 generation/CAS 恢复，只回收超过 stale 阈值且当前 generation 没有运行中 Run 或 RuntimeAttempt 的 Email Task；有活动执行记录的任务继续保持 processing。watchdog 只将原任务释放回队列，不执行外部邮件动作、不刷新租约，也不改写 History。
 
 退订入口原文读取复用 `EmailSourceReader`：按当前保存的来源坐标和文件夹事实精确读取原信，位置变化时使用该读取器既有的定位流程，继续核对 UIDVALIDITY、稳定 Message-ID 与原文版本。已知位置有效时不枚举所有文件夹或扫描全邮箱邮件头；读取失败继续进入原任务现有错误处理，不能替换为其他邮件或其他退订入口。
+较新的邮箱观测将原位置标为不可用时，按原 Message-ID 在供应商标记的垃圾邮件和废纸篓目录查询索引候选。读取前核对完整 Message-ID、当前 UIDVALIDITY 和唯一性，读取后沿用原有来源版本校验。已知位置仍按原路径读取。找不到、匹配不唯一或位置在读取期间变化时继续报原文不可用。查询只读邮箱，不刷新历史坐标或改变退订和邮件移动的执行条件。
 
 邮件原文与模型输入清理的未完成任务检查，按 `input_compacted` 从当前输入正文或原生 `input_provenance_json.source` 读取同一个 `classification_id`。正式恢复后的 compacted pending/processing 任务仍保留对应原文依赖；无关任务不阻塞清理，也不把已清空的正文当 JSON 解析。
 

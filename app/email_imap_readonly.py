@@ -37,7 +37,7 @@ from app.email_imap_transport import (
 )
 from app.email_important import ImportantSignals, normalize_important_signals
 from app.email_html_text import html_to_text
-from app.email_provider_folders import ProviderFolder
+from app.email_provider_folders import FolderRole, ProviderFolder
 from app.email_unsubscribe import (
     ConnectedMailboxOtp,
     EmailOtpChallenge,
@@ -540,7 +540,7 @@ class ImapReadonlyAdapter:
         )
 
     def locate_message(
-        self, locator: EmailProviderLocator, *, folder: str,
+        self, locator: EmailProviderLocator, *, folder: str, indexed: bool = False,
     ) -> EmailProviderLocator:
         """Locate one exact Message-ID in an explicitly observed current folder."""
         if locator.account_id != self.account_id:
@@ -551,12 +551,14 @@ class ImapReadonlyAdapter:
         status, _ = self.session.select(mailbox, readonly=True)
         _require_ok(status, "IMAP readonly select failed")
         generation = _uidvalidity(self.session.response("UIDVALIDITY"))
-        # Message-ID domains are canonicalized locally. Some providers index
-        # HEADER by the exact original spelling, so a normalized search can
-        # miss a message that is present. Read header-only candidates and apply
-        # the existing canonical identity contract, rather than guessing case
-        # variants or accepting a sender/subject match.
-        status, data = self.session.uid("SEARCH", None, "ALL")
+        # The index bounds a search without a confirmed current folder.
+        # In a known folder, scanning headers still handles providers whose
+        # index requires the original spelling of a canonicalized domain.
+        search = (
+            ("HEADER", "Message-ID", encode_imap_mailbox_argument(locator.rfc_message_id))
+            if indexed else ("ALL",)
+        )
+        status, data = self.session.uid("SEARCH", None, *search)
         _require_ok(status, "IMAP UID search failed")
         uids = _search_uids(data)
         matches = []
@@ -587,25 +589,31 @@ class ImapReadonlyAdapter:
         return matches[0]
 
     def locate_message_across_folders(
-        self, locator: EmailProviderLocator,
+        self, locator: EmailProviderLocator, *,
+        folder_roles: frozenset[FolderRole] | None = None,
     ) -> EmailProviderLocator:
-        """Resolve one exact RFC Message-ID in the current selectable folders."""
+        """Resolve one exact RFC Message-ID among the eligible selectable folders."""
         if locator.account_id != self.account_id:
             raise ValueError("email source account mismatch")
         if locator.rfc_message_id is None:
             raise LookupError("email source has no Message-ID for moved lookup")
         operation_deadline = getattr(self.session, "operation_deadline", None)
+        timeout = (
+            IMAP_READ_TIMEOUT_SECONDS if folder_roles is not None
+            else IMAP_SOURCE_LOOKUP_TIMEOUT_SECONDS
+        )
         deadline_scope = (
-            operation_deadline(IMAP_SOURCE_LOOKUP_TIMEOUT_SECONDS)
-            if callable(operation_deadline)
-            else nullcontext()
+            operation_deadline(timeout) if callable(operation_deadline) else nullcontext()
         )
         with deadline_scope:
             matches = []
             for folder in self.list_folders():
+                if folder_roles is not None and folder.role not in folder_roles:
+                    continue
                 try:
+                    arguments = {} if folder_roles is None else {"indexed": True}
                     matches.append(
-                        self.locate_message(locator, folder=folder.display_name)
+                        self.locate_message(locator, folder=folder.display_name, **arguments)
                     )
                 except EmailSourceMessageMissing:
                     continue

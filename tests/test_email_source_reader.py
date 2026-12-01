@@ -128,7 +128,7 @@ def test_native_body_reference_does_not_invent_to_or_cc_from_flat_recipients(sto
 
 def observe(
     store, folder, *, observed_at="2026-01-02T00:00:00+00:00",
-    stable_message_identity=LOCATOR.stable_message_identity,
+    stable_message_identity=LOCATOR.stable_message_identity, state="available",
 ):
     with store._connect() as db:
         db.execute("begin immediate")
@@ -137,7 +137,7 @@ def observe(
             {
                 "account_id": "a",
                 "stable_message_identity": stable_message_identity,
-                "state": "available",
+                "state": state,
                 "provider_folder_id": folder,
                 "provider_folder_name": folder,
                 "observed_at": observed_at,
@@ -160,6 +160,62 @@ def test_observed_moved_folder_is_resolved_with_real_readonly_provider(stored):
         stored.get_email_source_location("a", LOCATOR.stable_message_identity)["uid"]
         == 1
     )
+
+
+@pytest.mark.parametrize("matches", [("Trash",), ("Trash", "Junk"), ()])
+def test_fresh_unavailable_message_uses_exact_readonly_junk_trash_search(stored, matches):
+    from app.email_provider_folders import FolderRole, ProviderFolder
+    from tests.test_email_exact_source import HEADERS
+
+    observe(stored, None, state="unavailable")
+    adapter, session = source(
+        headers=HEADERS.replace(b"source@example.test", b"source@EXAMPLE.test"),
+        search_result=b"7", uidvalidity=99,
+    )
+    adapter.list_folders = lambda: (
+        ProviderFolder("inbox", "INBOX", FolderRole.INBOX),
+        ProviderFolder("trash", "Trash", FolderRole.TRASH),
+        ProviderFolder("junk", "Junk", FolderRole.JUNK),
+    )
+    selected = ""
+    original_select = session.select
+    original_uid = session.uid
+
+    def select(folder, readonly=False):
+        nonlocal selected
+        selected = folder
+        return original_select(folder, readonly=readonly)
+
+    def uid(command, *args):
+        if command == "SEARCH":
+            assert args == (None, "HEADER", "Message-ID", LOCATOR.rfc_message_id)
+            return "OK", [b"7" if selected in matches else b""]
+        return original_uid(command, *args)
+
+    session.select = select
+    session.uid = uid
+    before = stored.path.read_bytes()
+
+    if len(matches) == 1:
+        message = reader(stored, adapter).read("a", LOCATOR.stable_message_identity)
+        assert (message["folder"], message["uid"], message["uidValidity"]) == ("Trash", 7, 99)
+        assert message["textBody"] == "complete body"
+    else:
+        with pytest.raises(LookupError, match="Message-ID is (ambiguous|missing)"):
+            reader(stored, adapter).read("a", LOCATOR.stable_message_identity)
+        assert not any(call[-1] == "(BODY.PEEK[1])" for call in session.calls)
+
+    assert all(call[1] in {"Trash", "Junk"} and call[2] for call in session.calls if call[0] == "select")
+    assert session.calls[-1] == ("logout",)
+    assert stored.path.read_bytes() == before
+
+
+def test_stale_unavailable_observation_keeps_newer_original_coordinates(stored):
+    observe(stored, None, state="unavailable", observed_at="2025-12-31T23:59:59+00:00")
+    adapter, session = source()
+    message = reader(stored, adapter).read("a", LOCATOR.stable_message_identity)
+    assert (message["folder"], message["uid"]) == ("INBOX", 1)
+    assert not any(call[:2] == ("uid", "SEARCH") for call in session.calls)
 
 
 def test_older_available_observation_does_not_override_newer_source_location(stored):

@@ -4,6 +4,7 @@ import json
 from datetime import datetime, timezone
 
 from app.email_classifier_contracts import EmailProviderLocator
+from app.email_provider_folders import FolderRole
 
 
 def build_email_source_reader(store, *, environment_factory):
@@ -129,7 +130,7 @@ class EmailSourceReader:
             thread_id=location["thread_identity"] or None,
         )
         folder = None
-        if location["state"] == "available":
+        if location["state"] in {"available", "unavailable"}:
             location_updated_at = _parse_source_location_timestamp(
                 location["updated_at"]
             )
@@ -137,8 +138,14 @@ class EmailSourceReader:
                 location["observed_at"]
             )
             if observation_observed_at >= location_updated_at:
-                folder = location["provider_folder_name"]
-            else:
+                if location["state"] == "available":
+                    folder = location["provider_folder_name"]
+                elif locator.rfc_message_id is not None:
+                    moved = source.locate_message_across_folders(
+                        locator, folder_roles=frozenset({FolderRole.JUNK, FolderRole.TRASH}),
+                    )
+                    return moved, False, moved.folder
+            elif location["state"] == "available":
                 folder = locator.folder
         same_folder_lookup = (
             folder == locator.folder and locator.rfc_message_id is not None
