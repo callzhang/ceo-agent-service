@@ -108,6 +108,32 @@ def test_delayed_foreground_does_not_reactivate_or_present_when_user_resumes_act
     view.show.assert_not_called()
 
 
+def test_activation_waits_for_the_same_window_to_settle_before_showing():
+    view, activate = Mock(), Mock(return_value=True)
+    controller = PanelController(view, activate, highest_presented=0, save_presented=Mock(), clock=lambda: 1)
+    controller.update(BATCH, idle_seconds=31, window=WINDOW, frame=FRAME)
+    controller.update(BATCH, idle_seconds=31.4)
+    front = replace(WINDOW, frontmost=True)
+    controller.update(BATCH, idle_seconds=31.8, window=front, frame=None)
+    controller.update(BATCH, idle_seconds=32, window=replace(front, element="transient"), frame=FRAME)
+    view.show.assert_not_called()
+    activate.assert_called_once_with(WINDOW.pid)
+    controller.update(BATCH, idle_seconds=32.3, window=front, frame=FRAME)
+    view.show.assert_called_once_with(FRAME, DRAFT)
+
+
+def test_activation_that_does_not_settle_before_the_deadline_stays_hidden():
+    view, activate = Mock(), Mock(return_value=True)
+    clock = Mock(return_value=10)
+    controller = PanelController(view, activate, highest_presented=0, save_presented=Mock(), clock=clock)
+    controller.update(BATCH, idle_seconds=31, window=WINDOW, frame=FRAME)
+    clock.return_value = 12
+    controller.update(BATCH, idle_seconds=33)
+    controller.update(BATCH, idle_seconds=34, window=replace(WINDOW, frontmost=True), frame=FRAME)
+    activate.assert_called_once_with(WINDOW.pid)
+    view.show.assert_not_called()
+
+
 def test_restart_only_presents_drafts_newer_than_the_persisted_batch():
     view, activate = Mock(), Mock(return_value=True)
     state = {"highest": 0}

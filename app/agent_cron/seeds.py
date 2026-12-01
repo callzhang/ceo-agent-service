@@ -105,7 +105,7 @@ SCHEDULED_TASK_DEFAULT_COPY = {
     ),
     WECHAT_MESSAGE_MIGRATION_KEY: ScheduledTaskDefaultCopy(
         name="处理已授权会话的新微信消息",
-        description="发现已启用的好友新消息或群聊 @ 后，由 Agent 判断是否回复；仅按已配置范围和发送模式处理，不读取或回复其他会话。",
+        description="读取已配置会话的新消息和群聊 @，为需要回复的消息生成已审核草稿，并核验本人的人工发送。",
         old_name="检查微信消息",
         old_description="检查已配置微信会话的新消息，并创建后续处理任务。",
     ),
@@ -178,9 +178,13 @@ CALENDAR_INVITE_CONSUMER_PROMPT = (
     "$dingtalk-calendar 读取最新邀请和冲突日程，并在需要向邀请人澄清时使用 "
     "$dingtalk-chat。不要新增复盘或摘要任务。"
 )
-WECHAT_MESSAGE_CONSUMER_PROMPT = (
+LEGACY_WECHAT_MESSAGE_CONSUMER_PROMPT = (
     "使用 $ceo-wechat 处理 Trigger 发现的真实微信消息，严格保留已配置联系人、"
     "群@、auto-confirm 和 sender 授权边界；不要新增复盘或摘要任务。"
+)
+WECHAT_MESSAGE_CONSUMER_PROMPT = (
+    "使用 $ceo-wechat 处理 Trigger 发现的新微信消息，按已配置的好友和群聊 @ 范围判断是否需要回复。"
+    "需要回复时生成待本人发送的草稿。"
 )
 MEETING_CONSUMER_PROMPT = (
     "使用 $ceo-meeting-work 处理 Trigger 发现的真实会议，并按需使用 "
@@ -415,6 +419,8 @@ SCHEDULED_TASK_DEFAULTS = (
         command=WECHAT_MESSAGE_SERVICE_COMMAND,
         prompt=WECHAT_MESSAGE_CONSUMER_PROMPT,
         managed=("ceo-wechat",),
+        previous_prompt=LEGACY_WECHAT_MESSAGE_CONSUMER_PROMPT,
+        previous_refs_match_current=True,
     ),
     ScheduledTaskDefault(
         migration_key=DINGTALK_OA_MIGRATION_KEY,

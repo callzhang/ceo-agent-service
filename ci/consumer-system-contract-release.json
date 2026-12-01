@@ -53,7 +53,7 @@
       "source": "ci/shared-skills/ceo-wechat/SKILL.md",
       "target": "skills/ceo-wechat/SKILL.md",
       "old_sha256": "b86aa6c248c5a201691221c27c31421aae45c051737ee4319be652b834c10b28",
-      "new_sha256": "9b44dd1ed1a4c2cb7c18926704d9d1e8aa0fbbd7a8e2c32cabd4c89979652afb"
+      "new_sha256": "8e1716ba96621456918d011f24a9208391f5636bbe6be4733198a2d292d8e552"
     },
     {
       "source": "ci/shared-skills/ceo-weekly-okr-report/SKILL.md",

@@ -9,9 +9,9 @@ metadata:
 # CEO WeChat
 
 Use the dedicated **configured WeChat Reader capability** to obtain local WeChat messages.
-The main service must use Reader for WeChat data access. The principal uses the
-desktop Sender panel to place an approved draft in WeChat's input field and
-sends it from WeChat.
+The main service uses Reader for WeChat data access. The principal can copy the
+approved draft from Workbench or the desktop panel, then chooses the conversation,
+pastes the text, and sends it in WeChat.
 
 ## Capability package
 

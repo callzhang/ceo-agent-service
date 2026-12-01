@@ -1,6 +1,6 @@
 # WeChat Personal-Account Channel — Operations
 
-Personal WeChat replies use audited drafts. Open **工作台 → 微信待回复** to copy a draft, then select the conversation, paste, and send in WeChat. The **空闲时提醒** switch under the WeChat settings is off by default. The Reader confirms manual sends from the local message database.
+Personal WeChat replies use audited drafts. Open **工作台 → 微信回复草稿** to copy a draft, then select the conversation, paste, and send in WeChat. The **空闲时提醒** switch under the WeChat settings is off by default. The Reader confirms manual sends from the local message database.
 
 ## What is implemented (`app/wechat/`)
 
@@ -162,6 +162,8 @@ CEO_WECHAT_SENDER_SIGNING_IDENTITY='CEO Agent Local Signing' \
     bash scripts/build-wechat-sender-app.sh
 bash scripts/install-wechat-sender-app.sh
 ```
+
+Pin the reviewed WeChat Skill revision in the WeChat scheduled task and the runtime Skill configuration before cutover. The startup loader follows the enabled scheduled task’s Skill reference. Verify the loaded digest on the new process.
 
 The helper exposes read-only health and readiness over the existing local socket. Install it with the matching release after in-flight work has drained and the server has cut over. Verify the signature, launchd job, and health. The default-off reminder stays off during read-only production verification.
 

@@ -156,7 +156,17 @@ class PanelController:
         draft = snapshot.presentation if snapshot is not None else None
         if self.draft != draft:
             self.hide()
-        if not self.wants_window(draft, idle_seconds) or window is None or frame is None:
+        if not self.wants_window(draft, idle_seconds):
+            self.hide()
+            return
+        if self.activation_deadline is not None:
+            if idle_seconds < IDLE_SECONDS or self.clock() >= self.activation_deadline:
+                self.hide()
+                return
+            if window is None or frame is None or not window.frontmost or self.window != window.identity:
+                return
+            self.activation_deadline = None
+        if window is None or frame is None:
             self.hide()
             return
         if self.window is not None and self.window != window.identity:
@@ -173,13 +183,6 @@ class PanelController:
                 else:
                     self.hide()
                 return
-        if self.activation_deadline is not None:
-            if idle_seconds < IDLE_SECONDS or self.clock() >= self.activation_deadline:
-                self.hide()
-                return
-            if not window.frontmost:
-                return
-            self.activation_deadline = None
         if not window.frontmost:
             self.hide()
             return
