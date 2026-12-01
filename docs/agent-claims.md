@@ -5,6 +5,8 @@
 
 # Concurrent agent file claims
 
+| codex-active-failures-20261201 | app/meeting_alignment{,_agent,_delivery,_models}.py; app/store.py and app/worker.py DingTalk intake and receipt reconciliation only; focused tests; architecture and runtime contract | Recover current equipment meeting via verified ordinary assignees and close the duplicate DingTalk auto task via native provider evidence; separately approved and committed. | 2026-12-01 |
+
 
 
 
