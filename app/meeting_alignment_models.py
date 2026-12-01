@@ -433,6 +433,14 @@ def meeting_ordinary_followup_recipient(
         raise ValueError("non-attendee follow-up requires a verified business group and directory")
     quote = " ".join(followup.assignment_evidence.split())
     transcript = " ".join(" ".join(line.text.split()) for line in source.transcript)
+    if quote not in transcript:
+        for opening, closing in (("“", "”"), ("「", "」"), ('"', '"')):
+            label, wrapper, body = quote.partition(opening)
+            if wrapper and (not label.strip() or label.rstrip().endswith((":", "："))):
+                excerpt, end, suffix = body.partition(closing)
+                if end and not suffix.strip():
+                    quote = excerpt.strip()
+                    break
     if not quote or quote not in transcript:
         raise ValueError("non-attendee follow-up requires an exact transcript excerpt assigning the work")
     title = " ".join(target.title.split()).casefold()

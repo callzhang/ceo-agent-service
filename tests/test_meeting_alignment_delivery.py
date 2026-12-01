@@ -1685,7 +1685,7 @@ def test_unverified_ordinary_followup_blocks_every_send():
     assert not dws.sent
 
 
-@pytest.mark.parametrize("case", ["eligible", "covered", "namesake", "wrong_id", "no_quote", "sensitive"])
+@pytest.mark.parametrize("case", ["eligible", "wrapped_quote", "covered", "namesake", "wrong_id", "no_quote", "sensitive"])
 def test_non_attendee_followup_requires_verified_assignment_and_group_gap(case):
     class DirectoryDws(FakeDws):
         def search_user_profiles(self, query):
@@ -1706,13 +1706,15 @@ def test_non_attendee_followup_requires_verified_assignment_and_group_gap(case):
     payload = send_decision(mention_names=[]).model_dump(mode="json")
     followup = _ordinary_followup("C", "u-wrong" if case == "wrong_id" else "u-c")
     followup["assignment_evidence"] = "An ungrounded claim" if case == "no_quote" else quote
+    if case == "wrapped_quote":
+        followup["assignment_evidence"] = f"逐字稿原句：“{quote}”"
     if case == "sensitive":
         payload["sensitive_private_messages"] = [{"target": followup["target"], "message": "Private content", "reason": "Sensitive", "recipient_evidence": [quote]}]
     else:
         payload["ordinary_follow_up_messages"] = [followup]
     decision = MeetingAlignmentDecision.model_validate(payload)
     dws = DirectoryDws()
-    if case == "eligible":
+    if case in {"eligible", "wrapped_quote"}:
         result = deliver_meeting_alignment(decision, source, dws)
         assert [m.get("user_id") for m in dws.sent] == [None, "u-c"]
         assert result.ordinary_follow_up_deliveries[0].target_id == "u-c"
