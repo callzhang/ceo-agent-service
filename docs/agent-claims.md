@@ -56,6 +56,8 @@ reverts committed work they did not author.
 
 ## Current claims
 
+| codex-repair-moved-email-original-20261201 | app/email_source_reader.py, app/email_imap_readonly.py, tests/test_email_source_reader.py, docs/architecture.md, docs/runtime-mechanism.md and this row | Restore the exact read-only original after a fresh mailbox observation loses the stored locator and the message has moved to provider-designated Junk or Trash. Known locations keep their existing read path; no unsubscribe, mailbox write or action-reconciliation rule changes. | 2026-12-01 |
+
 
 
 
