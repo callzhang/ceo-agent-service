@@ -348,6 +348,11 @@ class ImapReadonlyAdapter:
         )
         try:
             status, login_data = session.login(username, password)
+        except (imaplib.IMAP4.abort, OSError):
+            # IMAP abort also subclasses IMAP4.error. Preserve transport errors
+            # so discovery retries with a new session, not as a login rejection.
+            _close_imap_session(session)
+            raise
         except imaplib.IMAP4.error as exc:
             _close_imap_session(session)
             raise ConnectionError(f"IMAP login failed: {exc}") from exc

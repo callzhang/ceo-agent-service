@@ -1,4 +1,5 @@
 import errno
+import imaplib
 import json
 import socket
 import ssl
@@ -18,7 +19,7 @@ from app.email_classifier_agent import EmailClassifierAgent
 from app.email_classifier_scan import EmailScanResult
 from app.email_classifier_runtime import OnlineClassificationResult, RuntimeSnapshot
 from app.email_embedding_classifier import EmbeddingModelPrediction
-from app.email_imap_readonly import ImapUidBatch
+from app.email_imap_readonly import ImapReadonlyAdapter, ImapUidBatch
 from app.email_provider_folders import FolderRole, ProviderFolder
 from app.email_scheduled_command import (
     EmailMessageCheckOnceCommand,
@@ -152,6 +153,62 @@ def test_email_discovery_only_external_transient_errors_use_retry_path(
 
     assert len(attempts) == retry_count
     assert delays == ([1.0, 2.0] if transient else [])
+
+
+@pytest.mark.parametrize(
+    ("login_error", "recovers"),
+    [
+        (imaplib.IMAP4.abort("server closed the connection during LOGIN"), True),
+        (TimeoutError("IMAP LOGIN timed out"), True),
+        (imaplib.IMAP4.error("[AUTHENTICATIONFAILED] Invalid credentials"), False),
+    ],
+)
+def test_scheduled_email_discovery_retries_interrupted_imap_login(
+    monkeypatch, login_error, recovers
+) -> None:
+    sessions = []
+    delays = []
+
+    class Session:
+        def __init__(self, *_args, **_kwargs):
+            self.closed = False
+            sessions.append(self)
+
+        def login(self, _username, _password):
+            if len(sessions) == 1:
+                raise login_error
+            return "OK", []
+
+        def logout(self):
+            self.closed = True
+
+    def scan_account(account, _model):
+        source = ImapReadonlyAdapter.connect(
+            "imap.example.test", "user", "password", account_id=account["account_id"],
+        )
+        source.logout()
+        return {"persisted_count": 1}
+
+    monkeypatch.setattr("app.email_imap_readonly._DeadlineIMAP4SSL", Session)
+    bootstrap = SimpleNamespace(
+        load_enabled_accounts=lambda: ({"account_id": "account-1"},),
+        load_active_model=lambda: object(),
+        scan_account=scan_account,
+        record_health=lambda *_args: None,
+    )
+    command = EmailMessageCheckOnceCommand(
+        SimpleNamespace(), dependency_builder=lambda _: bootstrap, sleep=delays.append,
+    )
+    if recovers:
+        assert command().producer_counts == (("discovered", 1), ("failures", 0))
+        assert len(sessions) == 2
+        assert delays == [1.0]
+    else:
+        with pytest.raises(RuntimeError, match="email discovery failed"):
+            command()
+        assert len(sessions) == 1
+        assert delays == []
+    assert all(session.closed for session in sessions)
 
 
 def test_email_discovery_mixed_external_and_internal_failures_remain_internal() -> None:
