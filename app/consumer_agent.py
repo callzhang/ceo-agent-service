@@ -1275,15 +1275,11 @@ def _prepare_outgoing_wechat_messages(
     context: AgentTaskContext,
     proposal_revision: int,
 ) -> ConsumerAgentResult:
-    """Bind a WeChat reply to its task and apply the service-owned suffix.
-
-    A WeChat task may send exactly one message, to the conversation that
-    triggered it: the target the service put in the task-bound contract is the
-    only one accepted, so a model-typed account or conversation can never
-    reach Audit. The body is prepared here so Audit reviews the final text.
-    """
+    """Bind a WeChat draft to its original conversation and prepare its final text."""
     if context.channel != "wechat":
         return result
+    if result.continue_after_execution:
+        raise ResultParseError("A WeChat reply draft must complete in one reviewed plan.")
     expected = context.required_proposal_action.get("target")
     sender = ServiceMessageSender(store=store)
 
@@ -1292,27 +1288,35 @@ def _prepare_outgoing_wechat_messages(
             return None
         if len(proposal.actions) != 1:
             raise ResultParseError(
-                "A WeChat task proposes exactly one action: a single "
-                "wechat / send_message to the triggering conversation."
+                "A WeChat reply draft requires one action: "
+                "wechat / prepare_reply to the triggering conversation."
             )
         action = proposal.actions[0]
-        if (action.capability, action.operation) != ("wechat", "send_message"):
+        if (action.capability, action.operation) != ("wechat", "prepare_reply"):
             raise ResultParseError(
-                "A WeChat task may only propose wechat / send_message; "
+                "A WeChat task may only propose wechat / prepare_reply; "
                 f"{action.capability} / {action.operation} is not available here."
             )
         if dict(action.target) != expected:
             raise ResultParseError(
-                "The wechat / send_message target must be exactly the task-bound "
+                "The wechat / prepare_reply target must be exactly the task-bound "
                 f"target {expected}; do not change or add target fields."
             )
-        text = action.payload.get("text")
+        text = action.payload["text"]
+        # Preparation can survive a Consumer turn that stops before adoption.
+        # A regenerated text in that revision must get its own prepared body.
+        text_digest = sha256(text.encode("utf-8")).hexdigest()
+        action_identity = (
+            f"wechat-reply-draft:{task.execution_generation}:{proposal_revision}:{text_digest}"
+        )
+        if option_key:
+            action_identity += f":{option_key}"
         try:
             prepared = sender.prepare(
                 channel="wechat",
                 delivery_key=agent_message_delivery_key(
                     business_object_key=task.business_object_key,
-                    action_identity=action.action_identity + (":" + option_key if option_key else ""),
+                    action_identity=action_identity,
                     execution_generation=task.execution_generation,
                     proposal_revision=proposal_revision,
                 ),
@@ -1323,11 +1327,15 @@ def _prepare_outgoing_wechat_messages(
             if str(exc) != "feedback_callback_pair_invalid":
                 raise
             raise ResultParseError(
-                "Do not put feedback links or a service signature in the message "
-                "body: the service appends them. Propose the message text alone."
+                "Propose the WeChat reply text alone. Omit feedback links and "
+                "the signature. The service applies the WeChat message postfix."
             ) from exc
         return proposal.model_copy(update={"actions": (
-            action.model_copy(update={"payload": {"text": prepared.final_body}}),
+            action.model_copy(update={
+                "action_identity": action_identity,
+                "effect": "none",
+                "payload": {"text": prepared.final_body},
+            }),
         )})
 
     return result.model_copy(update={

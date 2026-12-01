@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -9,6 +9,10 @@ vi.mock("../api/console", () => ({
 }));
 
 import { HistoryTaskPage } from "./HistoryTaskPage";
+
+function renderHistoryTask() {
+  return render(<MemoryRouter initialEntries={["/history/tasks/7"]}><Routes><Route path="/history/tasks/:taskId" element={<HistoryTaskPage />} /></Routes></MemoryRouter>);
+}
 
 describe("HistoryTaskPage", () => {
   beforeEach(() => {
@@ -26,8 +30,35 @@ describe("HistoryTaskPage", () => {
     });
   });
 
+  it("shows the current WeChat draft alongside local completion and keeps past attempts distinct", async () => {
+    const { item, meta } = await getResource();
+    getResource.mockResolvedValueOnce({
+      item: {
+        ...item,
+        task: { ...item.task, title: "微信草稿", channel: "wechat", error: "old_delivery_error", manual_wechat_reply: { status: "pending" } },
+        attempts: [
+          { ...item.attempts[0], status: "failed", summary: "原始投递失败" },
+          { ...item.attempts[0], id: 12, action: "prepare_wechat_reply", status: "done", detail_url: "/attempts/12", summary: "已准备草稿", manual_wechat_reply: { status: "pending" } },
+        ],
+      },
+      meta,
+    });
+
+    renderHistoryTask();
+
+    const overview = (await screen.findByRole("heading", { name: "微信草稿" })).closest("section")!;
+    expect(within(overview).getByText("已完成")).toBeVisible();
+    expect(within(overview).getByText("待本人发送")).toBeVisible();
+    expect(within(overview).queryByText("old_delivery_error")).not.toBeInTheDocument();
+    const previousAttempt = screen.getByRole("link", { name: /原始投递失败/ });
+    expect(within(previousAttempt).getByText("失败")).toBeVisible();
+    const currentAttempt = screen.getByRole("link", { name: /已准备草稿/ });
+    expect(within(currentAttempt).getByText("待本人发送")).toBeVisible();
+    expect(currentAttempt).toHaveAttribute("href", "/attempts/12");
+  });
+
   it("lists the task's attempts and runs, each attempt opening its detail page", async () => {
-    render(<MemoryRouter initialEntries={["/history/tasks/7"]}><Routes><Route path="/history/tasks/:taskId" element={<HistoryTaskPage />} /></Routes></MemoryRouter>);
+    renderHistoryTask();
 
     expect(await screen.findByRole("heading", { name: "采购审批" })).toBeInTheDocument();
     expect(getResource).toHaveBeenCalledWith("/api/console/history/tasks/7", expect.anything());

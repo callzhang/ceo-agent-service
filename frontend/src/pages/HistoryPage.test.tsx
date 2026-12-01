@@ -60,6 +60,17 @@ describe("History previews", () => {
 });
 
 describe("HistoryPage", () => {
+  it("shows the personal reply outcome for completed WeChat tasks", async () => {
+    const row = { id: "1", occurred_at: "2026-08-29T00:00:00Z", title: "微信会话", type: "wechat", status: "done", summary: "草稿已准备", actor: "", detail_url: "/attempts/1" };
+    listHistory.mockResolvedValueOnce({
+      items: [{ ...row, manual_wechat_reply: { status: "pending" } }, { ...row, id: "2", manual_wechat_reply: { status: "sent" } }],
+      meta: { total: 2, snapshot_at: "2026-08-29T00:00:00Z" },
+    });
+    render(<MemoryRouter><HistoryPage embedded /></MemoryRouter>);
+    expect(await screen.findByText("待本人发送")).toBeVisible();
+    expect(screen.getByText("发送已核验")).toBeVisible();
+  });
+
   beforeEach(() => {
     listHistory.mockReset();
     getHistoryChart.mockReset();

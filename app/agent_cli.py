@@ -1759,18 +1759,27 @@ def _bound_task_conversation(
 
 def _bound_wechat_conversation(
     db_path: Path | None, task_id: int | None, generation: str | None,
-) -> tuple[str, str]:
-    """The conversation id and type of the claimed WeChat task.
+) -> tuple[str, str, str]:
+    """The account, conversation and chat type of the claimed WeChat input."""
+    if db_path is None or task_id is None:
+        raise ValueError("a conversation read needs a claimed reply task")
+    from app.store import NATIVE_REPLY_TASK_CLAIMED_SQL
 
-    A WeChat task may read only its own conversation, so the tool takes no
-    conversation argument.
-    """
-    channel, conversation_id, single_chat = _bound_task_conversation(
-        db_path, task_id, generation,
-    )
+    database = Path(db_path).resolve()
+    with closing(sqlite3.connect(f"file:{quote(str(database))}?mode=ro", uri=True)) as connection:
+        row = connection.execute(
+            "select execution_generation, channel, single_chat, conversation_id, "
+            "case when json_valid(trigger_message_json) "
+            "then json_extract(trigger_message_json, '$.account_id') end "
+            f"from ({NATIVE_REPLY_TASK_CLAIMED_SQL}) where id=?",
+            (task_id,),
+        ).fetchone()
+    if row is None or row[0] != generation:
+        raise ValueError("bound task generation or input changed")
+    _, channel, single_chat, conversation_id, account_id = row
     if channel != "wechat" or not conversation_id:
         raise ValueError("the bound task is not a WeChat conversation")
-    return conversation_id, "direct" if single_chat else "group"
+    return account_id or "", conversation_id, "direct" if single_chat else "group"
 
 
 def _bound_direct_chat_sender(
@@ -2974,7 +2983,7 @@ def build_role_server(
 
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("message read limit is invalid")
-        conversation_id, conversation_type = _bound_wechat_conversation(
+        account_id, conversation_id, conversation_type = _bound_wechat_conversation(
             db_path, task_id, artifact_generation,
         )
         from app.store import AutoReplyStore
@@ -2982,6 +2991,8 @@ def build_role_server(
         state = service.ready_account_state(AutoReplyStore(db_path))
         if state is None:
             raise ValueError("no ready WeChat account")
+        if account_id and state["account_id"] != account_id:
+            raise ValueError("the bound WeChat account is no longer active")
         messages = service.build_reader().read_messages(
             service.account_from_state(state),
             conversation_id=conversation_id,

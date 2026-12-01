@@ -88,17 +88,16 @@ userId；身份关联必须由同一账号返回的稳定 ID 证明，空资料�
 
 OKR 实时源读取由共用 `dingtang-okr-review` source 执行，源模块的原生 HTTPX 客户端复用连接，每次请求独立绑定原 headers/body，不新增 Cookie 会话。所有周期、目标、评论、KR 明细与进度仍完整串行读取；没有成员或运行路线特例。30 秒传输阶段、三次尝试和 220 秒 worker 边界保持原值，服务包装器使用同一 HTTPX 异常合同保留现有 scope/code；源读取成功不代表报告发布或消息发送，业务恢复仍经 Consumer → Audit → System 和真实回执核验。
 
-本节描述实际进入 AgentOrchestrator 的运行契约。进入 AgentOrchestrator 的业务任务遵循“执行 Agent → 审核 Agent → 反馈/修正 → 再审核”的生命周期；领域任务替换输入和工具能力。WeChat task 3 走同一 Consumer → Audit → SystemExecutor 流程并经现有 Sender 发送，Email 退订和确定性技术命令沿用独立系统直接路径。Consumer 可按业务 Skill 读取事实、准备材料并执行普通工具工作；系统注册的受控外部动作由 System Executor 根据持久化且审核通过的精确方案执行和回读。服务保存候选、审核、选择、执行及回执事实。
+本节描述实际进入 AgentOrchestrator 的运行契约。进入 AgentOrchestrator 的业务任务遵循“执行 Agent → 审核 Agent → 反馈/修正 → 再审核”的生命周期；领域任务替换输入和工具能力。微信回复走同一 Consumer → Audit → SystemExecutor 流程生成待本人发送的草稿，Email 退订和确定性技术命令沿用独立系统直接路径。Consumer 可按业务 Skill 读取事实、准备材料并执行普通工具工作；系统注册的受控外部动作由 System Executor 根据持久化且审核通过的精确方案执行和回读。服务保存候选、审核、选择、执行及回执事实。
 
 Codex Consumer 使用按当前 purpose 选择的原生输出 Schema（general 或 OA）；Codex Audit 使用从现有 Audit wire contract 生成的同一原生 Schema，不再按 OAuth/API 认证方式区分 schema、解码器或恢复指纹。两者的动态 JSON 对象通过键值条目表示，并在原有严格 Pydantic 校验前无损还原。Audit Schema 保留 outcome 与 feedback 的现有条件关系；候选 revision/digest 仍由服务从本轮 AuditTurnContext 绑定，候选字段断言仍执行原校验。字段断言路径不存在时，修正反馈会指出准确路径和该父对象可用的字段名或数组索引，不回显候选字段值；候选绑定、断言校验和审核决定不变。该传输层不改变结果字段、业务判断、SystemExecutor 外部动作流程或 Consumer 直发消息/邮件禁令；Claude 与 Friday 输出路径保持原样。
 
-微信单聊 producer 只把有可读正文的入站文本作为回复候选。每次 Reader 扫描按消息时间把相隔不超过五分钟的候选合成一段；只有该段最后一条消息已安静满五分钟，才以它的原始消息 ID 创建一条回复任务。未结束的段不推进读取水位，因此跨定时扫描到达的后续文字仍可合并；相隔超过五分钟的段分别处理。群聊仍只按精确的当前账号 @ 入队，手动重跑和 Sender 投递不经过这一步重新合并。
+微信单聊 producer 只把有可读正文的入站文本作为回复候选。每次 Reader 扫描按消息时间把相隔不超过五分钟的候选合成一段；只有该段最后一条消息已安静满五分钟，才以它的原始消息 ID 创建一条回复任务。未结束的段不推进读取水位，因此跨定时扫描到达的后续文字仍可合并；相隔超过五分钟的段分别处理。群聊仍只按精确的当前账号 @ 入队，手动重新起草不经过这一步重新合并。
 独立 Reader helper 仅按 Reader backend 实际读取的 `db_storage/message/message_[0-9]*.db` 分片发现账号，不递归遍历其他数据库和缓存目录。
 
-已发送的微信 Attempt 不能从普通重跑入口再次入队。历史详情仅对当前最新的已发送 Attempt、且原始输入未被精简时提供独立的“再次发送”操作；操作展示原消息内容和 ID，并把该 ID 随请求提交。服务在同一事务中核对来源 Attempt、会话、原消息 ID、最新 Attempt 与之前的再次发送记录，然后创建新执行代际。相同来源在新代际待处理时重复提交复用它，完成后不能再次使用旧 Attempt 发起。精简后缺少可执行原文的历史任务不提供该操作。失败 Attempt 的普通重跑、其他渠道和现有 Sender 投递规则不变。
+已发送的微信 Attempt 保留历史回执。失败的历史回复可从 History 显式重新起草，重用原业务输入并建立新的执行代。旧自动发送与确认发送的配置不参与新回复执行。
 
-微信回复任务统一走标准流程（Derek 2026-10-25：不要开关，统一逻辑，不留旧逻辑）：`worker.process_claimed_wechat_task` 用 Reader 读到的近期会话和已存的触发消息构建上下文，Consumer 以 `plan` 提议唯一一个目标固定为触发会话的 `wechat / send_message`，服务在送审前把正文预备成最终正文（含署名与反馈链接），Audit 审核后由 `WechatSendMessageHandler` 经放行判定发送。Consumer 候选以 `proposal` 保存服务预备后的完整提案，供 Audit 和 System 使用。通用 `plan` 解析时，只有与 `proposal` 的完整 JSON 一致的副本才从 `purpose_output` 省略。离线回放用 `scripts/replay_wechat_standard_pipeline.py`，只读线上、不发送。
-微信手动重跑沿用标准重跑上下文。新一轮 Consumer 与 Audit 都收到来源 Attempt 的人工反馈、建议正文、已有 Audit 退回意见，以及同一任务旧执行代的发送动作状态和投递、派发、回执引用，一起用于重新判断是否需要回复。
+微信回复任务统一走标准流程。 `worker.process_claimed_wechat_task` 用 Reader 读到的近期会话和已存触发消息构建上下文。Consumer 提议唯一一个目标锁定触发会话的 `wechat / prepare_reply`，服务在送审前按微信既有正文规则准备署名和适用反馈内容。Audit 审核完整可复制正文，SystemExecutor 保存绑定任务、执行代和提案版本的本地草稿结果。重新起草沿用标准重跑上下文，Consumer 与 Audit 都收到来源 Attempt 的人工反馈、建议正文、既有审核意见和旧动作回执。
 
 
 ```text
@@ -1377,8 +1376,7 @@ Consumer 可以直接使用普通工作工具，写入并读回本任务本代�
 自然语言完成短语，也不把摘要转换成执行事实。是否引用历史完成、是否还需要业务动作，由
 完整候选、来源及实际回执判断；风险拒绝、授权缺失与历史拒绝不可重放的机制保留。
 
-上述 AgentOrchestrator 候选仍走完整的 Consumer → Audit → SystemExecutor。已授权微信会话的回复任务走同一 Consumer → Audit → SystemExecutor（Derek 2026-10-25：统一逻辑，不再有独立的微信决策和审核路径）。Consumer 以 `plan` 提议唯一一个目标固定为触发会话的 `wechat / send_message`，服务在送审前把正文预备成最终正文，Audit 读取同一候选的精确目标和正文；通过后 `WechatSendMessageHandler` 创建绑定该审核的 delivery，由现有 Sender 发送并持久化回执。自动发送、人工确认和重试都在同一个数据库领取入口校验标准审核证据及未变的目标/正文；审核未通过时不创建 delivery。
-微信 Consumer 与 Audit 的工具边界与其他渠道相同（普通 Consumer 的角色工具列表没有发消息、发邮件或 OA 执行入口）。审核通过后仍遵循 Sender 原有自动或人工确认模式。
+已授权会话的微信回复和其他普通回复共用 Consumer、Audit 和 SystemExecutor。微信动作 `wechat / prepare_reply` 的效果类型为 `none`，目标绑定触发账号和会话。批准后以同一个候选和同一审核版本幂等保存草稿引用。审核退回仍走标准反馈和修订，未批准的草稿不进入工作台。
 
 候选分为普通动作计划和任务类别规则问题。`needs_human` 只能针对可复用规则缺口，包含来源上下文、具体原因、证据及 2–4 个互斥规则选项，每项明确 `applies_to=task_class` 并说明后果；选项绑定在所选规则下继续当前事项的完整方案，停止选项写明 skipped 和原因。不能用 `requested_input` 将当前事实、偏好或业务决定转给 Derek；应由 Agent 先基于现有规则形成安全、有限承诺的普通回复，或向有该事实的来源人提出一个具体问题。不能混合立即执行的动作与尚未选择的条件分支。
 
@@ -1420,39 +1418,17 @@ Derek 的设计决定：Consumer 运行在各 CLI 的原生 auto 模式里（Cod
 - Consumer 原生浏览器经 Node REPL `js` 工作工具使用时，工具审批显式为 `prompt`，由原生 auto reviewer 决定，不继承通用 MCP 的默认 approve；没有 reviewer 的路线保持 never，不据此开放工具。不存在或由 manifest 禁用的 server 不被创建或启用，Audit 仍无 Node/浏览器。
 - 不变：终态外发动作仍走 proposal → Audit → SystemExecutor，Audit 只读，Consumer 禁用工具清单有效；`dws` 仍用沙箱内的 `~/.dws` 和网络设置。
 
-### 微信发送放行：只认标准审核（Derek 2026-10-24 方案 G2；原微信审核于 2026-10-25 退休）
+### 微信草稿、桌面提醒与发送核验
 
-微信投递只有在独立审核批准了「完全相同的目标和文本」之后才能被领取发送。放行判定只认一种证据：投递证据里的 `standard_candidate_id`、`standard_review_id`、`standard_action_identity`，指向被采纳的候选、它的 Audit 批准和候选里的 `wechat / send_message` 动作。
+本地草稿结果引用已审核候选，避免复制正文时重新渲染或追加后缀。任务完成后，History 独立显示「待本人发送」。工作台每个账号、会话类型和会话仅提供最新可用草稿。工作台和桌面提醒读取同一个仅本机可访问的队列；空闲提醒默认关闭。
 
-投递状态回写 Attempt 只认任务当前执行代（Derek 2026-10-28）：旧代的失败投递被新代已发送投递标为 `superseded` 时不再回写同一个 Attempt，避免把刚发送成功的状态覆盖成 `skipped`。Reader 对本机微信显示不了的 appmsg 输出 `[无法显示的内容…]` 占位并归为 `unknown`，不再伪装成 `[链接]` 分享、不生成回复任务（细节见 runtime-mechanism）。
+启用提醒后，复用原签名桌面组件的应用标识和安装路径。Mac 连续空闲 30 秒，组件核对已有微信窗口可用且有贴边空间，将微信置前并展示 AppKit 非激活浮窗。优先右侧，空间不足时使用左侧；条件不满足时草稿仍留在工作台。用户在微信中选会话、粘贴并发送。复制只写剪贴板并在浮窗显示「已复制」。
 
-Reader 与服务同版本（Derek 2026-10-28）：Reader 源文件摘要是双方共享的版本号，打包时写进 app，每条 IPC 回复带上，服务每次调用核对，不一致即拒绝并要求重建 Reader（细节见 runtime-mechanism）。
+Reader 周期检查同账号、同会话、草稿生成之后的本人出站文本。完整读回中唯一一条消息与已审核正文逐字相等时，保存微信消息 ID 和时间。消息 ID 的核验归属与草稿结果在同一事务记录，一条消息仅结算一份草稿。重复匹配、读回不全或本人编辑过正文时继续等待核验。
 
-控制台命令记录来源（Derek 2026-10-28）：被接受的 Attempt 重新处理/重试/再次发送各写一条带 actor、客户端和 User-Agent 的记录，详情页按行显示；读回收口的任务在详情页说明「已通过读回确认发送」而不是「执行失败」（细节见 runtime-mechanism）。
+旧 `wechat / send_message` 动作、投递和回执可在 History 查看。保留通过 Reader 对旧投递做只读对账的路径，未知结果继续保留。历史操作接口的再次发送、批准投递、活动投递重试和撤回均不接受微信。需要继续处理的历史回复从 History 重新起草。
 
-失败微信 Attempt 的 History「重试」API 先只读对账，不再次发送：当前已审核候选、审核、执行代、动作正文和 Delivery 证据必须完全绑定。`sent` 只有在微信 Reader 从精确账号、会话和发送时间窗口读回唯一匹配的本人消息后，才能把失败 Task 结算为 `done`；`superseded` 只有在其明确 successor 链最终到达已发送且精确读回的 Delivery、旧正文在完整有限读回窗口内不存在时才能结算为 `skipped`。读回缺失、重复或窗口不完整均保留失败并返回冲突。原失败 Attempt、Run 和动作记录不改写；该 API 不创建 Sender，也不重放消息。
-
-内部处理失败的正式 API 是 `POST /api/console/history/{attempt_id}/rerun`：它把同一业务输入送回原任务流程，由原审核和投递门禁重新处理，不需要通过聊天确认卡回复。`/retry` 仅用于上段所述的外部动作读回对账，不能替代或触发重跑。
-
-同一微信读回入口也能以独立的本人回复证据结案。仅当原自动动作在创建投递前失败，且原账号和会话的完整读回核实指定的本人回复时，才将当前业务任务记为 `done`。这条证据绑定原触发和当前审核，保存在结案记录中。原系统执行仍显示其失败历史，服务不为本人回复创建自动投递回执。
-
-标准证据按失败即关闭的方式逐项核对，任何一项对不上都视为未放行：审核是 `approve` 且摘要等于候选摘要、候选未失效、候选属于已完成的 Consumer 运行、Audit 运行已完成且其父运行就是该候选、两者的任务与代次与投递一致、候选是普通 `proposal`、按 `action_identity` 唯一找到该动作、动作的账号／会话类型／对象／会话 ID 与投递完全一致、动作的 `payload.text` 与投递的 `reply_text` 逐字相等。`AutoReplyStore.create_standard_wechat_delivery` 从被批准的动作本身取目标和文本（不取调用方参数），审批文本已是最终正文，因此不再追加发送后缀。
-
-### 微信发送动作 `wechat / send_message`（阶段 2，Derek 2026-10-24）
-
-标准流水线通过 `wechat / send_message` 动作发微信：目标是 `account_id`、`target_type`（`direct` 或 `group`）、`target_id`、`conversation_id`，参数只有 `text`，且 `text` 必须逐字等于已持久化的预备正文（与钉钉一致，渠道为 `wechat`，投递键由 `agent_message_delivery_key` 生成）。`WechatSendMessageHandler` 的 `dispatch`：确认任务是微信任务 → 核对预备正文 → 发送开关（`CEO_WECHAT_SENDER_ENABLED` 且 `CEO_WECHAT_SEND_MODE=auto`，否则直接 `failed` 且不创建投递）→ 用 `create_standard_wechat_delivery` 从被批准的动作创建投递 → 放行判定复核标准审核 → 沿用现有的当前会话取证、绑定核对和 `WechatSender.send`（传入预备消息）。后台 sender loop 在 `auto` 模式重试已审核的 `ready_to_send` 投递时，以及批准、未执行失败重试和已确认无外发回执后的重试 API，都必须复用同一代次、候选、审核、动作身份和最终正文精确匹配的已持久化预备消息。旧投递可使用 `wechat:{delivery_id}` 键，但不能新建或重构正文；证据不全或正文不匹配时，API 在重新入队前报错，且不调用发送器。结果完全取自投递状态：`sent`→verified，`sending`／`send_unknown`→uncertain（交给现有的只读对账，不从未知状态重发），其他发送前失败→failed（重试可再次发送），被取代→business_state_changed。后台 WeChat 发送等待电脑连续空闲达到 `CEO_WECHAT_SEND_IDLE_SECONDS`（默认30秒），不设发送窗口截止时间；发送 IPC 保持请求，执行器续租已审核 action claim，用户活动中断草稿后重新等待。发送激活暂时读不到搜索框或会话列表时，也保留原投递并恢复焦点、重新等待空闲窗口，不因四次激活未就绪结束发送。等待期间每轮重新取得当前微信进程；客户端退出时继续等待，重新启动后仅操作新进程的界面，不保留已退出实例的进程号。等待期间每轮重新取得当前微信进程；客户端退出时继续等待，重新启动后仅操作新进程的界面，不保留已退出实例的进程号。只读目标确认保留原有限等待。sender loop 只在 `auto` 且发送开关启用时消费投递；`confirm` 模式保留显式确认流程。若某投递的持久化状态/代次比较被并发更新击败，自动 sender loop 停止处理该旧结果并继续队列；下一轮现有只读对账负责确认任何可能已发生的外发动作，发送器不会重放它。
-
-日历回复候选的 `response_status` 与 DWS 客户端共用原生允许值，新候选在输出解析阶段纠正不支持的值，既有历史结果仍按原记录读取。
-
-Sender 的被动 readiness 和发送导航均遍历应用的 `AXChildren` 和独立公开的 `AXWindows`。被动检查只有在 Accessibility 树中找到发送导航实际使用的搜索框或会话列表控件时才返回 `ready`；仅有 WeChat 进程或窗口不代表已登录且可发送。窗口存在但这些控件缺失时返回 `wechat_window_unavailable`，不会尝试登录或发送。
-
-
-
-微信旧发送前失败的正式恢复：新一轮 Consumer/Audit 批准同一任务、动作身份和精确目标后，System 先追溯旧动作绑定的原投递。仅当原 Sender 持久化了未派发证明，旧投递、候选、审核、任务代次与原审核正文一致，且同一账号／会话的完整 Reader 窗口证明旧正文没有发出，才记录 confirmed_no_effect 并允许新审核动作接续。缺页、身份变化、匹配到已发送消息、缺少未派发证明或结果未知时继续只读对账，不自动发送。旧执行失败和投递记录保留，不手改业务终态。
-
-如果同一会话的未决投递使旧动作在创建投递前被拒绝，恢复证据来自原审核执行和动作账本。只有原执行代没有投递且同一动作没有派发或供应商回执时，才在原账本记录 `confirmed_no_effect`。当前审核动作仍经正常投递创建与发送流程，重新检查会话中的未决投递。
-
-已经完成的微信任务也可通过现有 History 只读恢复入口结清旧投递：当前同一任务必须有后续 Consumer/Audit 批准的 `no_action`，原 Sender 必须明确记录发送前失败，完整的同账号、会话 Reader 窗口必须证明原审核正文未发送。写入事务再次核对任务代次、当前审核、原投递/候选/审核/动作回执及正文摘要，随后在原动作账本保存 `confirmed_no_effect` 和本次完成审核引用。原 Task 终态、原投递 failed 及原 System 失败历史保持不变。质量检查仅排除有精确绑定无效果回执的发送前失败；新的未知投递、缺页、身份变化或已发送仍告警。该路径不构造 Sender、不重放消息。
+Reader 与服务共用源码摘要版本，打包时写入签名 Reader，每条 IPC 回复携带该版本供服务核对。不可显示的 appmsg 以 `unknown` 占位，避免当作可读内容生成回复任务。
 
 ### 任务长期记忆
 

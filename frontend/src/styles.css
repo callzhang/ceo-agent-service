@@ -2194,3 +2194,24 @@ h1, h2, h3, p { margin-top: 0; }
 .trajectory-json-fields dd > ul > li > .assistant-markdown > p { margin: 4px 0; }
 .trajectory-json-source { display: inline-block; margin-top: 12px; color: var(--accent); font-size: .72rem; }
 @media (max-width: 680px) { .trajectory-json-fields > div { grid-template-columns: minmax(0, 1fr); gap: 5px; } }
+
+.wechat-reply-drafts {
+  flex: 0 0 auto;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.wechat-reply-drafts h2 { margin: 0 0 6px; font-size: .85rem; }
+.wechat-reply-drafts p { margin: 0; color: var(--ink-soft); font-size: .78rem; }
+.wechat-reply-drafts ul { max-height: min(260px, 34vh); margin: 0; padding: 0; overflow: auto; list-style: none; }
+.wechat-reply-draft { padding: 8px 0; font-size: .8rem; overflow-wrap: anywhere; }
+.wechat-reply-draft + .wechat-reply-draft { border-top: 1px solid var(--line); }
+.wechat-reply-draft small { display: block; color: var(--ink-soft); }
+.wechat-reply-draft dl { margin: 8px 0; }
+.wechat-reply-draft dt { color: var(--ink-soft); font-size: .72rem; }
+.wechat-reply-draft dd { margin: 2px 0 6px; white-space: pre-wrap; }
+.wechat-copy-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.wechat-copy-actions span { color: var(--ink-soft); font-size: .75rem; }
+.wechat-manual-reply .wechat-reply-text { white-space: pre-wrap; overflow-wrap: anywhere; }

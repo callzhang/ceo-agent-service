@@ -393,6 +393,8 @@ tests/test_agent_metadata_lock_boundary.py
 tests/test_wechat_failed_reconciliation.py
 tests/test_wechat_terminal_reconciliation.py
 tests/wechat/test_standard_pipeline_adapter.py
+tests/wechat/test_reply_drafts.py
+tests/wechat/test_reply_panel.py
 tests/wechat/test_send_message_handler.py
 tests/wechat/test_store.py
 tests/test_oa_manual_rerun_skill_refresh.py

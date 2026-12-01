@@ -80,10 +80,10 @@ export function StatusPanel() {
   const connectorRows = Object.entries(connectors).map(([name, value]) => {
     return [name, <StatusBadge value={value.state} key="state" />, displayValue(value.reason_code || value.detail || "未提供")];
   });
+  const reminder = wechat.sender;
   const wechatRows = [
     ["Reader IPC", <StatusBadge value={wechat.reader.status} key="status" />, wechat.reader.enabled ? "enabled" : "disabled"],
-    ["Sender IPC", <StatusBadge value={wechat.sender.status} key="status" />, wechat.sender.enabled ? "enabled" : "disabled"],
-    ["Sender preflight", <StatusBadge value={wechat.preflight.status} key="status" />, displayValue(wechat.preflight.error)],
+    ["微信桌面提醒", <StatusBadge value={reminder.enabled ? reminder.status : "disabled"} key="status" />, reminder.enabled ? (reminder.error || "已开启") : "已关闭"],
     ["Account", <StatusBadge value={wechat.account.ready ? "ready" : "not ready"} key="status" />, displayValue(wechat.account.account_id)],
   ];
   return <>

@@ -45,7 +45,7 @@ function HistoryChart({ chart, loading, error }: { chart?: HistoryChartData; loa
   return <StackedBarChart chart={chart} loading={loading} error={error} range={range} onRangeChange={(nextRange) => { const next = new URLSearchParams(searchParams); next.set("chart_range", nextRange); next.delete("page"); setSearchParams(next); }} />;
 }
 
-// `done` also covers sent replies on the service side, so there is no separate 已发送.
+// The status filter uses the task lifecycle. WeChat rows can also show the manual reply outcome.
 const statusFilters = ["pending", "processing", "done", "failed", "recovered", "needs_human", "skipped", "blocked", "reacted"];
 const statusOptions = statusFilters.map((value) => ({ value, label: statusLabel(value) }));
 const listParam = (value: string) => value.split(",").map((item) => item.trim()).filter(Boolean);
@@ -149,7 +149,7 @@ export function HistoryPage({embedded=false}: {embedded?:boolean} = {}) {
   const destination = row.kind !== "queue" ? "" : (row.detail_url || "").startsWith("/scheduled-tasks") ? "查看运行记录" : "查看队列状态";
   return <Link className={`history-dense-row history-kind-${row.kind || row.type}`} key={`${row.kind || row.type}-${row.id}`} to={row.detail_url || `/attempts/${row.id}`} aria-label={destination ? `${typeName} ${row.title} · ${destination}` : `${typeName} ${row.title}`} title={destination ? `#${row.id} · ${row.title} · ${destination}` : `#${row.id} · ${row.title}`}>
     <span className={`history-type-badge history-type-${row.kind || row.type}`}>{typeName}</span>
-    <span className="history-row-status"><StatusBadge value={row.status} /></span>
+    <span className="history-row-status"><StatusBadge value={row.manual_wechat_reply ? `wechat_draft_${row.manual_wechat_reply.status}` : row.status} /></span>
     <span className="history-row-actor" title={row.actor}>{row.actor || "未提供"}</span>
     <span className="history-row-content"><strong>{row.title}</strong>{copy && <span className="history-row-preview">{copy}</span>}{code && <code className="attempt-copy-code" title={code}>{code}</code>}{(row.run_count ?? 0) > 1 && <span className="history-row-preview">· {row.run_count} 次执行</span>}</span>
     <time dateTime={row.occurred_at} title={when}>{shortTime(row.occurred_at)}</time>

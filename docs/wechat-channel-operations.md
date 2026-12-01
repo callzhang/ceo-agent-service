@@ -1,13 +1,6 @@
 # WeChat Personal-Account Channel — Operations
 
-Status: the local personal-account receive/read/decide/send pipeline is implemented
-and verified on this Mac. Sending remains disabled by default in repository
-configuration, while this deployment explicitly enables automatic sending. Both
-feasibility gates are proven (see
-[research doc](archive/records/wechat-channel-and-local-memory-research.md) and the plan's Task 4/5/10
-correction blocks): local-DB read (1.72M messages decrypted, 0 HMAC failures) and
-Accessibility send (verified live to 文件传输助手, including background queue status
-`sent` followed by an exact outbound database readback).
+Personal WeChat replies use audited drafts. Open **工作台 → 微信待回复** to copy a draft, then select the conversation, paste, and send in WeChat. The **空闲时提醒** switch under the WeChat settings is off by default. The Reader confirms manual sends from the local message database.
 
 ## What is implemented (`app/wechat/`)
 
@@ -19,12 +12,12 @@ Accessibility send (verified live to 文件传输助手, including background qu
 | `cipher.py` / `schema.py` / `backend.py` | SQLCipher-4 decrypt (passphrase→PBKDF2), zstd, `Msg_<md5>`/`Name2Id`/`contact.db` parsing, decrypted mirror |
 | `reader.py` | Capability-gated normalized reads |
 | `producer.py` | Eligible-message → channel-isolated reply task (exact group @-gate) |
-| `standard_context.py` / `standard_review.py` | Build the standard Consumer context for a WeChat task; delivery is released only by standard Audit evidence (`standard_candidate_id`, `review_id`, `action_identity`) |
-| `accessibility.py` | Exact-once delivery state machine + real AX runner |
-| `sender_ipc.py` / `sender_helper.py` | Owner-only IPC client/server and dedicated signed Sender app entrypoint |
+| `standard_context.py` / `reply_drafts.py` | Consumer context, approved draft queue and manual-send readback |
+| `accessibility.py` | Passive WeChat window readiness and historical delivery support |
+| `reply_panel.py` / `sender_helper.py` | Native floating panel and signed helper entrypoint for health and readiness |
 | `memory_import.py` / `memory_writer.py` | Bounded extraction + deterministic cleanup; claimed, approved-only Memory writer (`memory.py` keeps public imports) |
 | `setup.py` / `audit_web.py` | Tutorial connect service + visible contact/group picker |
-| `service.py` / `cli.py` | Composable steps + diagnostic CLI; `app/cli.py` keeps only the `wechat-sender` loop |
+| `service.py` / `cli.py` | Scheduled Reader pass and diagnostics |
 | `scheduled_command.py` | `wechat-produce-once`: the producer pass as an in-process scheduled service command (no Agent), with reader-health reporting |
 | `scripts/wechat_key_probe.py` | Fingerprint-only key/schema gate |
 
@@ -34,7 +27,7 @@ never claims WeChat work. WeChat data lives as record types of the unified
 tables: `wechat_read_state` in `state`, `wechat_reply_scopes` in `configs`,
 `wechat_deliveries` in `actions`, `wechat_memory_candidate` in `business`.
 
-WeChat reply tasks follow the generic Consumer → Audit flow and its retry rules (see `docs/architecture.md`); there is no WeChat-specific consumer.
+WeChat reply tasks follow the common Consumer → Audit → SystemExecutor flow. The local action is `wechat / prepare_reply`. Audit sees the final text with the existing signature and any applicable feedback content. SystemExecutor records a reference to the exact candidate so every copy uses the same text.
 
 ## One-time key capture (SIP stays on, real app untouched)
 
@@ -152,129 +145,25 @@ creating a new `SystemPolicyAppData` decision after every Reader PID change even
 for an Apple Team-signed, hardened build. Persistent unattended reads therefore
 require the one-time Full Disk Access setting above.
 
-## Dedicated Sender permission boundary
+## Drafts in Workbench and the floating panel
 
-Accessibility is granted to `~/Applications/CEO WeChat Sender.app` (bundle ID
-`com.stardust.ceo-agent.wechat-sender`), not to Miniforge Python or the main
-launchd service. The main service calls a strict owner-only Unix socket (mode
-`0600`); the helper only exposes health/preflight, target identification, bounded
-text send, and best-effort recall operations. Build and install it with:
+The Workbench uses the local console URL `/#wechat-reply-drafts`. Each conversation contributes only its latest available draft. A card shows the conversation name and type, the original message time and summary, and the full approved reply. **复制回复** copies the entire text. Copying leaves the draft pending.
 
-```sh
+Enable **空闲时提醒** in the WeChat settings to use the optional macOS panel. It uses the existing Accessibility grant to `~/Applications/CEO WeChat Sender.app` with bundle ID `com.stardust.ceo-agent.wechat-sender`. The app keeps the prior identity and installation path to preserve the macOS permission binding. If macOS requests the grant after installation, enable that app manually in System Settings. The Workbench works without the grant.
+
+After 30 seconds without HID input, the panel checks a usable WeChat window in the current desktop session and places WeChat in front. The panel is nonactivating and sits to the right of the WeChat window where space permits, otherwise to the left. It moves with the window. A lock screen, a login prompt, a closed or unavailable window, or insufficient space leaves the draft available in Workbench. The panel displays one draft and reminds once per batch. Switching away or clicking **稍后** closes it. **复制回复** updates the clipboard and shows **已复制** while WeChat keeps focus. Choose the destination conversation and send in WeChat.
+
+## Signed helper release
+
+Build using the existing trusted signing identity and the repository build environment.
+
+```bash
 CEO_WECHAT_SENDER_SIGNING_IDENTITY='CEO Agent Local Signing' \
-  ./scripts/build-wechat-sender-app.sh
-./scripts/install-wechat-sender-app.sh
+    bash scripts/build-wechat-sender-app.sh
+bash scripts/install-wechat-sender-app.sh
 ```
 
-The stable signing identity prevents ordinary rebuilds from producing a new TCC
-identity. The Sender asks for Accessibility itself: at every start, and again
-whenever a send is blocked on `accessibility_not_trusted`, it raises the macOS
-prompt and, because macOS shows that prompt only once per app, also opens
-System Settings → Privacy & Security → Accessibility itself, at most once every
-30 minutes (Derek, 2026-09-30: nobody opens that page on their own). An already
-trusted Sender shows nothing. The
-installed app was ad-hoc signed until 2026-09-30; its first build with the
-stable identity needed one fresh grant. On 2026-10-23 both apps moved to
-the local `CEO Agent Local Signing` identity (organisation `Stardust CEO Agent`,
-which is what macOS Background Items shows as the developer; the Reader had
-been signed with the personal Apple Development certificate and the Sender with
-`CEO WeChat Reader Local Signing`). A new identity is a new code requirement, so
-Full Disk Access (Reader) and Accessibility (Sender) were granted again once. The AX runner
-does not inspect or foreground WeChat during background health/status polling
-or Tutorial connection checks. On each periodic sender pass, the service reads
-the local `ready_to_send` queue first; an empty queue makes no WeChat UI
-request. An actual delivery owns the one bounded activation needed to navigate
-its target chat, then records a terminal or reconcilable outcome. The AX runner
-resolves the actual WeChat application by bundle ID, waits for asynchronous UI
-state, and navigates duplicate direct-chat names with the stable target ID before
-requiring the composer title to match the expected display name. Group navigation
-uses the verified unique group name. The Sender serves one Accessibility request
-at a time and spaces foreground navigation attempts by 1 second by default
-(`CEO_WECHAT_SEND_MIN_INTERVAL_SECONDS`), preventing queued deliveries from
-causing concurrent or burst UI interaction. This affects only navigation pacing;
-it does not relax target binding, compose, or send confirmation checks.
-
-The Sender only touches WeChat after the computer has been untouched for 30
-seconds (`CEO_WECHAT_SEND_IDLE_SECONDS`, default 30; Derek, 2026-10-28). It
-keeps waiting until that quiet period occurs; user activity never ends the
-approved send as `user_active` or consumes a retry. While it works, the Sender
-remembers when it last produced a click or key itself; input newer than that is
-the user's, and the Sender pauses at once — before every click, before every
-typed character and before Return. A pause empties the unsent draft, hands the
-previous app back to the front, waits for another 30 quiet seconds and starts
-over from opening the chat. The send IPC stays connected for the wait, while
-the executor renews the reviewed action claim. Sends the user starts explicitly
-from the console skip the quiet wait and the pause.
-
-Preflight is ready only when both a visible WeChat process window and a usable
-Accessibility tree are present. Readiness and send navigation traverse the
-application's `AXChildren` and its separately exposed `AXWindows`. A composited but inaccessible
-window is reported as `wechat_window_unavailable`; delivery is paused before a
-retry is spent, rather than repeatedly attempting an impossible UI action.
-
-Delivery status is mirrored back to the History `reply_attempts` row. A
-`ready_to_send` or `sending` delivery remains `pending`; `sent` becomes `sent`;
-user rejection becomes `skipped`; `failed` and `send_unknown` become `failed`
-with the delivery error. `no_reply` and `handoff_to_human` decisions do not
-create a delivery and must be recorded as `skipped`, so the audit backlog does
-not retain stale WeChat `pending` attempts.
-
-The delivery record keeps an explicit rejection as
-`status='failed', error='user_rejected'`; History and the quality gate interpret
-that pair as the terminal user decision. Service startup does not rewrite
-historical delivery states.
-
-An Accessibility result that confirms no UI action occurred is different from an
-ambiguous send. Every pre-action failure records the exact available UI stage;
-if an outdated helper omits that stage, the delivery records
-`sender_result_missing_failure_reason` rather than a misleading generic
-`action_not_performed`. Confirmed pre-action failures may return to
-`ready_to_send` at most twice from the same delivery record. Once that retry
-budget is exhausted, an inactive delivery can be closed as `skipped` using the
-persisted `pre_action_failure`, action-start, current-generation, and retry-count
-evidence; this recovery is not coupled to one Sender error string. A distinct
-`accessibility_not_trusted` failure is a missing local macOS permission, not a
-message-send failure: after the dedicated Sender later confirms that its
-Accessibility grant is available, that same pre-action delivery receives one
-fresh dispatch without resetting or reopening any other failed delivery.
-`send_unknown`, sent, manually rejected, target-binding failures, and target
-opening failures remain outside this permission-recovery path, so an uncertain,
-disallowed, or unverified-target send is never repeated automatically.
-
-### Manual delivery action in Attempt detail
-
-The Attempt page follows the current WeChat delivery ledger, not only the
-historical Attempt status. A current `ready_to_send` record shows **发送**. An
-expired record is allowed to show **重试发送** only when it was closed after
-bounded target-open retries: it has a current matching generation, `skipped`
-status, and a non-empty `action_started_at`, which is the durable evidence that
-the Sender entered navigation but never performed a send. The click asks for
-confirmation, performs one bounded send attempt, and reloads the Attempt state.
-It never exposes a retry for `send_unknown`, sent, explicitly rejected, or
-unverified-target deliveries.
-
-When a read-only reconciliation scan completes but finds no exact outbound
-record, the delivery stays `send_unknown` with
-`read_only_reconciliation_inconclusive`. This replaces an older availability
-error: the current state is an unresolved result, not a Reader outage.
-If that scan covers the original trigger and later conversation activity makes
-the draft obsolete, an operator may close the same generation through
-`supersede_reconciled_wechat_delivery`. That terminal transition records
-`superseded` and mirrors `skipped` to History; it does not assert whether the
-uncertain historical send occurred and never queues another send. The delivery
-must also remain inactive beyond the sender timeout window, so this operator
-transition cannot race a still-running sender.
-
-An old `ready_to_send` draft has a narrower recovery path because no send has
-started. `supersede_stale_ready_wechat_delivery` may close it only when the
-generation still matches, `action_started_at` is empty, and the persisted draft
-predates the supplied inactivity cutoff. The transition records `superseded`
-and mirrors `skipped` to History without touching WeChat.
-
-IPC failures are classified at the request boundary. A Unix-socket connection
-failure occurs before the helper can receive the request and is retryable. Once
-the request may have reached the helper, any timeout or broken response remains
-`send_unknown` and is reconciled read-only instead of replayed.
+The helper exposes read-only health and readiness over the existing local socket. Install it with the matching release after in-flight work has drained and the server has cut over. Verify the signature, launchd job, and health. The default-off reminder stays off during read-only production verification.
 
 ## Diagnostic CLI
 
@@ -354,142 +243,22 @@ least 15 minutes.
    `POST /config/wechat/reply-scope`.
    Direct chats use `every_inbound_text`; groups are fixed to
    `mention_current_account`. The page does not expose DB paths or raw messages.
-3. ✅ **`app/cli.py`** (done 2026-07-18):
-   - `ceo-agent wechat <status|read-recent|produce-once|pending|approve|reject|retry-absent|import-memory>` passes
-     through (argparse REMAINDER) to `app.wechat.cli`. `wechat status`
-     auto-detects+persists `self_user_id` and reports `ready`.
-   - `run_service()` starts no producer or consumer thread. Production is the
-     “处理已授权会话的新微信消息” scheduled task (`wechat-message-check-v1`, service command
-     `wechat-produce-once`, every 5 minutes, created disabled): the Dispatcher runs the
-     producer pass in-process inside the trigger claim, and the trigger links
-     `service_command` without creating a reply task or Agent run. The pass
-     returns a skipped summary while `CEO_WECHAT_READER_ENABLED` is off or no
-     single account is persisted `ready` with a non-empty self-wxid. Reply
-     tasks it enqueues are consumed by the unified Dispatcher's `wechat` reply
-     consumer. Only the `wechat-sender` loop starts, and only when
-     `CEO_WECHAT_SENDER_ENABLED=1` and the reader gate above holds
-     (`_wechat_service_components`). Auto-send stays gated — an Audit-approved
-     `wechat / send_message` action creates a delivery only when
-     `CEO_WECHAT_SENDER_ENABLED=1` and `CEO_WECHAT_SEND_MODE=auto`.
-   - If macOS denies access to another app's data (`EACCES`/`EPERM`), the
-     producer command records one `wechat_data_permission_required` error and
-     keeps returning a paused summary; the sender loop records one and stops
-     until service restart. Neither retries every interval.
+3. **`app/cli.py`** forwards `ceo-agent wechat` to `app.wechat.cli`. The status command detects and saves the WeChat self ID. The Dispatcher runs `wechat-produce-once` every five minutes under the configured WeChat scheduled task. The service skips the pass when the Reader is disabled or there is no uniquely ready account. Eligible messages enter the common reply queue as usual, and the pass also performs read-only send verification. If macOS denies access to app data, the command records one `wechat_data_permission_required` error and waits for access to recover.
 
-## History review
+## History and verified manual sends
 
-The History page (`/history`) has a multi-select “任务类型” filter (default: all types) whose
-values include `wechat`. Selecting only `wechat`
-filters the SQL query, count, search, and pagination to WeChat reply attempts;
-selecting only `replay` shows non-WeChat reply attempts. WeChat rows carry a
-green channel badge. In confirm mode, an unambiguous `ready_to_send` delivery
-also shows inline send/reject actions and returns to History after the action.
-The action is matched by the exact conversation and trigger-message IDs, not by
-conversation alone. A WeChat History row derives its displayed status from that
-delivery, so a manually rejected delivery is shown as failed rather than stale
-pending.
+History and Attempt detail show draft preparation and the WeChat outcome separately. A prepared draft is **待本人发送**; a verified send is **发送已核验**, with the native WeChat message ID and send time. The Reader checks the same account and conversation for a unique exact match among the user's own outbound messages after draft generation. An incomplete read, edited text, duplicate match or missing native ID leaves the draft pending. A recognized WeChat message can confirm one draft.
 
-## Controlled verification (before any live send)
+Existing automatic-send and confirm settings both migrate to manual replies. Earlier delivery receipts and unknown records remain available for historical inspection and read-only reconciliation. For an eligible historical failure use **重新起草** to start a new audited draft.
 
-1. `"$HOME/miniforge3/bin/python" -m pytest -q tests/wechat` plus the other WeChat test files you touched (or the gate suite, `tests/gate_files.txt`); do not run the full suite in the live tree.
-2. `wechat status` → the account reports `ready`; `read-recent --include-text` on
-   File Transfer Helper — compare count/order/direction/timestamp/sender/text;
-   run twice, confirm `produce-once` enqueues zero duplicates on the second scan.
-   `read-recent` requires exactly one account persisted as `ready`; it never falls
-   back to a directory discovered on disk. If that ready row has no self-wxid, it
-   probes only that account and refuses to print guessed directions on failure.
-3. Decision dry-run with `CEO_WECHAT_SENDER_ENABLED=0`: one direct message → one
-   task + audited decision; an ordinary group message → no task; a real
-   `@current account` group message → one task; no external send.
-4. Sender only after File Transfer Helper binding is `verified`: one fixed test
-   reply, confirm delivery status `sent` + matching outbound DB record, restart
-   before a second send and confirm no duplicate; force a post-action ambiguity
-   and verify `send_unknown` pauses the target with no auto-retry. This exact
-   background-queue → dedicated Sender → outbound DB readback passed on
-   2026-07-21.
-5. Bounded Memory import on an approved test scope → review page shows cleaned
-   pending rows only; approve one, write once, write again → same Memory id, one
-   tool call; reject another → cannot be written.
+## Verification and control
 
-## Send confirmation & recall (2026-07-18)
+Use the focused WeChat tests and the standard deployment checks. For native verification, use an isolated test conversation and inspect right and left placement, narrow and multiple displays, moving the window, lock and login behavior, focus after copy, and dismissal. The Workbench must still offer the draft after dismissal. Verify that a single matching native message ID is required for delivery status. After deployment, read back the service PID, health, reminders setting, draft queue, and History.
 
-- **Confirm vs auto** (`CEO_WECHAT_SEND_MODE`, default `confirm`): the standard
-  `wechat / send_message` action creates a delivery only in **auto** mode with
-  `CEO_WECHAT_SENDER_ENABLED=1`; otherwise it ends `failed` with
-  `wechat_sending_not_enabled` and no delivery exists. `ceo-agent wechat pending` /
-  `approve --id N` / `reject --id N` (or `service.approve_wechat_delivery`/
-  `reject_wechat_delivery`) only handle `ready_to_send` deliveries that already
-  exist (for example retries). This is the primary guard against a wrong/awkward send.
-- **New inbound context supersedes stale unsent drafts.** Creating a delivery for
-  a newer trigger in the same account and conversation atomically marks older
-  `ready_to_send` or recoverable `failed` deliveries as `superseded`; their
-  attempts become `skipped`. Both delivery creation paths apply this rule.
-  Sent, sending, `send_unknown`, and explicitly rejected deliveries remain
-  unchanged; uncertain sends require read-only reconciliation.
-- **Direct-chat navigation evidence is refreshed at send time.** The normal
-  low-load delay means the sidebar preview may have advanced past the message
-  that originally triggered a reply. Immediately before claiming a delivery,
-  the sender reads the newest records from that exact `conversation_id`, skips
-  internal/non-text records that do not produce a visible text preview, and uses
-  the newest usable text for the unique-sidebar-row check; the original trigger
-  stays unchanged in the audit record. If the Reader is unavailable or no recent
-  record has usable text, the delivery remains `ready_to_send` for a later polling
-  pass and WeChat is not touched. The composer title must still match, so this
-  does not fall back to display-name-only navigation.
-- **Older direct chats use a bounded recent-list scan, never name search.** If
-  the exact `session_item_<display name>` is not initially visible, the Sender
-  scrolls the WeChat session list down at most twelve small steps and rechecks
-  the exact row after each step. It then requires the same current-message
-  evidence (or one unambiguous row with a stale draft preview) and the exact
-  composer title. A group containing the same display name is not a match; an
-  exhausted scan remains `target_open_failed` before any text is entered.
-- **Wrong-target detection is layered, not instant.** Immediate check = the AX
-  binding (`chat_input_field.AXTitle == target`, twice); duplicates it cannot tell
-  apart, so those rely on `binding_status=="verified"` (fail-closed). A **DB check
-  by `conversation_id`** must be **delayed** (reconcile): the just-sent message
-  sits in WeChat's WAL and is not in the decrypted mirror for seconds–minutes, so
-  an immediate DB verify false-negatives and must **not** drive an auto-recall.
-- **Recall (撤回)** is a **best-effort, unvalidated backstop**
-  (`runner.recall_last_outbound(text)` → right-click bubble → 撤回; `service.
-  recall_wechat_delivery`). It only works inside WeChat's ~2-minute window with the
-  chat open, and reliable auto-triggering is limited (immediate wrong detection is
-  hard; the DB reconcile that would catch it is past the window). Treat it as a
-  manual "oops" action, not a guaranteed net — **confirm mode is the real safety.**
-
-## Disable / rollback
-
-- `CEO_WECHAT_READER_ENABLED=0`, `CEO_WECHAT_SENDER_ENABLED=0` (defaults) — the
-  sender loop never starts and the scheduled `wechat-produce-once` pass returns
-  a skipped summary without touching the Reader. Pause the “处理已授权会话的新微信消息” task on
-  the scheduled-tasks page to stop the trigger itself.
-- Purge the decrypted mirror (`CEO_WECHAT_MIRROR_DIR`, default
-  `~/wx_plain`, also used by the local WeChat DB toolkit) and the passphrase
-  file to remove all plaintext. The Reader keeps the directory at mode 700 and
-  decrypted databases at mode 600; source mtime changes refresh the shared copy.
-- The real `/Applications/WeChat.app` is never modified by this channel.
+Turn off **空闲时提醒** to disable desktop presentation. Pause the WeChat scheduled task or set `CEO_WECHAT_READER_ENABLED=0` to pause new reads. The channel uses the existing local Reader and decrypted mirror. The Reader keeps the mirror directory at mode 700 and files at mode 600.
 
 ## Known residual risks / TODO
 
-- **Sender** (pure-AX): types the reply character by character as keyboard events
-  posted to WeChat's pid (`CGEventPostToPid`), then posts Return — **no focus
-  steal, no typing into the frontmost app**. `AXValue` is used only to clear the
-  composer and read it back. Selecting the target chat
-  is the one step that needs WeChat briefly key: on 4.1.10 the session list rows
-  are static text with empty AX action lists, background clicks don't register,
-  and background keystrokes land text in the search box but WeChat won't *run* the
-  search unless its window is active — so full-background nav is not possible.
-  Mitigation: the sender **waits until the user has been idle for the full
-  configured quiet window** (`CEO_WECHAT_SEND_IDLE_SECONDS`, default 30; no
-  keyboard/mouse via `CGEventSourceSecondsSinceLastEventType`) before the ~1s
-  foreground, then **restores the previously-frontmost app** (`restore_focus`) —
-  so it never interrupts mid-typing. It keeps waiting until that window occurs;
-  no timeout is converted to `user_active` failure. Residual: needs Accessibility permission
-  (cached at process launch — grant then relaunch the dedicated Sender app).
-  Duplicate direct-chat display names are navigated with their stable target ID
-  and then corroborated against the visible composer title; groups remain
-  fail-closed on unique verified names. If the user set
-  "Enter=newline", Return won't send and the composer stays non-empty; the result
-  then carries no visible confirmation (there is no ⌘Return fallback).
 - **Exact `@self` group detection** ✅ (done 2026-07-18): mentions are stored as a
   comma-separated wxid list in the message `source` column's
   `<msgsource><atuserlist>` (NOT `packed_info_data`, which is only flags). The
@@ -501,11 +270,10 @@ pending.
 - **Direction**: real outbound/inbound needs the self-wxid; defaults inbound
   until `self_username` is populated. The diagnostic CLI now requires a resolved
   self-wxid before reading, so it cannot silently label every row inbound.
-  The scheduled producer pass returns a skipped summary and the sender loop does
-  not start without it, and one-shot produce commands build their
+  The scheduled producer pass returns a skipped summary without it. One-shot produce commands build their
   reader with that persisted id.
 - **Activation watermark**: each selected scope starts at its activation time;
-  historical messages are never fed into auto-reply. The producer advances that
+  historical messages are never fed into new reply drafts. The producer advances that
   scope only after the entire normalized batch has been handled. Producer pages
   oldest-first after the watermark while retaining every row in the watermark
   second as overlap; the unique task key removes duplicates without losing a

@@ -924,6 +924,47 @@ class TextEmotionCreateHandler:
         return None
 
 
+class WechatPrepareReplyHandler:
+    """Verify a local draft for the receipt written by SystemExecutor."""
+
+    def __init__(self, store: object) -> None:
+        self.store = store
+
+    def dispatch(self, action: ProposedAction, *, action_key: str, candidate: dict[str, object]) -> ActionOutcome:
+        from app.wechat.standard_context import stored_wechat_trigger, wechat_reply_target
+
+        task = self.store.get_reply_task_for_execution(
+            candidate["task_id"], candidate["execution_generation"],
+        )
+        if task is None or task.channel != "wechat":
+            return ActionOutcome("failed", {"reason": "wechat_task_unavailable"})
+        trigger = stored_wechat_trigger(task)
+        account_id = trigger.account_id if trigger is not None else action.target["account_id"]
+        if action.effect != "none" or action.target != wechat_reply_target(task, account_id):
+            return ActionOutcome("failed", {"reason": "wechat_draft_target_mismatch"})
+        delivery_key = agent_message_delivery_key(
+            business_object_key=task.business_object_key,
+            action_identity=action.action_identity,
+            execution_generation=task.execution_generation,
+            proposal_revision=candidate["proposal_revision"],
+        )
+        prepared = self.store.get_outbound_postfix("wechat", delivery_key)
+        if prepared is None or action.payload["text"] != prepared.final_body:
+            return ActionOutcome("failed", {"reason": "reviewed_message_preparation_mismatch"})
+        return ActionOutcome("verified", {
+            "kind": "wechat_reply_draft",
+            "draft_id": candidate["candidate_id"],
+            "conversation_title": task.conversation_title,
+            "trigger_message_id": task.trigger_message_id,
+            "trigger_at": task.trigger_create_time,
+            "trigger_text": task.trigger_text[:240],
+        })
+
+    # The receipt is the local effect. Repeating verification after an interrupted
+    # dispatch lets the executor write it without a separate draft or send operation.
+    reconcile = dispatch
+
+
 class WechatSendMessageHandler:
     """Send one reviewed WeChat message and report the delivery's outcome.
 
@@ -1216,7 +1257,7 @@ def native_dws_handlers(store: object, dws: object) -> dict[tuple[str, str], obj
     handlers[("dingtalk-oa", "revert_task")] = OaRevertHandler(dws)
     handlers[("dingtalk-oa", "redirect_task")] = OaRedirectHandler(dws)
     handlers[("dingtalk-oa", "append_task")] = OaAppendApproverHandler(dws)
-    handlers[("wechat", "send_message")] = WechatSendMessageHandler(store)
+    handlers[("wechat", "prepare_reply")] = WechatPrepareReplyHandler(store)
     handlers[("dingtalk-oa", "comment")] = OaCommentHandler(dws)
     handlers[("dingtalk-oa", "request_review")] = OaReviewRequestHandler(store)
     handlers[("dingtalk-chat", "add_message_emoji")] = MessageEmotionHandler(dws)

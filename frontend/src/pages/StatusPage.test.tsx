@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -60,6 +60,20 @@ describe("StatusPage", () => {
     expect(screen.getByText("runtime unavailable")).toBeInTheDocument();
     expect(screen.queryByText("Polling interval")).not.toBeInTheDocument();
     expect(screen.queryByText("[object Object]")).not.toBeInTheDocument();
+  });
+
+  it("shows the optional WeChat desktop reminder without obsolete delivery checks", async () => {
+    const response = await getStatus();
+    response.item.wechat.sender = { status: "unavailable", enabled: false, error: "helper unavailable" };
+    response.item.wechat.preflight = { status: "optional_desktop_reminder", error: "checked only before a delivery" };
+
+    render(<MemoryRouter><StatusPage /></MemoryRouter>);
+
+    const reminder = await screen.findByRole("row", { name: /微信桌面提醒/ });
+    expect(within(reminder).getByText("已关闭")).toBeVisible();
+    expect(within(reminder).queryByText("helper unavailable")).not.toBeInTheDocument();
+    expect(screen.queryByText("Sender preflight")).not.toBeInTheDocument();
+    expect(screen.queryByText("checked only before a delivery")).not.toBeInTheDocument();
   });
 
   it("keeps healthy internal checks collapsed by default", async () => {

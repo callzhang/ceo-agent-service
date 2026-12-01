@@ -58,7 +58,7 @@ def test_catalog_is_generated_from_every_canonical_capability_and_operation() ->
         ("dingtalk-oa", "revert_task"),
         ("dingtalk-oa", "redirect_task"),
         ("dingtalk-oa", "append_task"),
-        ("wechat", "send_message"),
+        ("wechat", "prepare_reply"),
         ("dingtalk-oa", "comment"),
         ("dingtalk-oa", "request_review"),
         ("dingtalk-doc", "create_document"),

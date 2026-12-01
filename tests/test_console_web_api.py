@@ -185,11 +185,10 @@ def _project(store: AutoReplyStore, title: str) -> int:
 
 
 @pytest.mark.parametrize("closed_as", ["skipped", "failed"])
-def test_console_attempt_detail_exposes_retry_for_expired_wechat_delivery(
+def test_console_attempt_details_keep_expired_wechat_delivery_without_send_actions(
     tmp_path: Path, monkeypatch, closed_as
 ):
-    """A pre-action failure is retryable from History whether or not the CLI
-    skip step ran; delivery 140 stayed failed and had no retry button."""
+    """Historical delivery states can be read without using the old sender."""
     db_path = tmp_path / "worker.sqlite3"
     store = AutoReplyStore(db_path)
     store.replace_wechat_reply_scopes("acct-1", [WechatReplyScope(
@@ -251,22 +250,14 @@ def test_console_attempt_detail_exposes_retry_for_expired_wechat_delivery(
         )
 
     assert detail.status_code == 200
-    assert detail.json()["item"]["status"]["message"] == (
-        "这条微信回复在发送前失败，尚未发送；你可以重试。"
-    )
-    assert detail.json()["item"]["actions"] == {
-        **detail.json()["item"]["actions"],
-        "delivery_action_label": "重试发送",
-        "delivery_action_url": f"/api/console/wechat/deliveries/{delivery_id}/retry",
-        "wechat_open_url": f"/api/console/history/{attempt_id}/open-wechat-message",
-        "terminal": False,
-    }
-    assert response.status_code == 200
-    assert response.json()["message"] == "微信消息已发送"
-    assert retried == [delivery_id]
-    assert open_response.status_code == 200
-    assert open_response.json()["message"] == "已打开微信消息：Morgan"
-    assert opened == [("Morgan", "Morgan", "")]
+    item = detail.json()["item"]
+    assert item["status"]["message"] == "历史微信投递在发送前失败，可以重新起草。"
+    assert not item["actions"].get("delivery_action_url")
+    assert not item["actions"].get("wechat_open_url")
+    assert response.status_code == 410
+    assert open_response.status_code == 410
+    assert retried == []
+    assert opened == []
 
 
 def test_console_api_reuses_the_initialized_audit_store(
@@ -1894,7 +1885,7 @@ def test_console_status_worker_snapshot_is_not_blocked_by_wechat_probe(
         release_probe.set()
 
 
-def test_wechat_status_snapshot_defers_sender_preflight_until_delivery(
+def test_wechat_status_snapshot_checks_only_passive_helper_health(
     monkeypatch, tmp_path: Path,
 ):
     from app.wechat import service as wechat_service
@@ -1921,10 +1912,8 @@ def test_wechat_status_snapshot_defers_sender_preflight_until_delivery(
 
     assert snapshot["reader"]["status"] == "ready"
     assert snapshot["sender"]["status"] == "ready"
-    assert snapshot["preflight"] == {
-        "status": "on_send",
-        "error": "checked only before a delivery",
-    }
+    assert snapshot["sender"]["enabled"] is False
+    assert snapshot["preflight"] == {"status": "optional_desktop_reminder", "error": ""}
 
 
 def test_console_status_worker_snapshot_is_not_blocked_by_system_health_scan(
@@ -3568,7 +3557,7 @@ def test_principal_superseded_wechat_delivery_is_terminal_in_detail_and_retry_ap
     assert item["actions"]["delivery_action_url"] == ""
     assert item["actions"]["can_rerun"] is False
     assert item["actions"]["terminal"] is True
-    assert response.status_code == 409
+    assert response.status_code == 410
     assert sends == []
     assert _wechat_delivery_and_attempt_state(store, delivery_id) == before
     assert store.get_reply_task(1).status == "done"
@@ -3616,7 +3605,7 @@ def test_reply_memory_queue_reads_current_action_schema_and_its_own_events(tmp_p
     assert result["latest_error"] == "source unavailable"
 
 
-def test_sent_wechat_history_has_separate_exact_message_resend_route(tmp_path: Path):
+def test_sent_wechat_history_keeps_receipt_and_retires_resend_route(tmp_path: Path):
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     trigger = WechatMessage(
         account_id="acct-1", conversation_id="melody115", message_id="wx-1",
@@ -3651,21 +3640,14 @@ def test_sent_wechat_history_has_separate_exact_message_resend_route(tmp_path: P
         assert detail.status_code == 200
         actions = detail.json()["item"]["actions"]
         assert actions["can_rerun"] is False
-        assert actions["can_resend_wechat"] is True
-        assert actions["resend_message_id"] == "wx-1"
+        assert actions["can_resend_wechat"] is False
         assert client.post(f"/api/console/history/{attempt_id}/rerun").status_code == 409
-        assert client.post(
-            f"/api/console/history/{attempt_id}/resend-wechat",
-            json={"trigger_message_id": "wx-other"},
-        ).status_code == 409
-        assert store.get_reply_task(task.id).execution_generation == original_generation
         response = client.post(
             f"/api/console/history/{attempt_id}/resend-wechat",
             json={"trigger_message_id": "wx-1"},
         )
-        assert response.status_code == 200
-        assert response.json()["ok"] is True
-    assert store.get_reply_task(task.id).execution_generation != original_generation
+        assert response.status_code == 410
+    assert store.get_reply_task(task.id).execution_generation == original_generation
 
 
 def test_console_attempt_commands_record_their_source_and_show_on_the_detail(tmp_path: Path):
@@ -3699,19 +3681,21 @@ def test_console_attempt_commands_record_their_source_and_show_on_the_detail(tmp
         # A refused command leaves no record.
         assert client.post(f"/api/console/history/{attempt_id}/rerun").status_code == 409
         assert store.list_console_attempt_commands("melody115", "wx-1") == []
+        with store._connect() as db:
+            set_native_task_fields(db, "reply_tasks", task.id, {"status": "failed"})
+            update_action(db, "reply_attempts", attempt_id, {"send_status": "failed"})
         response = client.post(
-            f"/api/console/history/{attempt_id}/resend-wechat",
-            json={"trigger_message_id": "wx-1"},
+            f"/api/console/history/{attempt_id}/rerun",
             headers={"X-Console-Actor": "console-ui", "User-Agent": "Mozilla/5.0 test"},
         )
         assert response.status_code == 200
         detail = client.get(f"/api/console/history/{attempt_id}").json()["item"]
 
     records = store.list_console_attempt_commands("melody115", "wx-1")
-    assert [record.kind for record in records] == ["console_resend_wechat_requested"]
+    assert [record.kind for record in records] == ["console_rerun_requested"]
     rows = [row["value"] for row in detail["metadata"] if row["label"] == "操作记录"]
     assert len(rows) == 1
-    assert rows[0].startswith("再次发送 · console-ui · ")
+    assert rows[0].startswith("重新处理 · console-ui · ")
 
 
 def test_wechat_history_retry_uses_reconciliation_result_without_confirmation_card(

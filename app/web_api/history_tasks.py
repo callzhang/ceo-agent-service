@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.action_storage import REPLY_ATTEMPT_COMMON_SQL
 from app.web_api.common import json_safe, normalize_display_value, snapshot_at
+from app.wechat.reply_drafts import reply_drafts_for_tasks
 
 _CHUNK = 500
 
@@ -39,6 +40,7 @@ def annotate_task_identity(store: Any, items: list[dict[str, Any]]) -> None:
     if not reply_items:
         return
     attempt_task: dict[int, int] = {}
+    wechat_tasks: set[int] = set()
     run_counts: dict[int, int] = {}
     with store._connect() as db:
         for chunk in _chunks(list(reply_items)):
@@ -46,7 +48,7 @@ def annotate_task_identity(store: Any, items: list[dict[str, Any]]) -> None:
             # An attempt with no run link (most stored ones) belongs to the task
             # of the same message, as the Attempt detail page resolves it.
             for row in db.execute(
-                f"""select attempts.id as attempt_id,
+                f"""select attempts.id as attempt_id, attempts.channel,
                            coalesce(runs.task_id, (
                                select max(tasks.id)
                                from tasks
@@ -64,7 +66,10 @@ def annotate_task_identity(store: Any, items: list[dict[str, Any]]) -> None:
                 chunk,
             ).fetchall():
                 if row["task_id"] is not None:
-                    attempt_task[int(row["attempt_id"])] = int(row["task_id"])
+                    task_id = int(row["task_id"])
+                    attempt_task[int(row["attempt_id"])] = task_id
+                    if row["channel"] == "wechat":
+                        wechat_tasks.add(task_id)
         for chunk in _chunks(sorted(set(attempt_task.values()))):
             marks = ",".join("?" for _ in chunk)
             for row in db.execute(
@@ -75,10 +80,16 @@ def annotate_task_identity(store: Any, items: list[dict[str, Any]]) -> None:
                 chunk,
             ).fetchall():
                 run_counts[int(row["reply_task_id"])] = int(row["run_count"])
+    drafts = {}
+    for draft in reply_drafts_for_tasks(store, wechat_tasks):
+        if draft["current"]:
+            drafts.setdefault(draft["task_id"], draft)
     for attempt_id, item in reply_items.items():
         task_id = attempt_task.get(attempt_id)
         if task_id is None:
             continue
+        if task_id in drafts:
+            item["manual_wechat_reply"] = {"status": drafts[task_id]["status"]}
         item["task_id"] = task_id
         item["run_count"] = run_counts.get(task_id, 0)
         item["detail_url"] = f"/history/tasks/{task_id}"
@@ -127,6 +138,9 @@ def build_task_history(store: Any, task_id: int) -> dict[str, Any] | None:
     runtime_attempts = store.list_agent_runtime_attempts_for_runs([int(run["id"]) for run in runs])
     from app.web_api.native_trajectory import attempt_link
     current_generation = str(task["execution_generation"] or "")
+    drafts = reply_drafts_for_tasks(store, [task_id]) if task["channel"] == "wechat" else []
+    current = next((draft for draft in drafts if draft["current"]), None)
+    attempt_drafts = {draft["audit_run_id"]: draft for draft in drafts}
     return {
         "task": {
             "id": int(task["id"]),
@@ -139,6 +153,7 @@ def build_task_history(store: Any, task_id: int) -> dict[str, Any] | None:
             "execution_generation": current_generation,
             "created_at": str(task["created_at"] or ""),
             "updated_at": str(task["updated_at"] or ""),
+            **({"manual_wechat_reply": {"status": current["status"]}} if current else {}),
         },
         "runs": [
             {
@@ -163,11 +178,14 @@ def build_task_history(store: Any, task_id: int) -> dict[str, Any] | None:
                 "status": str(attempt["send_status"] or ""),
                 "updated_at": str(attempt["updated_at"] or ""),
                 "summary": normalize_display_value(
-                    attempt["final_reply_text"] or attempt["audit_summary"] or attempt["send_error"]
+                    attempt["final_reply_text"] or attempt["audit_summary"]
+                    or ("" if draft else attempt["send_error"])
                 ),
                 "detail_url": f"/attempts/{int(attempt['id'])}",
+                **({"manual_wechat_reply": {"status": draft["status"]}} if draft else {}),
             }
             for attempt in attempts
+            for draft in (attempt_drafts.get(attempt["agent_run_id"]),)
         ],
     }
 

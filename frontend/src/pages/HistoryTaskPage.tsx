@@ -1,16 +1,17 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
-import { displayValue, getResource } from "../api/console";
+import { displayValue, getResource, type ManualWechatReplyStatus } from "../api/console";
 import { ConsolePageLayout } from "../components/layout/ConsolePageLayout";
 import { SnapshotBadge } from "../components/status/SnapshotBadge";
 import { StatusBadge } from "../components/status/StatusBadge";
 import { previewText } from "./HistoryPage";
 
 interface TaskRun { id: number; execution_generation: string; current: boolean; role: string; proposal_revision: number; turn_attempt: number; status: string; started_at: string; completed_at: string; runtime_attempts?: Array<{ id: number; url: string; runtime: string; status: string }> }
-interface TaskAttempt { id: number; action: string; status: string; updated_at: string; summary: string; detail_url: string }
+interface WechatReplyOutcome { manual_wechat_reply?: { status: ManualWechatReplyStatus } | null }
+interface TaskAttempt extends WechatReplyOutcome { id: number; action: string; status: string; updated_at: string; summary: string; detail_url: string }
 interface TaskHistory {
-  task: { id: number; title: string; channel: string; sender: string; trigger_text: string; status: string; error: string; execution_generation: string; created_at: string; updated_at: string };
+  task: WechatReplyOutcome & { id: number; title: string; channel: string; sender: string; trigger_text: string; status: string; error: string; execution_generation: string; created_at: string; updated_at: string };
   runs: TaskRun[];
   attempts: TaskAttempt[];
 }
@@ -51,11 +52,11 @@ function HistoryTaskContent({ taskId }: { taskId: string }) {
       {!history && !error && <div className="page-state" role="status">正在加载…</div>}
       {history && task && <>
         <section className="console-card">
-          <div className="task-overview-meta"><StatusBadge value={task.status} /><span>{task.channel}</span><span>{task.sender || "未提供"}</span></div>
+          <div className="task-overview-meta"><StatusBadge value={task.status} />{task.manual_wechat_reply && <StatusBadge value={`wechat_draft_${task.manual_wechat_reply.status}`} />}<span>{task.channel}</span><span>{task.sender || "未提供"}</span></div>
           <h2>{task.title || `Task #${task.id}`}</h2>
           <dl className="detail-definition-list">
             <div><dt>内容</dt><dd>{previewText(task.trigger_text) || "未提供"}</dd></div>
-            {task.error && <div><dt>错误</dt><dd>{displayValue(task.error)}</dd></div>}
+            {task.error && !task.manual_wechat_reply && <div><dt>错误</dt><dd>{displayValue(task.error)}</dd></div>}
             <div><dt>创建</dt><dd>{shortTime(task.created_at)}</dd></div>
             <div><dt>最近更新</dt><dd>{shortTime(task.updated_at)}</dd></div>
           </dl>
@@ -65,7 +66,7 @@ function HistoryTaskContent({ taskId }: { taskId: string }) {
           <div className="history-row-list">
             {history.attempts.map((attempt) => <Link key={attempt.id} className="history-dense-row" to={attempt.detail_url} title={`Attempt #${attempt.id}`}>
               <span className="history-type-badge">Attempt</span>
-              <span className="history-row-status"><StatusBadge value={attempt.status} /></span>
+              <span className="history-row-status"><StatusBadge value={attempt.manual_wechat_reply ? `wechat_draft_${attempt.manual_wechat_reply.status}` : attempt.status} /></span>
               <span className="history-row-actor">#{attempt.id}</span>
               <span className="history-row-content"><strong>{attempt.action}</strong>{attempt.summary && <span className="history-row-preview">{previewText(attempt.summary)}</span>}</span>
               <time dateTime={attempt.updated_at}>{shortTime(attempt.updated_at)}</time>

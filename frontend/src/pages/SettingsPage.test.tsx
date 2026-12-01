@@ -6,6 +6,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const getPromptPreview = vi.hoisted(() => vi.fn());
 vi.mock("../api/promptPreview", () => ({ getPromptPreview }));
 
+const getWechatReplyDrafts = vi.hoisted(() => vi.fn());
+const saveWechatReplyDraftSettings = vi.hoisted(() => vi.fn());
 const getSettings = vi.hoisted(() => vi.fn());
 const saveSettings = vi.hoisted(() => vi.fn());
 const getStatus = vi.hoisted(() => vi.fn());
@@ -34,7 +36,7 @@ const getMcpSettings = vi.hoisted(() => vi.fn());
 const saveMcpSettings = vi.hoisted(() => vi.fn());
 const renameRuntimeRoute = vi.hoisted(() => vi.fn());
 
-vi.mock("../api/console", () => ({ getMcpSettings, saveMcpSettings, getSettings, saveSettings, renameRuntimeRoute, getStatus, listAttention, listWechat, listWechatTargets, saveWechatReplyScope, listEmailAccounts, createEmailAccount, updateEmailAccount, testEmailAccount, getSkillFeatures, toggleSkillFeature, startConnectorLogin, displayValue: (value: unknown) => typeof value === "string" ? value || "未提供" : JSON.stringify(value) || "未提供" }));
+vi.mock("../api/console", () => ({ getWechatReplyDrafts, saveWechatReplyDraftSettings, getMcpSettings, saveMcpSettings, getSettings, saveSettings, renameRuntimeRoute, getStatus, listAttention, listWechat, listWechatTargets, saveWechatReplyScope, listEmailAccounts, createEmailAccount, updateEmailAccount, testEmailAccount, getSkillFeatures, toggleSkillFeature, startConnectorLogin, displayValue: (value: unknown) => typeof value === "string" ? value || "未提供" : JSON.stringify(value) || "未提供" }));
 vi.mock("../api/skills", () => ({ listManagedSkills, createManagedSkill, listManagedSkillRevisions, createManagedSkillRevision, getCurrentRuntimeSkillConfig, createRuntimeSkillConfig, listRuntimeSkillLoadReceipts, getFeedbackIterationCapability, setFeedbackIterationCapability, exportManagedSkillRevision }));
 
 import { SettingsPage } from "./SettingsPage";
@@ -46,6 +48,7 @@ function renderSettings(path: string) {
 describe("SettingsPage", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    getWechatReplyDrafts.mockResolvedValue({ item: { enabled: false, drafts: [] }, meta: { snapshot_at: "" } });
     getSkillFeatures.mockResolvedValue({ features: [{ feature_id: "wechat_auto_reply", name: "WeChat Auto Reply", description: "", skills: ["ceo-wechat"], enabled: true, status: "ready" }], skills: [] });
     listAttention.mockResolvedValue({ items: [], meta: { page: 1, page_size: 20, total: 0, next_cursor: "", has_more: false, snapshot_at: "2026-08-29T00:00:00Z" } });
     listWechat.mockResolvedValue({ items: [], meta: { page: 1, page_size: 20, total: 0, next_cursor: "", has_more: false, snapshot_at: "2026-08-29T00:00:00Z" } });
@@ -697,7 +700,7 @@ describe("SettingsPage", () => {
 
     renderSettings("/settings?tab=connectors&connector=wechat");
 
-    expect(await screen.findByRole("heading", { name: "微信自动回复对象" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "微信回复草稿范围" })).toBeInTheDocument();
     expect(await screen.findAllByText("Morgan")).toHaveLength(1);
     expect(screen.getByRole("button", { name: "保存回复范围" })).toBeDisabled();
     expect(screen.queryByRole("link", { name: "打开回复范围" })).not.toBeInTheDocument();
@@ -746,13 +749,27 @@ describe("SettingsPage", () => {
 
     renderSettings("/settings?tab=connectors&connector=wechat");
 
-    const toggle = await screen.findByRole("switch", { name: "启用微信自动回复" });
+    const toggle = await screen.findByRole("switch", { name: "启用微信回复草稿" });
     await waitFor(() => expect(toggle).toBeChecked());
     expect(screen.getByText(/关闭后仍会保留微信读取和已选对象/)).toBeInTheDocument();
-    expect(screen.getByText(/已生成的待发送消息保持原状态/)).toBeInTheDocument();
+    expect(screen.getByText(/已生成的草稿仍可在工作台查看/)).toBeInTheDocument();
     await user.click(toggle);
     expect(toggleSkillFeature).toHaveBeenCalledWith("wechat_auto_reply", false);
-    expect(await screen.findByRole("switch", { name: "启用微信自动回复" })).not.toBeChecked();
+    expect(await screen.findByRole("switch", { name: "启用微信回复草稿" })).not.toBeChecked();
+  });
+
+  it("reads the idle reminder setting and saves it independently of draft generation", async () => {
+    const user = userEvent.setup();
+    saveWechatReplyDraftSettings.mockResolvedValueOnce({ item: { enabled: true, drafts: [] }, meta: { snapshot_at: "" } });
+    renderSettings("/settings?tab=connectors&connector=wechat");
+
+    const reminder = await screen.findByRole("switch", { name: "空闲时提醒" });
+    await waitFor(() => expect(reminder).toBeEnabled());
+    expect(reminder).not.toBeChecked();
+    await user.click(reminder);
+    await waitFor(() => expect(reminder).toBeChecked());
+    expect(saveWechatReplyDraftSettings).toHaveBeenCalledWith(true);
+    expect(toggleSkillFeature).not.toHaveBeenCalled();
   });
 
   it("renders Email as an explicit Connector and lists multiple accounts without secrets", async () => {
@@ -921,7 +938,7 @@ describe("SettingsPage", () => {
     try {
       renderSettings("/settings?tab=connectors&connector=wechat");
 
-      expect(await screen.findByRole("heading", { name: "微信自动回复对象" })).toBeInTheDocument();
+      expect(await screen.findByRole("heading", { name: "微信回复草稿范围" })).toBeInTheDocument();
       expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "auto", block: "nearest", inline: "center" });
     } finally {
       if (original) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", original);
@@ -968,7 +985,7 @@ describe("SettingsPage", () => {
     ], account_id: "wx-account", meta: { page: 1, page_size: 50, total: 2, next_cursor: "", has_more: false, snapshot_at: "2026-08-29T00:00:00Z" } });
 
     renderSettings("/settings?tab=connectors&connector=wechat");
-    expect(await screen.findByRole("heading", { name: "微信自动回复对象" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "微信回复草稿范围" })).toBeInTheDocument();
     await user.click(await screen.findByRole("button", { name: "搜索" }));
 
     expect(await screen.findByText("Alex")).toBeInTheDocument();
@@ -1200,10 +1217,10 @@ describe("SettingsPage", () => {
     renderSettings("/settings?tab=skills");
 
     await user.click(await screen.findByRole("button", { name: "选择 WeChat Auto Reply" }));
-    const configuration = (await screen.findByRole("heading", { name: "自动回复配置" })).closest("section");
+    const configuration = (await screen.findByRole("heading", { name: "回复草稿配置" })).closest("section");
     expect(configuration).not.toBeNull();
-    expect(within(configuration!).getByRole("switch", { name: "启用微信自动回复" })).toBeChecked();
-    expect(within(configuration!).getByRole("link", { name: "管理自动回复对象" })).toHaveAttribute("href", "/settings?tab=connectors&connector=wechat");
+    expect(within(configuration!).getByRole("switch", { name: "启用微信回复草稿" })).toBeChecked();
+    expect(within(configuration!).getByRole("link", { name: "管理草稿生成范围" })).toHaveAttribute("href", "/settings?tab=connectors&connector=wechat");
   });
 });
 

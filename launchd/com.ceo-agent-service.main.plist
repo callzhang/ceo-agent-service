@@ -61,10 +61,6 @@
          selected once at startup and Python defaults intentionally disable it. -->
     <key>CEO_WECHAT_READER_ENABLED</key>
     <string>1</string>
-    <key>CEO_WECHAT_SENDER_ENABLED</key>
-    <string>1</string>
-    <key>CEO_WECHAT_SEND_MODE</key>
-    <string>auto</string>
   </dict>
 </dict>
 </plist>

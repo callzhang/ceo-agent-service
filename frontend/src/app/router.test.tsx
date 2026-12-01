@@ -20,7 +20,7 @@ describe("console router", () => {
     ["/tutorial", "Tutorial"],
     ["/notifications", "Notifications"],
     ["/codex/session-1", "Agent 执行过程"],
-    ["/wechat/review", "WeChat 待发审核"],
+    ["/wechat/review", "微信回复草稿"],
   ])("renders a deep link for %s", async (path, heading) => {
     if (path.startsWith("/settings")) {
       vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ item: { service: { state: "running" }, summary: {}, components: [], queues: [], connectors: {}, wechat: {} }, meta: { snapshot_at: "" } }), { status: 200, headers: { "Content-Type": "application/json" } })));

@@ -31,12 +31,10 @@ class WechatSetupResult:
 
 class WechatSetupService:
     def __init__(self, store, reader, accessibility_readiness: Callable[[], str],
-                 accessibility_request: Callable[[], str] | None = None,
                  accounts_provider: Callable[[], list[WechatAccount]] | None = None):
         self.store = store
         self.reader = reader
         self.accessibility_readiness = accessibility_readiness
-        self.accessibility_request = accessibility_request
         if accounts_provider is None:
             raise ValueError("accounts_provider must come from the dedicated reader")
         self.accounts_provider = accounts_provider
@@ -116,12 +114,8 @@ class WechatSetupService:
             capability_reason=database_reason,
         )
         accessibility_status = self.accessibility_readiness()
-        if accessibility_status != "ready" and self.accessibility_request is not None:
-            accessibility_status = self.accessibility_request()
         next_step_status = capability.status
-        if capability.status == "ready" and (
-            not message_read_verified or accessibility_status != "ready"
-        ):
+        if capability.status == "ready" and not message_read_verified:
             next_step_status = "blocked"
         return WechatSetupResult(
             action_id="connect_wechat", status="done",
@@ -150,11 +144,8 @@ class WechatSetupService:
         states = self.store.list_wechat_read_states()
         ready = [row for row in states if row["capability_status"] == "ready"]
         accessibility_status = self.accessibility_readiness()
-        done = len(ready) == 1 and accessibility_status == "ready"
-        if len(ready) == 1 and accessibility_status != "ready":
-            summary = "CEO WeChat Sender app needs Accessibility permission."
-        else:
-            summary = "WeChat is ready." if done else "Connect one WeChat account."
+        done = len(ready) == 1
+        summary = "WeChat is ready to prepare drafts." if done else "Connect one WeChat account."
         return WechatSetupResult(
             action_id="check_wechat_connection",
             status="done" if done else "needs_action",
@@ -166,7 +157,7 @@ class WechatSetupService:
         check = self.check()
         scopes = self.store.list_wechat_reply_scopes_for_ready_account(enabled_only=True)
         accessibility_status = str(check.evidence.get("accessibility_status", "unknown"))
-        complete = check.status == "done" and bool(scopes) and accessibility_status == "ready"
+        complete = check.status == "done" and bool(scopes)
         return WechatSetupResult(
             action_id="verify_wechat", status="done",
             next_step_status="done" if complete else "blocked",

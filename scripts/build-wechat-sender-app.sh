@@ -46,8 +46,10 @@ pyinstaller_args=(
   --clean
   --onedir
   --windowed
+  --paths "${repo_root}"
   --hidden-import ApplicationServices
   --hidden-import AppKit
+  --hidden-import Foundation
   --hidden-import Quartz
   --name "${app_name}"
   --osx-bundle-identifier "${bundle_id}"

@@ -987,20 +987,9 @@ def register_console_routes(
         return command_result(message="已通过原生证据恢复该任务", item=result)
 
     @app.post("/api/console/history/{attempt_id}/resend-wechat")
-    async def console_history_resend_wechat(attempt_id: int, request: Request):
-        from app.audit_web import handle_rerun_attempt_post
-
-        payload = await json_object(request)
-        status, _headers, body = handle_rerun_attempt_post(
-            store_factory(),
-            attempt_id,
-            return_to="/history",
-            explicit_resend_message_id=str(payload.get("trigger_message_id") or ""),
-        )
-        if status >= 400:
-            return JSONResponse({"ok": False, "code": "resend_failed", "message": "无法再次发送该微信回复", "details": {"technical": normalize_display_value(body)}}, status_code=status)
-        _record_console_command(attempt_id, "resend_wechat", request)
-        return command_result(message="再次发送已提交")
+    @app.post("/api/console/history/{attempt_id}/open-wechat-message")
+    def retired_wechat_attempt_action(attempt_id: int):
+        raise HTTPException(status_code=410, detail="请在微信中本人发送。")
 
     @app.post("/api/console/history/{attempt_id}/recall")
     async def console_history_recall(attempt_id: int, request: Request):
@@ -1014,35 +1003,6 @@ def register_console_routes(
         if status >= 400:
             return JSONResponse({"ok": False, "code": "recall_failed", "message": "无法撤回该 Attempt", "details": {"technical": normalize_display_value(body)}}, status_code=status)
         return command_result(message="撤回已提交")
-
-    @app.post("/api/console/history/{attempt_id}/open-wechat-message")
-    async def console_open_wechat_message(attempt_id: int, request: Request):
-        del request
-        store = store_factory()
-        attempt = store.get_reply_attempt(attempt_id)
-        if attempt is None or str(getattr(attempt, "channel", "") or "") != "wechat":
-            return JSONResponse({"ok": False, "code": "not_found", "message": "未找到微信消息", "details": {}}, status_code=404)
-        reply_task = store.get_reply_task_for_message(
-            attempt.conversation_id, attempt.trigger_message_id, channel="wechat",
-        )
-        delivery = store.get_wechat_delivery_for_task(reply_task.id) if reply_task else None
-        if delivery is None:
-            return JSONResponse({"ok": False, "code": "not_found", "message": "未找到对应微信会话", "details": {}}, status_code=404)
-        scope = store.get_wechat_reply_scope(
-            delivery.account_id, delivery.target_type, delivery.target_id,
-        )
-        if scope is None:
-            return JSONResponse({"ok": False, "code": "not_configured", "message": "该微信会话未在 Config 中配置", "details": {}}, status_code=409)
-        from app.wechat import service
-        visible_title = service.build_sender().open_and_identify(
-            scope.display_name,
-            search_query=scope.display_name,
-            expected_recent_text=None,
-            keep_foreground=True,
-        )
-        if visible_title != scope.display_name:
-            return JSONResponse({"ok": False, "code": "open_failed", "message": "未能定位这条微信消息", "details": {}}, status_code=409)
-        return command_result(message=f"已打开微信消息：{visible_title}")
 
     @app.post("/api/console/history/{attempt_id}/human-decision")
     async def console_history_human_decision(attempt_id: int, request: Request):
@@ -2580,6 +2540,23 @@ def register_console_routes(
                               "related_attempts": related,
                               "message": "本机执行记录不可用" if rendered.missing else ""})
 
+    @app.get("/api/console/wechat/reply-drafts")
+    def console_wechat_reply_drafts():
+        from app.wechat.reply_drafts import reply_draft_queue
+
+        return item_envelope(reply_draft_queue(store_factory()))
+
+    @app.put("/api/console/wechat/reply-drafts/settings")
+    async def console_wechat_reply_draft_settings(request: Request):
+        from app.wechat.reply_drafts import REMINDER_KEY, reply_draft_queue
+
+        payload = await json_object(request)
+        if set(payload) != {"enabled"} or type(payload["enabled"]) is not bool:
+            raise HTTPException(status_code=422, detail="enabled must be a boolean")
+        store = store_factory()
+        store.set_service_state(REMINDER_KEY, "1" if payload["enabled"] else "0")
+        return item_envelope(reply_draft_queue(store))
+
     @app.get("/api/console/wechat/review")
     def console_wechat_review():
         store = store_factory()
@@ -2683,38 +2660,10 @@ def register_console_routes(
         return command_result(item=result, message="已记录 unknown 处理结果")
 
     @app.post("/api/console/wechat/deliveries/{delivery_id}/approve")
-    async def console_wechat_approve(delivery_id: int, request: Request):
-        from app.wechat import service
-        try:
-            from app.wechat.accessibility import WechatSender
-            store = store_factory()
-            sender = WechatSender(store, service.build_sender(), user_initiated=True)
-            result = service.approve_wechat_delivery(store, sender, delivery_id)
-        except Exception as exc:
-            return JSONResponse({"ok": False, "code": "delivery_failed", "message": "发送失败", "details": {"reason": normalize_display_value(exc)}}, status_code=409)
-        return command_result(item=result, message="发送动作已提交")
-
     @app.post("/api/console/wechat/deliveries/{delivery_id}/retry")
-    async def console_wechat_retry_expired(delivery_id: int, request: Request):
-        del request
-        from app.wechat import service
-        try:
-            from app.wechat.accessibility import WechatSender
-            store = store_factory()
-            sender = WechatSender(store, service.build_sender(), user_initiated=True)
-            result = service.retry_expired_wechat_delivery(store, sender, delivery_id)
-        except Exception as exc:
-            return JSONResponse({"ok": False, "code": "delivery_failed", "message": "无法重试这条微信消息", "details": {"reason": normalize_display_value(exc)}}, status_code=409)
-        message = "微信消息已发送" if result == "sent" else f"微信发送状态：{result}"
-        return command_result(item=result, message=message)
-
     @app.post("/api/console/wechat/deliveries/{delivery_id}/reject")
-    async def console_wechat_reject(delivery_id: int, request: Request):
-        try:
-            store_factory().set_wechat_delivery_status(delivery_id, "failed", error="user_rejected")
-        except Exception as exc:
-            return JSONResponse({"ok": False, "code": "delivery_failed", "message": "拒绝失败", "details": {"reason": normalize_display_value(exc)}}, status_code=409)
-        return command_result(message="已拒绝发送")
+    def retired_wechat_delivery_action(delivery_id: int):
+        raise HTTPException(status_code=410, detail="历史投递可查看，请在微信中本人发送。")
 
     @app.post("/api/console/wechat/reply-scope")
     async def console_wechat_reply_scope(request: Request):

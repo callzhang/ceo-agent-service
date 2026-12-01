@@ -1,6 +1,6 @@
 ---
 name: ceo-wechat
-description: Use for the local personal WeChat channel: deciding and sending the reply to a message in a selected friend or group conversation, reading messages through configured WeChat Reader capability, configuring selected friends or groups for automatic replies, inspecting pending deliveries, and diagnosing Reader, Sender, or client-activation state. This is only for the principal's local WeChat account, not iLink Bot, Official Accounts, WeCom, or direct database access.
+description: Use for the local personal WeChat channel: drafting replies for messages in selected friend or group conversations, reading messages through the configured WeChat Reader capability, and configuring conversations that create reply drafts. This is only for the principal's local WeChat account, not iLink Bot, Official Accounts, WeCom, or direct database access.
 metadata:
   managed_by: ceo-agent-service
   version: 1
@@ -8,26 +8,17 @@ metadata:
 
 # CEO WeChat
 
-Use the dedicated **configured WeChat Reader capability** to obtain local WeChat messages and the
-dedicated **configured WeChat Sender capability** only when a delivery is actually sent. The main
-service must not read WeChat's original database directly or grant its shared
-Python process permission to other apps' data.
+Use the dedicated **configured WeChat Reader capability** to obtain local WeChat messages.
+The main service must use Reader for WeChat data access. The principal uses the
+desktop Sender panel to place an approved draft in WeChat's input field and
+sends it from WeChat.
 
 ## Capability package
 
-This is an executable capability package, not only an instruction file:
-
-- `capability.json` declares the two trusted runtime boundaries and their
-  allowed operations.
-- `scripts/reader.py` is the agent-facing entrypoint for `status`, bounded
-  `read-recent`, and the deterministic `produce-once` scan used by Agent Cron.
-- `scripts/sender.py` is the agent-facing entrypoint for pending deliveries and
-  explicit `approve` / `reject` actions.
-
-The scripts call the service's narrow the Reader/Sender IPC clients supplied by runtime. They do not
-access the WeChat database or Accessibility APIs directly: those permissions
-remain in the trusted runtime capability boundary. Do not replace that signed boundary with editable
-Skill code.
+`capability.json` declares the Reader's trusted runtime boundary.
+`scripts/reader.py` is the agent-facing entrypoint for `status`, bounded
+`read-recent`, and the deterministic `produce-once` scan used by Agent Cron.
+The script calls the narrow Reader IPC client. WeChat database access stays in the signed Reader.
 
 Every Reader operation (`status`, `read-recent`, and `produce-once`) requires
 `--db <absolute service DB>` from its invocation. Pass the same service database
@@ -37,7 +28,7 @@ For a bounded read, use `reader.py read-recent --db <absolute service DB>
 
 ## Automatic-reply switch
 
-The **WeChat Auto Reply** switch controls whether new reply tasks are created
+The **WeChat reply drafts** switch controls whether new reply tasks are created
 from messages received by configured reply targets.
 
 - When it is off, retain the existing account, selected targets, and message
@@ -48,20 +39,15 @@ from messages received by configured reply targets.
   group triggers only when the message explicitly mentions the current WeChat
   account.
 - It is independent from the other channel's message-triage switch. It does
-  not turn off the Reader, send existing deliveries, or change selected targets.
-
-The delivery mode is separate: `confirm` leaves generated replies waiting for
-explicit approval; `auto` allows the sender to deliver them. Changing that
-mode is a persisted service configuration change and must be explicitly
-requested.
+  not turn off the Reader or change selected targets.
 
 For a scheduled message check, run
 `python -m app.wechat.cli produce-once --db <scheduled worker DB>` exactly once
 through the controlled reader entrypoint, using the absolute DB path supplied
 by the scheduled task. That operation reuses
 the existing producer's selected-target, group
-mention, settle-window, and watermark rules and only enqueues reply tasks;
-the internal Dispatcher and Sender retain execution and delivery ownership.
+mention, settle-window, and watermark rules and enqueues reply tasks.
+The Dispatcher runs the shared Consumer, Audit, and SystemExecutor workflow.
 
 ## Targets and reads
 
@@ -80,8 +66,8 @@ remains its separate, explicitly requested review workflow.
 
 A WeChat reply task is one inbound message in a conversation selected for automatic
 replies: a direct chat, or a group that mentioned the current account. Decide what
-that message needs, then either propose exactly one `wechat / send_message` to the
-conversation the task names, or end without sending.
+that message needs, then either propose one `wechat / prepare_reply` for the
+conversation the task names or return `no_action`.
 
 - Read the recent conversation in the task context (`read_wechat_messages` returns
   more of the same conversation) and use `memory_recall` for relevant history.
@@ -108,16 +94,14 @@ conversation the task names, or end without sending.
   purpose, or would suggest that an action is still happening on time, return
   `no_action`. For a manual rerun the principal asked for, answer the original message
   anyway and treat later messages as added context.
-- Propose through `plan` with a single `wechat / send_message` action. Its target is
-  fixed by the task and must not change; `payload.text` is plain text.
+- Propose through `plan` with a single `wechat / prepare_reply` action and
+  `effect: none`. Copy the target from the task. Put the proposed reply in
+  `payload.text`. The service applies the WeChat message signature before Audit.
 - DingTalk-only actions (reactions, documents, OA, calendar, DING) do not exist here.
 
-## Sending and health
+## Drafts and health
 
-An empty queue, status checks, Tutorial, and message reads must never wake the
-WeChat desktop client. Passive health checks confirm Reader/Sender process and
-IPC readiness only. A real send may perform one bounded Accessibility action;
-report `sent`, `failed`, or `send_unknown` without treating enqueue as sent.
-
-When changing the automatic-reply switch or delivery mode, read the persisted
-state back and confirm the service is running with the new configuration.
+SystemExecutor records a local draft receipt after Audit approves the exact
+conversation and final body. The receipt records that a draft is ready for
+the principal. Reader observes outgoing messages to verify a manual send.
+Status checks, Tutorial, and message reads leave the WeChat client idle.

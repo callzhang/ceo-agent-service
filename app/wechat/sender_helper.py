@@ -1,4 +1,4 @@
-"""Entrypoint for the dedicated Accessibility-trusted WeChat sender."""
+"""Entrypoint for the signed WeChat reply panel and passive readiness IPC."""
 from __future__ import annotations
 
 import argparse
@@ -7,53 +7,24 @@ import threading
 
 from app import config
 from app.wechat.accessibility import MacWechatAccessibility
-from app.wechat.sender_ipc import WechatSenderRpcService, WechatSenderUnixServer
+from app.wechat.reply_panel import run_reply_panel
+from app.wechat.sender_ipc import PROTOCOL_VERSION, SenderIpcError, WechatSenderUnixServer
 
 
-LOGGER = logging.getLogger(__name__)
-WECHAT_BUNDLE_ID = "com.tencent.xinWeChat"
+class ReplyPanelRpcService:
+    """Keep the existing process health and read-only readiness protocol."""
 
+    def __init__(self, runner):
+        self.runner = runner
 
-def _frontmost_identity() -> tuple[str, int]:
-    """Return only front-app identity; never inspect UI or message content."""
-    try:
-        from AppKit import NSWorkspace
-
-        app = NSWorkspace.sharedWorkspace().frontmostApplication()
-        return str(app.bundleIdentifier() or ""), int(app.processIdentifier())
-    except Exception:
-        return "", 0
-
-
-def _watch_wechat_foreground(stop: threading.Event) -> None:
-    """Persist evidence whenever WeChat becomes foreground without UI access."""
-    previous = _frontmost_identity()
-    while not stop.wait(0.1):
-        current = _frontmost_identity()
-        if current != previous and current[0] == WECHAT_BUNDLE_ID:
-            LOGGER.warning(
-                "wechat_foreground_observed previous_bundle_id=%s wechat_pid=%s",
-                previous[0],
-                current[1],
-            )
-        previous = current
-
-
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Dedicated local WeChat sender")
-    parser.add_argument("serve", nargs="?", default="serve", choices=["serve"])
-    parser.add_argument("--socket", default=str(config.wechat_sender_socket()))
-    parser.add_argument(
-        "--idle-seconds",
-        type=float,
-        default=config.wechat_send_idle_seconds(),
-    )
-    parser.add_argument(
-        "--min-interaction-interval",
-        type=float,
-        default=config.wechat_send_min_interval_seconds(),
-    )
-    return parser
+    def dispatch(self, method: str, params: dict):
+        if not isinstance(params, dict):
+            raise SenderIpcError("params must be an object")
+        if method == "health":
+            return {"status": "ready", "protocol_version": PROTOCOL_VERSION}
+        if method == "check_readiness":
+            return self.runner.check_readiness()
+        raise SenderIpcError(f"unsupported method: {method}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -61,33 +32,26 @@ def main(argv: list[str] | None = None) -> int:
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
-    args = build_parser().parse_args(argv)
-    runner = MacWechatAccessibility(
-        idle_seconds=max(0.0, args.idle_seconds),
-        min_interaction_interval=max(0.0, args.min_interaction_interval),
+    parser = argparse.ArgumentParser(description="WeChat reply draft panel")
+    parser.add_argument("serve", nargs="?", default="serve", choices=["serve"])
+    parser.add_argument("--socket", default=str(config.wechat_sender_socket()))
+    parser.add_argument("--console-port", type=int, default=8765)
+    args = parser.parse_args(argv)
+
+    runner = MacWechatAccessibility()
+    server = WechatSenderUnixServer(args.socket, ReplyPanelRpcService(runner))
+    ipc_thread = threading.Thread(
+        target=server.serve_forever, name="ceo-wechat-readiness", daemon=True,
     )
-    # A rebuild or first install leaves the Sender without the grant; ask at
-    # start so the macOS prompt appears instead of sends silently failing.
-    LOGGER.info("wechat_sender_accessibility status=%s", runner.request_accessibility())
-    server = WechatSenderUnixServer(
-        args.socket, WechatSenderRpcService(runner),
-    )
-    watcher_stop = threading.Event()
-    watcher = threading.Thread(
-        target=_watch_wechat_foreground,
-        args=(watcher_stop,),
-        name="ceo-wechat-foreground-monitor",
-        daemon=True,
-    )
-    watcher.start()
+    ipc_thread.start()
     try:
-        server.serve_forever()
+        run_reply_panel(args.console_port)
     except KeyboardInterrupt:
         pass
     finally:
-        watcher_stop.set()
-        watcher.join(timeout=1)
+        server.shutdown()
         server.server_close()
+        ipc_thread.join()
     return 0
 
 

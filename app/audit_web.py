@@ -2439,6 +2439,7 @@ def _wechat_status_snapshot(store: AutoReplyStore) -> dict[str, object]:
     """Read helper health without checking or foregrounding the WeChat window."""
     from app import config
     from app.wechat import service
+    from app.wechat.reply_drafts import REMINDER_KEY
 
     def check(client, method: str) -> tuple[str, str]:
         try:
@@ -2454,10 +2455,10 @@ def _wechat_status_snapshot(store: AutoReplyStore) -> dict[str, object]:
     state = service.ready_account_state(store)
     return {
         "reader": {"enabled": config.wechat_reader_enabled(), "status": reader_status, "error": reader_error},
-        "sender": {"enabled": config.wechat_sender_enabled(), "status": sender_status, "error": sender_error},
+        "sender": {"enabled": store.get_service_state(REMINDER_KEY) == "1", "status": sender_status, "error": sender_error},
         "preflight": {
-            "status": "on_send",
-            "error": "checked only before a delivery",
+            "status": "optional_desktop_reminder",
+            "error": "",
         },
         "account": {"ready": state is not None, "account_id": state.get("account_id", "") if state else ""},
     }
@@ -2465,7 +2466,7 @@ def _wechat_status_snapshot(store: AutoReplyStore) -> dict[str, object]:
 
 def _wechat_status_table(status: dict[str, object]) -> str:
     rows = []
-    for label, key in (("Reader IPC", "reader"), ("Sender IPC", "sender"), ("Sender delivery check", "preflight")):
+    for label, key in (("Reader IPC", "reader"), ("桌面提醒面板", "sender")):
         item = status.get(key) or {}
         value = str(item.get("status") or "unknown") if isinstance(item, dict) else "unknown"
         detail = str(item.get("error") or ("enabled" if item.get("enabled") else "")) if isinstance(item, dict) else ""
@@ -5008,7 +5009,7 @@ def _render_configuration_content(*, db_path: Path | None = None) -> str:
 def _render_wechat_config(store: AutoReplyStore) -> str:
     return (
         '<section class="card">'
-        "<h2>微信自动回复对象</h2>"
+        "<h2>微信回复草稿对象</h2>"
         '<p class="muted">在这里持续维护自动回复范围；微信连接和能力检查请在 Tutorial 完成。</p>'
         f"{_wechat_target_picker_html(store)}"
         "</section>"
@@ -6560,9 +6561,6 @@ def _render_attempt_list(
             for run in runs
         }
     }
-    wechat_ready_delivery_by_attempt = _wechat_ready_delivery_by_attempt(
-        store, attempts
-    )
     sent_replies_by_attempt = store.list_sent_replies_for_attempts(attempts)
     feedback_events_by_token = _feedback_events_by_sent_reply(
         store,
@@ -6596,7 +6594,6 @@ def _render_attempt_list(
         foot_section = (
             f'<div class="attempt-foot">{warning_html}</div>' if warning_html else ""
         )
-        wechat_delivery_id = wechat_ready_delivery_by_attempt.get(attempt.id)
         detail_href = f"/attempts/{attempt.id}"
         history_type = _history_attempt_type(attempt)
         approval_history = history_type[0] == "oa"
@@ -6681,7 +6678,6 @@ def _render_attempt_list(
             "<div class=\"attempt-side\">"
             f"<time class=\"attempt-time\">{escape(_format_local_time(attempt.created_at))}</time>"
             "<div class=\"attempt-actions\">"
-            f"{_wechat_send_actions(wechat_delivery_id)}"
             f"{_review_link(attempt)}"
             "</div>"
             "</div>"
@@ -6837,53 +6833,6 @@ def _channel_badge(channel: str) -> str:
             'border-color:#07c160">微信</span> '
         )
     return ""
-
-
-def _wechat_ready_delivery_by_attempt(
-    store: AutoReplyStore,
-    attempts: list[ReplyAttempt],
-) -> dict[int, int]:
-    """Return ready delivery ids keyed by their exact WeChat reply attempt."""
-    wechat_attempts = [
-        attempt
-        for attempt in attempts
-        if (attempt.channel or "").strip().lower() == "wechat"
-    ]
-    delivery_ids = store.ready_wechat_delivery_ids_for_messages(
-        [
-            (attempt.conversation_id, attempt.trigger_message_id)
-            for attempt in wechat_attempts
-        ]
-    )
-    return {
-        attempt.id: delivery_id
-        for attempt in wechat_attempts
-        if (delivery_id := delivery_ids.get(
-            (attempt.conversation_id, attempt.trigger_message_id)
-        )) is not None
-    }
-
-
-def _wechat_send_actions(delivery_id: int | None) -> str:
-    """发送/拒绝 buttons for a pending WeChat delivery, shown inline on the history
-    item (confirm-mode review). Empty when there is no pending delivery to act on.
-    Both post back to the shared review endpoints with next=/ so the user stays on
-    the history page."""
-    if not delivery_id:
-        return ""
-    send_style = (
-        "background:#07c160;color:#fff;border-color:#07c160;font-weight:700"
-    )
-    return (
-        f"<form method=\"post\" action=\"/wechat/deliveries/{delivery_id}/approve?next=/\" "
-        "style=\"display:inline-flex;margin:0\">"
-        f"<button class=\"compact-button\" type=\"submit\" style=\"{send_style}\">发送</button>"
-        "</form>"
-        f"<form method=\"post\" action=\"/wechat/deliveries/{delivery_id}/reject?next=/\" "
-        "style=\"display:inline-flex;margin:0\">"
-        "<button class=\"compact-button\" type=\"submit\">拒绝</button>"
-        "</form>"
-    )
 
 
 def _meeting_history_card(item, store: AutoReplyStore) -> str:
@@ -8980,6 +8929,8 @@ def handle_recall_post(
     attempt = store.get_reply_attempt(attempt_id)
     if attempt is None:
         return 404, {}, render_page("Attempt not found", "Attempt not found")
+    if attempt.channel == "wechat":
+        return 410, {}, render_page("撤回微信", "请在微信中处理已发送的消息。")
     sent_reply = store.get_sent_reply(
         attempt.conversation_id,
         attempt.trigger_message_id,
@@ -9074,7 +9025,6 @@ def handle_rerun_attempt_post(
     return_to: str = "",
     worker_factory: Callable[[object], object] | None = None,
     skill_options_factory: Callable[[], object] | None = None,
-    explicit_resend_message_id: str = "",
 ) -> tuple[int, dict[str, str], str]:
     del worker_factory
     attempt = store.get_reply_attempt(attempt_id)
@@ -9085,21 +9035,10 @@ def handle_rerun_attempt_post(
         if attempt.agent_run_id else None
     )
     channel = attempt.channel or "dingtalk"
-    if explicit_resend_message_id and channel != "wechat":
+    if channel == "wechat" and attempt.send_status.strip().lower() == "sent":
         return 409, {}, render_page(
-            "Resend unavailable", "<p>再次发送入口只支持已发送的微信回复。</p>",
+            "Rerun unavailable", "<p>该微信回复已有历史发送记录。</p>",
         )
-    if channel == "wechat":
-        already_sent = attempt.send_status.strip().lower() == "sent"
-        if already_sent and explicit_resend_message_id != attempt.trigger_message_id:
-            return 409, {}, render_page(
-                "Rerun unavailable",
-                "<p>已发送的微信回复不能通过普通重跑再次投递；请核对原消息后选择再次发送。</p>",
-            )
-        if explicit_resend_message_id and not already_sent:
-            return 409, {}, render_page(
-                "Resend unavailable", "<p>只有已发送的微信回复可以再次发送。</p>",
-            )
     # The Attempt's original trigger can be an older OA scan revision while
     # its Agent run remains linked to the current task for the same OA object.
     # Match the detail page's task resolution so a changed scan trigger does
@@ -9136,15 +9075,6 @@ def handle_rerun_attempt_post(
                 "Rerun unavailable",
                 "<p>只有仍未解决、且对应当前 OA 审批候选的事项可以重新评估。</p>",
             )
-    if (
-        channel == "wechat" and explicit_resend_message_id
-        and existing_task is not None
-        and existing_task.manual_rerun_attempt_id == attempt.id
-        and existing_task.status not in {"pending", "processing"}
-    ):
-        return 409, {}, render_page(
-            "Resend unavailable", "<p>这条已发送回复已再次处理；请从最新 Attempt 发起。</p>",
-        )
     allow_skipped_oa_review = can_reopen_skipped_oa_review(attempt, existing_task)
     rerun_block_reason = _attempt_rerun_block_reason(
         attempt,
@@ -9304,7 +9234,6 @@ def handle_rerun_attempt_post(
             force_rotation=force_rotation,
             expected_execution_generation=existing_task.execution_generation,
             allow_skipped_oa_review=allow_skipped_oa_review,
-            explicit_resend_message_id=explicit_resend_message_id,
         )
     except ManualRerunConflict as exc:
         return 409, {}, render_page("Rerun unavailable", f"<p>{escape(str(exc))}</p>")
@@ -10327,15 +10256,7 @@ def create_audit_app(
         setup_factory=lambda: _wechat_service.build_setup_service(_WechatStore(db_path)),
     )
 
-    def _wechat_sender(store):
-        from app.wechat.accessibility import WechatSender
-        return WechatSender(store, _wechat_service.build_sender())
-
-    register_wechat_review_routes(
-        app,
-        store_factory=lambda: _WechatStore(db_path),
-        sender_factory=_wechat_sender,
-    )
+    register_wechat_review_routes(app, store_factory=lambda: _WechatStore(db_path))
 
     def _wechat_memory_writer(store):
         from app import config as _config

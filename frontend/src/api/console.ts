@@ -259,7 +259,9 @@ export interface BusinessProjectDetail {
   context_revision_meta: ConsoleListMeta;
 }
 export interface LegacyProjectDetail { id: string; title: string; status: string; owner: string; description: string; facts: Array<{ id: string; description: unknown; source: unknown; created: string; updated: string }>; source_conversations: unknown[]; todos: Array<Record<string, unknown>>; updates: Array<Record<string, unknown>>; evidence_candidates: Array<Record<string, unknown>>; unlinked_follow_ups: Array<Record<string, unknown>>; }
-export interface HistoryItem { id: string; occurred_at: string; title: string; type: string; status: string; summary: unknown; actor: string; detail_url: string; kind?: string; input?: string; output?: string; action?: string; task_id?: number; run_count?: number; }
+export type ManualWechatReplyStatus = "pending" | "sent" | "superseded";
+
+export interface HistoryItem { id: string; occurred_at: string; title: string; type: string; status: string; summary: unknown; actor: string; detail_url: string; kind?: string; input?: string; output?: string; action?: string; task_id?: number; run_count?: number; manual_wechat_reply?: { status: ManualWechatReplyStatus } | null; }
 /** One History type as the service names it (Derek 2026-09-25: the filter lists every kind of work the service runs). */
 export interface HistoryTypeOption { value: string; label: string; }
 export interface HistoryChart { labels: string[]; series: Array<{ name: string; data: number[] }>; total: number; range: string; }
@@ -697,6 +699,21 @@ export interface EmailCategoryRevision {
   config: Pick<EmailCategoryConfig,"core_description"|"include"|"exclude">;
 }
 export interface SentTodoItem { id: string; kind: string; kind_label: string; sent_at: string; status: string; owner: string; project_title: string; todo_title: string; description: string; original_text: string; deadline: string; priority: string; target: string; external_id: string; detail_url: string; }
+export interface WechatReplyDraft {
+  id: number;
+  task_id: number;
+  conversation_title: string;
+  conversation_type: "direct" | "group";
+  trigger_at: string;
+  trigger_text: string;
+  reply_text: string;
+}
+
+interface WechatReplyDrafts {
+  enabled: boolean;
+  drafts: WechatReplyDraft[];
+}
+
 export interface WechatScopeTarget {
   account_id?: string;
   target_type: "direct" | "group";
@@ -1434,6 +1451,16 @@ export function listWechatTargets(params: Record<string, string | number | undef
 export function saveWechatReplyScope(accountId: string, targets: WechatScopeTarget[]) {
   return command("/api/console/wechat/reply-scope", { account_id: accountId, targets });
 }
-export function approveWechatDelivery(id: string) { return command(`/api/console/wechat/deliveries/${encodeURIComponent(id)}/approve`); }
-export function rejectWechatDelivery(id: string) { return command(`/api/console/wechat/deliveries/${encodeURIComponent(id)}/reject`); }
+const wechatReplyDraftsPath = "/api/console/wechat/reply-drafts";
+
+export function getWechatReplyDrafts(signal?: AbortSignal) {
+  return request<ConsoleResource<WechatReplyDrafts>>(wechatReplyDraftsPath, { signal });
+}
+
+export function saveWechatReplyDraftSettings(enabled: boolean) {
+  return request<ConsoleResource<WechatReplyDrafts>>(`${wechatReplyDraftsPath}/settings`, {
+    method: "PUT",
+    body: JSON.stringify({ enabled }),
+  });
+}
 export function reviewWechatMemory(id: string, action: "approve" | "reject" | "revoke", finalStatement = "") { return command(`/api/console/wechat/memory-review/${encodeURIComponent(id)}/${action}`, { reviewer: "local-user", final_statement: finalStatement }); }

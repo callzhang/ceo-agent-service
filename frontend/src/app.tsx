@@ -25,6 +25,7 @@ import { GlobalNav } from "./components/GlobalNav";
 import { TaskList } from "./components/TaskList";
 import { NeedsDecisionPanel } from "./components/NeedsDecisionPanel";
 import { TurnInspector } from "./components/TurnInspector";
+import { WechatReplyDrafts } from "./components/WechatReplyDrafts";
 import { applyWorkbenchEvent, createEventState, EventStreamConnection } from "./events";
 import type {
   RuntimeCapabilities,
@@ -1358,6 +1359,7 @@ export function App({ showGlobalNav = true }: AppProps = {}) {
             <RefreshCw aria-hidden="true" size={16} />
           </button>
         </header>
+        <WechatReplyDrafts />
         {loading ? (
           <div className="panel-state" role="status">正在加载任务…</div>
         ) : loadError ? (

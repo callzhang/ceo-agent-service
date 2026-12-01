@@ -233,6 +233,18 @@ def _walk_wechat_application(root, attribute):
     yield from _walk_accessibility_tree(root, children)
 
 
+def _has_wechat_chat_navigation(elements, attribute) -> bool:
+    for element in elements:
+        identifier = attribute(element, "AXIdentifier")
+        if identifier == "session_list":
+            return True
+        if attribute(element, "AXRole") == "AXTextArea":
+            title = attribute(element, "AXTitle") or ""
+            if "搜索" in title:
+                return True
+    return False
+
+
 def _screen_is_locked(session_state) -> bool:
     if not session_state:
         return False
@@ -740,12 +752,8 @@ class MacWechatAccessibility:
             error, value = AXUIElementCopyAttributeValue(element, name, None)
             return value if error == 0 else None
 
-        for element in _walk_wechat_application(app, attribute):
-            role = attribute(element, "AXRole")
-            identifier = attribute(element, "AXIdentifier") or ""
-            title = attribute(element, "AXTitle") or ""
-            if (role == "AXTextArea" and "搜索" in title) or identifier == "session_list":
-                return "ready"
+        if _has_wechat_chat_navigation(_walk_wechat_application(app, attribute), attribute):
+            return "ready"
         return "wechat_window_unavailable"
 
     def request_accessibility(self, *, monotonic=system_time.monotonic, open_settings=None) -> str:

@@ -12,7 +12,6 @@ is the explicit opt-in for a local verification run.
 from __future__ import annotations
 
 import argparse
-import json
 from pathlib import Path
 
 from app import config
@@ -104,44 +103,6 @@ def cmd_produce_once(args) -> int:
     return 0
 
 
-def cmd_pending(args) -> int:
-    store = AutoReplyStore(Path(args.db))
-    pend = service.pending_wechat_deliveries(store)
-    print(f"{len(pend)} pending [mode={config.wechat_send_mode()}]:")
-    for d in pend:
-        print(f"  #{d.id} -> [{d.target_type}] {d.target_id}: {d.reply_text[:70]}")
-    return 0
-
-
-def cmd_approve(args) -> int:
-    from app.wechat.accessibility import WechatSender
-    store = AutoReplyStore(Path(args.db))
-    sender = WechatSender(store, service.build_sender())
-    status = service.approve_wechat_delivery(store, sender, args.id)
-    print(f"delivery #{args.id}: {status}")
-    return 0
-
-
-def cmd_reject(args) -> int:
-    store = AutoReplyStore(Path(args.db))
-    service.reject_wechat_delivery(store, args.id)
-    print(f"delivery #{args.id}: rejected")
-    return 0
-
-
-def cmd_retry_absent(args) -> int:
-    from app.wechat.accessibility import WechatSender
-    store = AutoReplyStore(Path(args.db))
-    sender = WechatSender(
-        store,
-        service.build_sender(),
-        user_initiated=True,
-    )
-    status = service.retry_readback_absent_wechat_delivery(store, sender, args.id)
-    print(f"delivery #{args.id}: {status}")
-    return 0
-
-
 def cmd_import_memory(args) -> int:
     store = AutoReplyStore(Path(args.db))
     state = service.ready_account_state(store)
@@ -176,20 +137,6 @@ def cmd_import_memory(args) -> int:
     return 0
 
 
-def cmd_record_independent_trigger(args) -> int:
-    from app.wechat_reconciliation import review_independent_wechat_trigger
-
-    result = review_independent_wechat_trigger(
-        AutoReplyStore(Path(args.db)),
-        delivery_id=args.delivery_id,
-        original_attempt_id=args.original_attempt_id,
-        newer_attempt_id=args.newer_attempt_id,
-        confirmed_feedback_sha256=args.confirm_original_declined_and_new_topic,
-    )
-    print(json.dumps(result, ensure_ascii=False))
-    return 0
-
-
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="wechat")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -207,32 +154,6 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("produce-once")
     p.add_argument("--db", default=DEFAULT_DB)
     p.set_defaults(fn=cmd_produce_once)
-    p = sub.add_parser("pending")
-    p.add_argument("--db", default=DEFAULT_DB)
-    p.set_defaults(fn=cmd_pending)
-    p = sub.add_parser("approve")
-    p.add_argument("--db", default=DEFAULT_DB)
-    p.add_argument("--id", type=int, required=True)
-    p.set_defaults(fn=cmd_approve)
-    p = sub.add_parser("reject")
-    p.add_argument("--db", default=DEFAULT_DB)
-    p.add_argument("--id", type=int, required=True)
-    p.set_defaults(fn=cmd_reject)
-    p = sub.add_parser("retry-absent")
-    p.add_argument("--db", default=DEFAULT_DB)
-    p.add_argument("--id", type=int, required=True)
-    p.set_defaults(fn=cmd_retry_absent)
-    p = sub.add_parser("record-independent-trigger")
-    p.add_argument("--db", required=True)
-    p.add_argument("--delivery-id", type=int, required=True)
-    p.add_argument("--original-attempt-id", type=int, required=True)
-    p.add_argument("--newer-attempt-id", type=int, required=True)
-    p.add_argument(
-        "--confirm-original-declined-and-new-topic", default="",
-        help="Exact feedback SHA from preview after verifying the user declined the original "
-             "reply and the new message is an unrelated request. Without it, only preview.",
-    )
-    p.set_defaults(fn=cmd_record_independent_trigger)
     p = sub.add_parser("import-memory")
     p.add_argument("--db", default=DEFAULT_DB)
     p.add_argument("--account-id", default="")

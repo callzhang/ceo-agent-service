@@ -110,6 +110,8 @@ def _receipt_run_partitions(
     current: list[dict[str, Any]] = []
     reused: list[dict[str, Any]] = []
     for receipt in _verified_system_receipts(runs, store=store):
+        if receipt.get("operation") == "prepare_reply":
+            continue
         origin_run_id = receipt.get("receipt_first_agent_run_id")
         if origin_run_id is None:
             # Test doubles and legacy receipt providers may expose the source

@@ -98,35 +98,17 @@ def _seed_delivery(store):
 @pytest.fixture
 def review_client(tmp_path):
     from app.wechat.audit_web import register_wechat_review_routes
-    from app.wechat.accessibility import SendOutcome
     store = AutoReplyStore(tmp_path / "w.sqlite3")
-    sent = []
-
-    class FakeSender:
-        def send(self, delivery, scope, *, prepared):
-            assert prepared.channel == "wechat"
-            assert prepared.delivery_key == f"wechat:{delivery.id}"
-            assert prepared.final_body == delivery.reply_text
-            assert store.get_outbound_postfix("wechat", prepared.delivery_key) == prepared
-            store.mark_wechat_delivery_sending(delivery.id)
-            store.set_wechat_delivery_status(delivery.id, "sent")
-            sent.append(delivery.id)
-            return SendOutcome("sent")
-
     app = FastAPI()
-    register_wechat_review_routes(app, store_factory=lambda: store,
-                                  sender_factory=lambda s: FakeSender())
+    register_wechat_review_routes(app, store_factory=lambda: store)
     tc = TestClient(app)
     tc.store = store
-    tc.sent = sent
     return tc
 
 
-def test_review_page_shows_send_button(review_client):
-    _seed_delivery(review_client.store)
-    r = review_client.get("/wechat/review")
-    assert r.status_code == 200
-    assert "发送" in r.text and "草稿回复" in r.text
+def test_legacy_review_redirects_to_new_workbench(review_client):
+    response = review_client.get("/wechat/review", follow_redirects=False)
+    assert response.headers["location"] == "/#wechat-reply-drafts"
 
 
 def test_deliveries_json_lists_pending(review_client):
@@ -135,27 +117,12 @@ def test_deliveries_json_lists_pending(review_client):
     assert [d["id"] for d in data["pending"]] == [1]
 
 
-def test_reject_marks_failed_without_send(review_client):
+@pytest.mark.parametrize("action", ["approve", "reject"])
+def test_legacy_review_keeps_historical_deliveries_read_only(review_client, action):
     _seed_delivery(review_client.store)
-    r = review_client.post("/wechat/deliveries/1/reject", follow_redirects=False)
-    assert r.status_code == 303
-    assert review_client.store.get_wechat_delivery_for_task(1).status == "failed"
-    assert review_client.sent == []
-
-
-def test_approve_sends(review_client):
-    import time
-    from tests.wechat.support import approve_delivery
-    _seed_delivery(review_client.store)
-    approve_delivery(review_client.store, 1)
-    r = review_client.post("/wechat/deliveries/1/approve", follow_redirects=False)
-    assert r.status_code == 303
-    for _ in range(100):
-        if review_client.store.get_wechat_delivery_for_task(1).status == "sent":
-            break
-        time.sleep(0.02)
-    assert review_client.store.get_wechat_delivery_for_task(1).status == "sent"
-    assert review_client.sent == [1]
+    response = review_client.post(f"/wechat/deliveries/1/{action}")
+    assert response.status_code == 410
+    assert review_client.store.get_wechat_delivery_for_task(1).status == "ready_to_send"
 
 
 @pytest.fixture
@@ -264,36 +231,11 @@ def test_main_audit_app_registers_memory_review(tmp_path):
     assert "微信 Memory 人工审核" in response.text
 
 
-def test_reject_default_redirects_to_review(review_client):
+def test_retired_confirmation_posts_leave_delivery_unchanged(review_client):
     _seed_delivery(review_client.store)
-    r = review_client.post("/wechat/deliveries/1/reject", follow_redirects=False)
-    assert r.headers["location"] == "/wechat/review"
-
-
-def test_reject_honours_next_for_history_page(review_client):
-    # 发送/拒绝 buttons on the history page pass next=/ so the user stays there.
-    _seed_delivery(review_client.store)
-    r = review_client.post(
-        "/wechat/deliveries/1/reject?next=/", follow_redirects=False
-    )
-    assert r.status_code == 303
-    assert r.headers["location"] == "/"
-    assert review_client.store.get_wechat_delivery_for_task(1).status == "failed"
-
-
-def test_approve_honours_next_for_history_page(review_client):
-    _seed_delivery(review_client.store)
-    r = review_client.post(
-        "/wechat/deliveries/1/approve?next=/", follow_redirects=False
-    )
-    assert r.status_code == 303
-    assert r.headers["location"] == "/"
-
-
-def test_next_rejects_open_redirect(review_client):
-    _seed_delivery(review_client.store)
-    r = review_client.post(
-        "/wechat/deliveries/1/reject?next=//evil.example", follow_redirects=False
-    )
-    # off-site targets fall back to the review page
-    assert r.headers["location"] == "/wechat/review"
+    before = review_client.store.get_wechat_delivery_for_task(1)
+    for action, query in [("approve", "?next=/"), ("reject", "?next=//evil.example")]:
+        response = review_client.post(f"/wechat/deliveries/1/{action}{query}", follow_redirects=False)
+        assert response.status_code == 410
+        assert "location" not in response.headers
+    assert review_client.store.get_wechat_delivery_for_task(1) == before

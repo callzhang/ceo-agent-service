@@ -1866,7 +1866,7 @@ def _seed_wechat_pending(store: AutoReplyStore) -> int:
     return store.get_wechat_delivery_for_task(task.id).id
 
 
-def test_history_shows_wechat_badge_and_send_buttons_for_pending_delivery(
+def test_history_shows_wechat_badge_without_legacy_send_buttons(
     tmp_path: Path,
 ):
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
@@ -1874,13 +1874,10 @@ def test_history_shows_wechat_badge_and_send_buttons_for_pending_delivery(
 
     html = render_attempt_list(store)
 
-    # WeChat items are labelled and get inline 发送/拒绝 buttons wired to the
-    # matching delivery, returning to the history page (next=/).
     assert "微信</span>" in html
-    assert f"/wechat/deliveries/{delivery_id}/approve?next=/" in html
-    assert f"/wechat/deliveries/{delivery_id}/reject?next=/" in html
-    assert ">发送</button>" in html
-    assert ">拒绝</button>" in html
+    assert f"/wechat/deliveries/{delivery_id}/" not in html
+    assert ">发送</button>" not in html
+    assert ">拒绝</button>" not in html
 
 
 def test_history_no_send_buttons_for_dingtalk_attempt(tmp_path: Path):
@@ -1910,7 +1907,7 @@ def test_history_send_buttons_gone_after_delivery_leaves_pending(tmp_path: Path)
     assert ">发送</button>" not in html
 
 
-def test_history_wechat_send_button_matches_exact_trigger(tmp_path: Path):
+def test_history_omits_old_wechat_actions_for_all_triggers(tmp_path: Path):
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     delivery_id = _seed_wechat_pending(store)
     store.record_reply_attempt(
@@ -1927,11 +1924,11 @@ def test_history_wechat_send_button_matches_exact_trigger(tmp_path: Path):
 
     html = render_attempt_list(store, search_object_type="wechat")
 
-    assert html.count(f"/wechat/deliveries/{delivery_id}/approve?next=/") == 1
-    assert html.count(f"/wechat/deliveries/{delivery_id}/reject?next=/") == 1
+    assert f"/wechat/deliveries/{delivery_id}/approve" not in html
+    assert f"/wechat/deliveries/{delivery_id}/reject" not in html
 
 
-def test_history_wechat_actions_use_batched_delivery_lookup(tmp_path: Path, monkeypatch):
+def test_history_wechat_avoids_per_attempt_delivery_lookup(tmp_path: Path, monkeypatch):
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     delivery_id = _seed_wechat_pending(store)
 
@@ -1943,7 +1940,7 @@ def test_history_wechat_actions_use_batched_delivery_lookup(tmp_path: Path, monk
 
     html = render_attempt_list(store, search_object_type="wechat")
 
-    assert f"/wechat/deliveries/{delivery_id}/approve?next=/" in html
+    assert f"/wechat/deliveries/{delivery_id}/approve" not in html
 
 
 def test_render_attempt_list_links_task_history_to_task_detail(tmp_path: Path):
@@ -10001,7 +9998,7 @@ def test_handle_rerun_attempt_post_preserves_wechat_channel_without_conversation
     assert WechatMessage.model_validate_json(task.trigger_message_json) == trigger
 
 
-def test_sent_wechat_attempt_needs_explicit_resend_with_exact_message_id(tmp_path: Path):
+def test_sent_wechat_attempt_preserves_original_generation(tmp_path: Path):
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     trigger = WechatMessage(
         account_id="acct-1", conversation_id="melody115", message_id="wx-sent-1",
@@ -10032,21 +10029,6 @@ def test_sent_wechat_attempt_needs_explicit_resend_with_exact_message_id(tmp_pat
     status, _, _ = handle_rerun_attempt_post(store, attempt_id)
     assert status == 409
     assert store.get_reply_task(task.id).execution_generation == original_generation
-
-    status, _, _ = handle_rerun_attempt_post(
-        store, attempt_id, explicit_resend_message_id="another-message",
-    )
-    assert status == 409
-    assert store.get_reply_task(task.id).execution_generation == original_generation
-
-    status, _, _ = handle_rerun_attempt_post(
-        store, attempt_id, explicit_resend_message_id=trigger.message_id,
-    )
-    assert status == 303
-    rerun = store.get_reply_task(task.id)
-    assert rerun.execution_generation != original_generation
-    assert rerun.manual_rerun_attempt_id == attempt_id
-
 
 def test_scheduled_rerun_payload_is_valid_execution_context():
     from app.audit_web import _is_valid_rerun_trigger_json

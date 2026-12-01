@@ -1,5 +1,5 @@
 import type { AutomaticRepairStatus } from "../components/repair/AutomaticRepairCard";
-import { request, type ConsoleResource } from "./console";
+import { request, type ConsoleResource, type ManualWechatReplyStatus } from "./console";
 
 export interface AttemptMetadata {
   label: string;
@@ -159,6 +159,7 @@ export interface AttemptDetail {
   id: number;
   title: string;
   type: string;
+  channel?: string;
   conversation: { label: string; title: string; trigger_sender: string };
   status: {
     raw: string;
@@ -173,6 +174,13 @@ export interface AttemptDetail {
   trigger: { title: string; text: string; source_url?: string };
   audit_explanation: { title: string; text: string };
   generated_reply: { title: string; text: string };
+  manual_wechat_reply?: {
+    id: number;
+    status: ManualWechatReplyStatus;
+    reply_text: string;
+    message_id: string;
+    sent_at: string;
+  } | null;
   delivery: {
     action_id: number;
     conversation_id: string;
@@ -221,9 +229,6 @@ export interface AttemptDetail {
   calendar: { event_id: string; response_status: string; result: unknown };
   actions: {
     can_rerun: boolean;
-    can_resend_wechat?: boolean;
-    resend_wechat_url?: string;
-    resend_message_id?: string;
     rerun_block_reason: string;
     can_recall: boolean;
     can_submit_feedback: boolean;
@@ -236,9 +241,6 @@ export interface AttemptDetail {
     audit_url: string;
     agent_url: string;
     dingtalk_url: string;
-    wechat_open_url?: string;
-    delivery_action_label?: string;
-    delivery_action_url?: string;
     terminal: boolean;
     action_label: string;
   };

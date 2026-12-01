@@ -225,10 +225,9 @@ class ProposedAction(BaseModel):
     effect: Literal["external", "none"] = Field(
         default="external",
         description=(
-            "external when performing this action changes something outside "
-            "the service and a provider must accept it; none when it changes "
-            "nothing -- a verification, or a state already in place. An action "
-            "that carries a message body is always external."
+            "Use external for an action that changes provider state, including "
+            "sending a message. Use none for verification and local actions "
+            "such as preparing a WeChat reply draft."
         ),
     )
 
@@ -267,16 +266,20 @@ class ProposedAction(BaseModel):
                 set(self.payload) != {"reason"} or not isinstance(reason, str) or not reason.strip()
             ):
                 raise ValueError("dingtalk-oa request_review requires exactly payload.reason as a nonempty string")
-        if self.capability == "wechat" and self.operation == "send_message":
-            for field in ("account_id", "target_type", "target_id", "conversation_id"):
+        if self.capability == "wechat" and self.operation in {"send_message", "prepare_reply"}:
+            from app.wechat.standard_review import SEND_TARGET_FIELDS
+
+            if self.operation == "prepare_reply" and set(self.target) != set(SEND_TARGET_FIELDS):
+                raise ValueError("wechat prepare_reply requires exactly the task-bound target fields")
+            for field in SEND_TARGET_FIELDS:
                 value = self.target.get(field)
                 if not isinstance(value, str) or not value.strip():
-                    raise ValueError(f"wechat send_message requires target.{field} as a nonempty string")
+                    raise ValueError(f"wechat {self.operation} requires target.{field} as a nonempty string")
             if self.target.get("target_type") not in ("direct", "group"):
-                raise ValueError("wechat send_message target_type must be direct or group")
+                raise ValueError(f"wechat {self.operation} target_type must be direct or group")
             text = self.payload.get("text")
             if set(self.payload) != {"text"} or not isinstance(text, str) or not text.strip():
-                raise ValueError("wechat send_message requires exactly payload.text as a nonempty string")
+                raise ValueError(f"wechat {self.operation} requires exactly payload.text as a nonempty string")
         if self.capability == "dingtalk-doc" and self.operation == "create_document":
             content = self.payload.get("content")
             if not isinstance(content, str) or not content.strip():

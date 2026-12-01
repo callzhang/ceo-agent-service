@@ -25,20 +25,18 @@ def _load(name: str, skill_root: Path = SKILL_ROOT):
     return module
 
 
-def test_wechat_skill_declares_executable_reader_and_sender_entrypoints():
+def test_wechat_skill_declares_only_the_executable_reader_entrypoint():
     manifest = json.loads((SKILL_ROOT / "capability.json").read_text(encoding="utf-8"))
 
     assert manifest["name"] == "ceo-wechat"
     assert manifest["runtime"]["reader"]["entrypoint"] == "scripts/reader.py"
-    assert manifest["runtime"]["sender"]["entrypoint"] == "scripts/sender.py"
+    assert set(manifest["runtime"]) == {"reader"}
     assert manifest["runtime"]["reader"]["trusted_app"] == "CEO WeChat Reader.app"
-    assert manifest["runtime"]["sender"]["trusted_app"] == "CEO WeChat Sender.app"
     assert "produce-once" in manifest["runtime"]["reader"]["operations"]
 
 
 def test_wechat_skill_scripts_delegate_to_the_service_ipc_cli():
     reader = _load("reader")
-    sender = _load("sender")
 
     assert reader.build_command(["status"])[1:] == ["-m", "app.wechat.cli", "status"]
     produce = reader.build_parser().parse_args(
@@ -54,7 +52,6 @@ def test_wechat_skill_scripts_delegate_to_the_service_ipc_cli():
         "--db",
         "/tmp/production.sqlite3",
     ]
-    assert sender.build_command(["approve", "--id", "8"])[1:] == ["-m", "app.wechat.cli", "approve", "--id", "8"]
 
 
 @pytest.mark.parametrize("skill_root", [SKILL_ROOT, ROOT / "ci/shared-skills/ceo-wechat"])

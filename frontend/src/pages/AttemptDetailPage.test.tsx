@@ -1192,31 +1192,23 @@ describe("AttemptDetailPage", () => {
     vi.restoreAllMocks();
   });
 
-  it("sends an exact message ID through the separate WeChat resend action", async () => {
+  it("allows eligible WeChat history to prepare another draft through the generic rerun action", async () => {
     const user = userEvent.setup();
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     getAttemptDetail.mockResolvedValueOnce({
       item: {
         ...detail,
-        trigger: { title: "Trigger", text: "Melody: 他说 memory 不仅是 data" },
-        actions: {
-          ...detail.actions,
-          can_rerun: false,
-          can_resend_wechat: true,
-          resend_wechat_url: "/api/console/history/8448/resend-wechat",
-          resend_message_id: "wx-1",
-        },
+        channel: "wechat",
+        actions: { ...detail.actions, can_rerun: true, can_resend_wechat: true },
       },
       meta: { snapshot_at: "2026-09-26T21:19:35Z" },
     });
     renderPage();
 
-    await user.click(await screen.findByRole("button", { name: "再次发送" }));
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("原消息 ID：wx-1"));
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Melody: 他说 memory 不仅是 data"));
-    expect(command).toHaveBeenCalledWith(
-      "/api/console/history/8448/resend-wechat", { trigger_message_id: "wx-1" },
-    );
+    await user.click(await screen.findByRole("button", { name: "重新起草" }));
+    expect(confirm).toHaveBeenCalledWith("确认重新起草这条微信回复？");
+    expect(command).toHaveBeenCalledExactlyOnceWith("/api/console/history/8448/rerun");
+    expect(screen.queryByRole("button", { name: "再次发送" })).not.toBeInTheDocument();
     vi.restoreAllMocks();
   });
 
@@ -1400,14 +1392,17 @@ describe("AttemptDetailPage", () => {
     expect(within(progress).queryByText("执行问题详情")).not.toBeInTheDocument();
   });
 
-  it("shows a dedicated retry action for an expired WeChat delivery", async () => {
-    const user = userEvent.setup();
-    vi.spyOn(window, "confirm").mockReturnValue(true);
+  it("shows a pending WeChat draft without legacy delivery actions", async () => {
     getAttemptDetail.mockResolvedValueOnce({
       item: {
         ...detail,
+        channel: "wechat",
+        manual_wechat_reply: { id: 11, status: "pending", reply_text: "准备好的回复", message_id: "", sent_at: "" },
         actions: {
           ...detail.actions,
+          terminal: true,
+          can_recall: true,
+          can_resend_wechat: true,
           delivery_action_label: "重试发送",
           delivery_action_url: "/api/console/wechat/deliveries/101/retry",
           wechat_open_url: "/api/console/history/8448/open-wechat-message",
@@ -1417,35 +1412,30 @@ describe("AttemptDetailPage", () => {
     });
     renderPage();
 
-    await user.click(await screen.findByRole("button", { name: "重试发送" }));
-    expect(command).toHaveBeenCalledWith("/api/console/wechat/deliveries/101/retry");
-    vi.restoreAllMocks();
+    expect(await screen.findByText("待本人发送")).toBeVisible();
+    expect(screen.getByText("准备好的回复")).toBeVisible();
+    expect(screen.getByRole("button", { name: "复制回复" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /重试发送|再次发送|撤回发送|查看微信消息/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("无需操作")).not.toBeInTheDocument();
+    expect(screen.queryByText("微信消息 ID")).not.toBeInTheDocument();
+    expect(command).not.toHaveBeenCalled();
   });
 
-  it("keeps navigation in the title row and moves WeChat controls into the first action bar", async () => {
+  it("shows the sender readback separately from local preparation and keeps History navigation", async () => {
     getAttemptDetail.mockResolvedValueOnce({
       item: {
         ...detail,
-        actions: {
-          ...detail.actions,
-          delivery_action_label: "重试发送",
-          delivery_action_url: "/api/console/wechat/deliveries/101/retry",
-          wechat_open_url: "/api/console/history/8448/open-wechat-message",
-        },
+        channel: "wechat",
+        manual_wechat_reply: { id: 11, status: "sent", reply_text: "准备好的回复", message_id: "wx-sent", sent_at: "2026-09-08T22:40:01Z" },
       },
-      meta: { snapshot_at: "2026-09-08T22:39:47Z" },
+      meta: { snapshot_at: "2026-09-08T22:41:00Z" },
     });
     renderPage();
 
-    const header = await screen.findByTestId("attempt-title-row");
-    const backLink = screen.getByRole("link", { name: "返回 History" });
-    expect(header).toContainElement(backLink);
-    expect(backLink).toHaveTextContent("←");
-    expect(header).not.toContainElement(screen.getByRole("button", { name: "查看微信消息" }));
-    expect(header).not.toContainElement(screen.getByRole("button", { name: "重试发送" }));
-    const actionBar = screen.getByTestId("attempt-conversation-actions");
-    expect(actionBar).toContainElement(screen.getByRole("button", { name: "查看微信消息" }));
-    expect(actionBar).toContainElement(screen.getByRole("button", { name: "重试发送" }));
-    expect(document.querySelector(".attempt-bottom-actions")).toBeNull();
+    expect(await screen.findByText("发送已核验")).toBeVisible();
+    expect(screen.getByText("wx-sent")).toBeVisible();
+    expect(screen.getByText("发送时间")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "复制回复" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("attempt-title-row")).toContainElement(screen.getByRole("link", { name: "返回 History" }));
   });
 });

@@ -185,7 +185,7 @@ def test_blocked_reader_action_done_but_step_blocked(store):
     assert result.next_step_status == "blocked"  # but the channel is blocked
 
 
-def test_verify_requires_scope_and_accessibility(store):
+def test_verify_requires_scope(store):
     svc = WechatSetupService(store, FakeReader(), lambda: "ready",
                              accounts_provider=lambda: [_account()])
     svc.connect()
@@ -230,23 +230,17 @@ def test_check_requires_running_dedicated_reader(store):
     assert "Reader app" in svc.check().summary
 
 
-def test_connect_requests_dedicated_sender_accessibility_when_needed(store):
-    requested = []
+def test_connect_allows_drafting_without_desktop_permission(store):
     svc = WechatSetupService(
-        store,
-        FakeReader(),
-        lambda: "accessibility_not_trusted",
-        accessibility_request=lambda: requested.append(True) or "ready",
+        store, FakeReader(), lambda: "accessibility_not_trusted",
         accounts_provider=lambda: [_account()],
     )
-
     result = svc.connect()
+    assert result.next_step_status == "ready"
+    assert result.evidence["accessibility_status"] == "accessibility_not_trusted"
 
-    assert requested == [True]
-    assert result.evidence["accessibility_status"] == "ready"
 
-
-def test_check_requires_ready_dedicated_sender(store):
+def test_check_reports_optional_desktop_permission(store):
     svc = WechatSetupService(
         store,
         FakeReader(),
@@ -257,5 +251,5 @@ def test_check_requires_ready_dedicated_sender(store):
 
     result = svc.check()
 
-    assert result.status == "needs_action"
-    assert "Sender app" in result.summary
+    assert result.status == "done"
+    assert result.evidence["accessibility_status"] == "accessibility_not_trusted"

@@ -1,9 +1,7 @@
-"""Compose the WeChat channel into produce/consume/reconcile steps and loops.
+"""Compose the personal WeChat channel's Reader, draft queue and reconciliation.
 
-Loops start only when the reader flag is on AND exactly one persisted account is
-``ready`` with a non-empty self wxid; the sender flag is checked again per delivery.
-Recovery runs before sender startup and turns orphaned ``sending`` rows into
-``send_unknown`` (never ``ready_to_send``). Everything is disabled by default.
+The scheduled producer uses a single ready account with a resolved self ID.
+Earlier delivery recovery helpers remain available for historical state and tests.
 """
 from __future__ import annotations
 
@@ -69,27 +67,25 @@ def build_setup_service(store):
         except Exception:
             return "unknown"
 
-    def _request_accessibility() -> str:
-        try:
-            return sender.request_accessibility()
-        except Exception:
-            return "unknown"
-
     return WechatSetupService(
         store,
         reader,
         _check_readiness,
-        accessibility_request=_request_accessibility,
         accounts_provider=reader.discover_accounts,
     )
 
 
 def run_produce_once(store, reader, account, *, self_user_id: str) -> int:
     from app.wechat.producer import WechatReplyProducer
+    from app.wechat.reply_drafts import reconcile_manual_replies
+    from app.wechat_reconciliation import reconcile_sent_wechat_tasks
 
-    return WechatReplyProducer(
+    queued = WechatReplyProducer(
         store, reader, account, self_user_id=self_user_id
     ).run_once()
+    reconcile_manual_replies(store, reader, account)
+    reconcile_sent_wechat_tasks(store, reader, account)
+    return queued
 
 
 def recover_before_sender(store, reader, account=None, sender=None) -> list:

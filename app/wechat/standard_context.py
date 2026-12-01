@@ -15,14 +15,18 @@ from app.wechat.models import WechatAccount, WechatMessage
 CONTEXT_MESSAGE_LIMIT = 20
 
 
-def wechat_trigger_message(task, account: WechatAccount) -> WechatMessage:
+def stored_wechat_trigger(task) -> WechatMessage | None:
     raw = task.trigger_message_json
     if raw and raw != "{}":
         try:
             return WechatMessage.model_validate_json(raw)
-        except Exception:
-            pass
-    return WechatMessage(
+        except ValueError:
+            return None
+    return None
+
+
+def wechat_trigger_message(task, account: WechatAccount) -> WechatMessage:
+    return stored_wechat_trigger(task) or WechatMessage(
         account_id=account.account_id,
         conversation_id=task.conversation_id,
         message_id=task.trigger_message_id,
@@ -37,13 +41,13 @@ def wechat_trigger_message(task, account: WechatAccount) -> WechatMessage:
     )
 
 
-def wechat_reply_target(task, trigger: WechatMessage, account: WechatAccount) -> dict[str, str]:
+def wechat_reply_target(task, account_id: str) -> dict[str, str]:
     """The one target a reply to this task may have."""
     return {
-        "account_id": account.account_id,
+        "account_id": account_id,
         "target_type": "direct" if task.single_chat else "group",
-        "target_id": trigger.conversation_id,
-        "conversation_id": trigger.conversation_id,
+        "target_id": task.conversation_id,
+        "conversation_id": task.conversation_id,
     }
 
 
@@ -52,10 +56,10 @@ def build_wechat_task_context(
 ) -> AgentTaskContext:
     trigger = wechat_trigger_message(task, account)
     recent: list[WechatMessage] = []
-    if reader is not None:
+    if reader is not None and trigger.account_id == account.account_id:
         try:
             recent = list(reader.read_messages(
-                account, conversation_id=trigger.conversation_id,
+                account, conversation_id=task.conversation_id,
                 conversation_type=trigger.conversation_type, limit=CONTEXT_MESSAGE_LIMIT,
             ))
         except Exception:
@@ -73,7 +77,7 @@ def build_wechat_task_context(
         )
         for message in recent[-CONTEXT_MESSAGE_LIMIT:]
     )
-    target = wechat_reply_target(task, trigger, account)
+    target = wechat_reply_target(task, trigger.account_id)
     return AgentTaskContext(
         task_id=task.id,
         channel="wechat",
@@ -89,12 +93,13 @@ def build_wechat_task_context(
         prior_receipts=(),
         manual_rerun=manual_rerun,
         trigger_raw_payload={
-            "wechat": {"account_id": account.account_id, "conversation_type": trigger.conversation_type},
+            "wechat": {"account_id": trigger.account_id, "conversation_type": trigger.conversation_type},
         },
         required_proposal_action={
             "capability": "wechat",
-            "operation": "send_message",
+            "operation": "prepare_reply",
+            "effect": "none",
             "target": target,
-            "payload": {"text": "<the reply to send, exact text>"},
+            "payload": {"text": "<reply draft text without the service signature or feedback links>"},
         },
     )

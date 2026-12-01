@@ -4086,7 +4086,6 @@ def run_service(
     _initialize_meeting_discovery_on_service_start(settings)
     _recover_orphaned_reply_tasks_on_service_start(settings)
     _recover_processing_work_summary_inputs_on_service_start(settings)
-    _normalize_user_rejected_wechat_deliveries_on_service_start(settings)
     _recover_okr_review_requests_on_service_start(settings)
     _recover_meeting_alignment_jobs_on_service_start(settings)
     _resolve_recovered_errors_on_service_start(settings)
@@ -4156,7 +4155,6 @@ def run_service(
             ),
             *components,
         )
-    components = components + _wechat_service_components(settings)
     if settings.repository_upgrade_enabled:
         from app.repository_upgrade import GitRepository, RepositoryUpgradeService
         from app.repository_upgrade_scheduler import run_repository_upgrade_check_loop

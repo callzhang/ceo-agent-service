@@ -4,7 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-import { createEmailAccount, displayValue, getSettings, getSkillDetail, getSkillFeatures, listAttention, listEmailAccounts, listWechat, listWechatTargets, renameRuntimeRoute, saveSettings, saveSkill as saveSkillApi, saveWechatReplyScope, startConnectorLogin, testEmailAccount, toggleSkillFeature, updateEmailAccount, type EmailAccountItem, type EmailAccountPayload, type ProjectSkill, type SkillDetail, type SkillFeature, type WechatScopeTarget } from "../api/console";
+import { createEmailAccount, displayValue, getSettings, getSkillDetail, getSkillFeatures, getWechatReplyDrafts, listAttention, listEmailAccounts, listWechat, listWechatTargets, renameRuntimeRoute, saveSettings, saveSkill as saveSkillApi, saveWechatReplyDraftSettings, saveWechatReplyScope, startConnectorLogin, testEmailAccount, toggleSkillFeature, updateEmailAccount, type EmailAccountItem, type EmailAccountPayload, type ProjectSkill, type SkillDetail, type SkillFeature, type WechatScopeTarget } from "../api/console";
 import { TokenEditor } from "../components/editor/TokenEditor";
 import { SecretField } from "../components/forms/SecretField";
 import { SearchField } from "../components/filters/SearchField";
@@ -183,6 +183,43 @@ function WechatTargetRow({ target, selected, onToggle }: { target: WechatScopeTa
   </label>;
 }
 
+function WechatIdleReminderSetting() {
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    getWechatReplyDrafts(controller.signal).then(({ item }) => {
+      if (!controller.signal.aborted) setEnabled(item.enabled);
+    }).catch((reason: unknown) => {
+      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "读取空闲提醒设置失败");
+    });
+    return () => controller.abort();
+  }, []);
+
+  async function change(next: boolean) {
+    setSaving(true);
+    setError("");
+    try {
+      const { item } = await saveWechatReplyDraftSettings(next);
+      setEnabled(item.enabled);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "保存空闲提醒设置失败");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <section className="wechat-auto-reply-control" aria-labelledby="wechat-idle-reminder-title">
+    <div><h4 id="wechat-idle-reminder-title">空闲时提醒</h4><p className="muted">在这台 Mac 空闲时显示待本人发送的微信回复草稿。</p>{error && <p className="field-error" role="alert">{error}</p>}</div>
+    <label className="email-account-switch">
+      <span>{saving ? "保存中…" : enabled === null ? (error ? "读取失败" : "读取中…") : enabled ? "已开启" : "已关闭"}</span>
+      <input type="checkbox" role="switch" aria-label="空闲时提醒" checked={enabled === true} disabled={enabled === null || saving} onChange={(event) => void change(event.target.checked)} />
+    </label>
+  </section>;
+}
+
 function WechatReplyScopePanel() {
   const [selected, setSelected] = useState<Map<string, WechatScopeTarget>>(new Map());
   const [savedKeys, setSavedKeys] = useState<Set<string>>(new Set());
@@ -231,12 +268,12 @@ function WechatReplyScopePanel() {
     Promise.resolve(getSkillFeatures(controller.signal)).then((response) => {
       if (controller.signal.aborted) return;
       const feature = response.features.find((item) => item.feature_id === "wechat_auto_reply");
-      if (!feature) throw new Error("微信自动回复功能不可用");
+      if (!feature) throw new Error("微信回复草稿功能不可用");
       setAutoReplyEnabled(feature.enabled);
       setAutoReplyState("ready");
     }).catch((reason: unknown) => {
       if (controller.signal.aborted) return;
-      setAutoReplyError(reason instanceof Error ? reason.message : "自动回复状态加载失败");
+      setAutoReplyError(reason instanceof Error ? reason.message : "草稿生成状态加载失败");
       setAutoReplyState("error");
     });
     return () => controller.abort();
@@ -303,18 +340,19 @@ function WechatReplyScopePanel() {
       setAutoReplyEnabled(result.enabled);
       setAutoReplyState("ready");
     } catch (reason: unknown) {
-      setAutoReplyError(reason instanceof Error ? reason.message : "自动回复开关保存失败");
+      setAutoReplyError(reason instanceof Error ? reason.message : "草稿生成开关保存失败");
       setAutoReplyState("error");
     }
   }
 
   return <div className="wechat-scope-panel" id="wechat-reply-scope-panel">
-    <div className="wechat-scope-heading"><div><h3>微信自动回复对象</h3><p className="muted">只处理这里明确选中的好友和群聊。好友触发模式为接收任意消息，群聊触发模式为提及当前账号。</p></div><span className={`wechat-scope-state ${syncClass}`} role="status" aria-label="回复范围同步状态">{syncLabel}</span></div>
+    <div className="wechat-scope-heading"><div><h3>微信回复草稿范围</h3><p className="muted">只处理这里明确选中的好友和群聊。好友触发模式为接收任意消息，群聊触发模式为提及当前账号。</p></div><span className={`wechat-scope-state ${syncClass}`} role="status" aria-label="回复范围同步状态">{syncLabel}</span></div>
     <section className="wechat-auto-reply-control" aria-labelledby="wechat-auto-reply-title">
-      <div><h4 id="wechat-auto-reply-title">自动回复</h4><p className="muted">关闭后仍会保留微信读取和已选对象，但不会从新消息创建回复任务。已生成的待发送消息保持原状态。</p></div>
-      <label className="email-account-switch"><span>{autoReplyEnabled ? "已开启" : "已关闭"}</span><input type="checkbox" role="switch" aria-label="启用微信自动回复" checked={autoReplyEnabled === true} disabled={autoReplyState === "loading" || autoReplyState === "saving" || autoReplyEnabled === null} onChange={() => void toggleAutoReply()} /></label>
+      <div><h4 id="wechat-auto-reply-title">自动生成回复草稿</h4><p className="muted">关闭后仍会保留微信读取和已选对象，但不会从新消息生成草稿。已生成的草稿仍可在工作台查看。</p></div>
+      <label className="email-account-switch"><span>{autoReplyEnabled ? "已开启" : "已关闭"}</span><input type="checkbox" role="switch" aria-label="启用微信回复草稿" checked={autoReplyEnabled === true} disabled={autoReplyState === "loading" || autoReplyState === "saving" || autoReplyEnabled === null} onChange={() => void toggleAutoReply()} /></label>
     </section>
-    {autoReplyState === "loading" && <p className="muted" role="status">正在读取自动回复状态…</p>}
+    <WechatIdleReminderSetting />
+    {autoReplyState === "loading" && <p className="muted" role="status">正在读取草稿生成状态…</p>}
     {autoReplyError && <p className="field-error" role="alert">{autoReplyError}</p>}
     {loadState === "loading" && <div className="page-state" role="status">正在加载已保存的回复范围…</div>}
     {loadState === "error" && <div className="page-state page-state-error wechat-load-error" role="alert"><span>{error}</span><button type="button" className="secondary-button" onClick={() => void loadScope()}>重试加载回复范围</button></div>}
@@ -608,7 +646,7 @@ function ConnectorPanel({ payload, connector }: { payload: RecordValue; connecto
   const state = displayValue(item.state || item.status || "unknown");
   const commands = Array.isArray(item.commands) ? item.commands : [];
   if (connector === "email") return <SettingsCard><div className="settings-card-heading"><div><h2>Connectors</h2><p className="muted">在这里维护多个收信邮箱。保存的密码不会显示在页面或接口响应中。</p></div></div><ConnectorTabs connector={connector} /><div id="connector-panel" role="tabpanel" aria-label="Email connector"><EmailAccountsPanel /></div></SettingsCard>;
-  if (connector === "wechat") return <SettingsCard><div className="settings-card-heading"><div><h2>Connectors</h2><p className="muted">WeChat 自动回复范围在当前页面直接维护。</p></div></div><ConnectorTabs connector={connector} /><div id="connector-panel" role="tabpanel" aria-label="WeChat connector"><div className="connector-heading"><h3>WeChat connector</h3></div><p className="muted">连接和能力检查请在 Tutorial 完成；下方回复范围编辑不会自动发送消息。</p><WechatReplyScopePanel /></div></SettingsCard>;
+  if (connector === "wechat") return <SettingsCard><div className="settings-card-heading"><div><h2>Connectors</h2><p className="muted">在这里管理微信回复草稿的生成范围和桌面提醒。</p></div></div><ConnectorTabs connector={connector} /><div id="connector-panel" role="tabpanel" aria-label="WeChat connector"><div className="connector-heading"><h3>WeChat connector</h3></div><p className="muted">连接和读取状态可在 Tutorial 检查。</p><WechatReplyScopePanel /></div></SettingsCard>;
   const connectorLabel = connector === "dingtalk" ? "DingTalk connector" : connector === "fxiaoke" ? "纷享销客 CLI" : "Lark connector";
   async function login() { setLoginState("starting"); try { await startConnectorLogin(connector); setLoginState("started"); } catch { setLoginState("idle"); } }
   const loginNeeded = state !== "ready";

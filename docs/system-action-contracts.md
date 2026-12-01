@@ -18,7 +18,7 @@ only from the registered handler's persisted dispatch and verification.
 The Consumer proposes `ConsumerProposal.actions`; the Audit reviews the exact
 candidate digest, and the service executes only its approved plan or selected
 option. An action has `description`, a stable `action_identity`, `capability`,
-`operation`, `target`, `payload`, and `effect` (`external` or `none`, default `external`; an action carrying a message body must be `external`). Use a new
+`operation`, `target`, `payload`, and `effect` (`external` or `none`, default `external`). An action that sends a message uses `external`. The local WeChat draft action uses `none` and receives its own identity for each task generation and proposal revision. Use a new
 `action_identity` for a materially different intended external outcome. The
 identity is stable across a revision that merely clarifies the same outcome.
 The service refuses to reuse a completed action's receipt when its approved
@@ -48,7 +48,7 @@ an example or a previous instance. An unsupported operation fails explicitly.
 | `dingtalk-oa` | `revert_task` | `process_instance_id`, `task_id`, `target_activity_id` | `revert_action`, `remark` | Exact owned task completed with `REDIRECT_PROCESS` |
 | `dingtalk-oa` | `redirect_task` | `process_instance_id`, `task_id`, `to_actioner_id` | Optional `remark` | Source task redirected and a distinct running task owned by the named recipient |
 | `dingtalk-oa` | `append_task` | `process_instance_id`, `task_id`, `appender_user_id` (a verified DingTalk user ID) | `type`: `before` or `parallel` | The principal's source task is running and a new running task owned by the named user appears; refused when that user already has a running task |
-| `wechat` | `send_message` | `account_id`, `target_type` (`direct` or `group`), `target_id`, `conversation_id` of the WeChat target | `text` (exact prepared final body) | The delivery created from this approved action ends `sent`; an unconfirmed send is uncertain and settled by read-only reconciliation, never re-sent |
+| `wechat` | `prepare_reply` | `account_id`, `target_type` (`direct` or `group`), `target_id`, `conversation_id` of the original triggering conversation | `text` (exact final draft with the configured WeChat message postfix) | A local verified action receipt containing the draft ID, backed by the Audit-approved candidate |
 | `dingtalk-oa` | `comment` | `process_instance_id` | `content` | Provider comment ID; otherwise uncertain |
 | `dingtalk-oa` | `request_review` | `process_instance_id` of an approval Derek holds | `reason`: the new fact from this conversation, for the OA reviewer | The request is recorded for that approval and the OA scan is started now; the scan then queues an OA review input carrying the reason through the normal OA task, exactly as it does for new OA evidence; an approval no longer pending for Derek is not queued |
 | `dingtalk-doc` | `create_document` | `name` | Markdown `content` | Provider `nodeId` plus exact document name and Markdown readback |

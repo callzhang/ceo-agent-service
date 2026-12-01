@@ -561,13 +561,10 @@ def _action_links(
     agent_sessions: list[dict[str, Any]],
     reply_task: Any,
     sent_reply: Any,
-    wechat_delivery: Any,
     rerun: RerunPresentation,
     *,
     rerun_block_reason: str = "",
     reassess_current_oa: bool = False,
-    source_send_status: str = "",
-    source_is_latest: bool = False,
 ) -> dict[str, Any]:
     from app.audit_web import _sent_reply_has_recall_target
 
@@ -591,46 +588,15 @@ def _action_links(
         conversation_id = str(getattr(attempt, "conversation_id", "") or "").strip()
         if conversation_id:
             dingtalk_url = f"/open-dingtalk-popup?conversation_id={quote(conversation_id, safe='')}"
-    delivery_action_label = ""
-    delivery_action_url = ""
-    if wechat_delivery is not None:
-        delivery_status = str(getattr(wechat_delivery, "status", "") or "").strip()
-        delivery_id = int(getattr(wechat_delivery, "id", 0) or 0)
-        if delivery_status == "ready_to_send" and delivery_id:
-            delivery_action_label = "发送"
-            delivery_action_url = f"/api/console/wechat/deliveries/{delivery_id}/approve"
-        elif (
-            (
-                delivery_status == "skipped"
-                or (
-                    delivery_status == "failed"
-                    and bool(getattr(wechat_delivery, "pre_action_failure", False))
-                )
-            )
-            and not principal_reply_supersession(str(getattr(wechat_delivery, "error", "") or ""))
-            and str(getattr(wechat_delivery, "action_started_at", "") or "").strip()
-            and delivery_id
-        ):
-            delivery_action_label = "重试发送"
-            delivery_action_url = f"/api/console/wechat/deliveries/{delivery_id}/retry"
-    terminal = terminal and not delivery_action_url
-    rerun_label = rerun.label
-    rerun_confirmation = rerun.confirmation
+    wechat = attempt.channel == "wechat"
+    rerun_label = "重新起草" if wechat else rerun.label
+    rerun_confirmation = "重新生成并审核这条微信回复草稿？" if wechat else rerun.confirmation
     if reassess_current_oa:
         rerun_label = "重新评估当前审批"
         rerun_confirmation = (
             "确认按当前 OA 规则重新评估这条审批？这会创建新的执行修订；"
             "不会直接同意、拒绝或退回，新的方案仍须经过原有审核和执行门槛。"
         )
-    can_resend_wechat = (
-        source_send_status == "sent"
-        and source_is_latest
-        and str(getattr(attempt, "channel", "") or "") == "wechat"
-        and reply_task is not None
-        and not bool(getattr(reply_task, "input_compacted", False))
-        and str(getattr(reply_task, "trigger_message_id", "") or "") == str(attempt.trigger_message_id)
-        and int(getattr(reply_task, "manual_rerun_attempt_id", 0) or 0) != int(attempt.id)
-    )
     return {
         "can_rerun": (
             (status == "failed" and not failed_unsubscribe and not rerun_block_reason)
@@ -641,12 +607,12 @@ def _action_links(
         "rerun_label": rerun_label,
         "rerun_confirmation": rerun_confirmation,
         "rerun_block_reason": rerun_block_reason,
-        "can_recall": _sent_reply_has_recall_target(sent_reply),
+        "can_recall": not wechat and _sent_reply_has_recall_target(sent_reply),
         "can_submit_feedback": True,
         "rerun_url": f"/api/console/history/{int(attempt.id)}/rerun",
-        "can_resend_wechat": can_resend_wechat,
-        "resend_wechat_url": f"/api/console/history/{int(attempt.id)}/resend-wechat",
-        "resend_message_id": str(attempt.trigger_message_id) if can_resend_wechat else "",
+        "can_resend_wechat": False,
+        "resend_wechat_url": "",
+        "resend_message_id": "",
         "recall_url": f"/api/console/history/{int(attempt.id)}/recall",
         "feedback_url": f"/api/console/history/{int(attempt.id)}/feedback",
         "consumer_url": _execution_url(attempt, agent_sessions, "consumer"),
@@ -660,13 +626,9 @@ def _action_links(
             "",
         ),
         "dingtalk_url": dingtalk_url,
-        "wechat_open_url": (
-            f"/api/console/history/{int(attempt.id)}/open-wechat-message"
-            if str(getattr(attempt, "channel", "") or "") == "wechat" and reply_task is not None
-            else ""
-        ),
-        "delivery_action_label": delivery_action_label,
-        "delivery_action_url": delivery_action_url,
+        "wechat_open_url": "",
+        "delivery_action_label": "",
+        "delivery_action_url": "",
         "terminal": terminal,
         "action_label": (
             (
@@ -1344,7 +1306,7 @@ def build_attempt_detail(
             getattr(wechat_delivery, "action_started_at", "") or ""
         ).strip()
         if delivery_status == "ready_to_send":
-            status_message = "这条微信回复已准备好，确认后即可发送。"
+            status_message = "历史微信投递尚未发送。"
         elif delivery_status == "skipped" and principal_reply_supersession(str(getattr(wechat_delivery, "error", "") or "")):
             if current_wechat_delivery_matches(attempt, reply_task, wechat_delivery):
                 status_message = "你已在后续消息中亲自回复；这条旧候选已跳过，未发送，无需重试。"
@@ -1355,7 +1317,7 @@ def build_attempt_detail(
                 and bool(getattr(wechat_delivery, "pre_action_failure", False))
             )
         ):
-            status_message = "这条微信回复在发送前失败，尚未发送；你可以重试。"
+            status_message = "历史微信投递在发送前失败，可以重新起草。"
     decision_options = []
     decision_actionable = (
         attempt.send_status == "needs_human"
@@ -1529,6 +1491,29 @@ def build_attempt_detail(
             "at": verified_wechat_delivery["sent_at"],
             "recorded_by": "service",
         })
+    manual_wechat_reply = None
+    if attempt.channel == "wechat" and reply_task is not None:
+        from app.wechat.reply_drafts import public_reply_draft, reply_drafts_for_tasks
+
+        draft_id = display_reviewed["id"] if display_reviewed is not None else None
+        draft = next((row for row in reply_drafts_for_tasks(store, [reply_task.id])
+                      if row["id"] == draft_id
+                      and (row["current"] or not current_generation_changed)), None)
+        if draft is not None:
+            manual_wechat_reply = public_reply_draft(draft)
+        if manual_wechat_reply is not None:
+            status_message = {
+                "pending": "待本人发送",
+                "sent": "已通过微信读回核验本人发送。",
+                "superseded": "草稿已被新一轮处理取代。",
+            }[manual_wechat_reply["status"]]
+            if manual_wechat_reply["status"] == "sent":
+                what_happened["reached_the_outside_world"] = True
+                what_happened["external_actions"].append({
+                    "what": "本人发送微信回复",
+                    "at": manual_wechat_reply["sent_at"],
+                    "recorded_by": "service",
+                })
     if failed_unsubscribe:
         what_happened["open_for_human"] = False
     if current_generation_changed and display_reviewed is not None:
@@ -1627,6 +1612,8 @@ def build_attempt_detail(
         "id": attempt.id,
         "title": normalize_display_value(attempt.conversation_title),
         "type": normalize_display_value(attempt.action),
+        "channel": attempt.channel,
+        "manual_wechat_reply": manual_wechat_reply,
         "conversation": {
             "label": _conversation_label(attempt),
             "title": normalize_display_value(attempt.conversation_title),
@@ -1710,14 +1697,9 @@ def build_attempt_detail(
             "result": _stored_json(attempt.calendar_response_result_json, {}),
         },
         "actions": _action_links(
-            attempt, agent_sessions, reply_task, sent_reply, wechat_delivery, rerun,
+            attempt, agent_sessions, reply_task, sent_reply, rerun,
             rerun_block_reason=rerun_block_reason,
             reassess_current_oa=reassess_current_oa,
-            source_send_status=historical_attempt.send_status,
-            source_is_latest=(
-                latest_attempt is not None
-                and latest_attempt.id == historical_attempt.id
-            ),
         ),
         "agent_sessions": agent_sessions,
         "runtime_attempts": runtime_attempts,

@@ -9,6 +9,8 @@ import { SummaryText } from "../components/data/SummaryText";
 import { ConsolePageLayout } from "../components/layout/ConsolePageLayout";
 import { SnapshotBadge } from "../components/status/SnapshotBadge";
 import { StatusBadge } from "../components/status/StatusBadge";
+import { CopyWechatReply } from "../components/WechatReplyDrafts";
+import { formatWorkbenchDateTime } from "../presentation";
 
 function DetailSection({ title, value, className = "" }: { title: string; value: unknown; className?: string }) {
   return <section className={`console-card attempt-detail-section ${className}`}><h2>{title}</h2><SummaryText value={displayValue(value)} lines={5} /></section>;
@@ -32,6 +34,20 @@ function TriggerBlock({ detail }: { detail: AttemptDetail }) {
     return () => controller.abort();
   }, [detail.id, detail.trigger.source_url, detail.trigger.title, detail.trigger.text]);
   return <ReviewBlock title={trigger.title} value={trigger.text} />;
+}
+
+function ManualWechatReply({ reply }: { reply: NonNullable<AttemptDetail["manual_wechat_reply"]> }) {
+  const sentTime = formatWorkbenchDateTime(reply.sent_at);
+  return <section className="attempt-review-block wechat-manual-reply" aria-labelledby="wechat-manual-reply-title">
+    <h2 id="wechat-manual-reply-title">微信回复草稿</h2>
+    <StatusBadge value={`wechat_draft_${reply.status}`} />
+    <p className="wechat-reply-text">{reply.reply_text}</p>
+    {reply.status === "pending" && <CopyWechatReply key={reply.id} text={reply.reply_text} />}
+    {reply.status === "sent" && <dl className="attempt-email-grid">
+      <div><dt>微信消息 ID</dt><dd>{reply.message_id}</dd></div>
+      <div><dt>发送时间</dt><dd><time dateTime={sentTime?.dateTime || reply.sent_at}>{sentTime?.label || reply.sent_at}</time></dd></div>
+    </dl>}
+  </section>;
 }
 
 function SystemExecutionProgress({ detail }: { detail: AttemptDetail }) {
@@ -563,10 +579,10 @@ function AttemptDetailContent({ attemptId, role }: { attemptId: string; role: st
     };
   }, [refreshDetail]);
 
-  const runAction = async (url: string, success: string, payload?: Record<string, unknown>) => {
+  const runAction = async (url: string, success: string) => {
     setMessage("操作进行中…");
     try {
-      const result = payload ? await command(url, payload) : await command(url);
+      const result = await command(url);
       await refreshDetail();
       setMessage(result.message || success);
     } catch (error) {
@@ -609,6 +625,8 @@ function AttemptDetailContent({ attemptId, role }: { attemptId: string; role: st
     }
   };
 
+  const manualReply = detail?.manual_wechat_reply;
+  const isWechat = detail?.channel === "wechat" || Boolean(manualReply);
   const executionRole = role === "consumer" || role === "audit" ? role : null;
   if (detail && executionRole) return <ExecutionDetail detail={detail} role={executionRole} snapshot={snapshot} />;
 
@@ -625,21 +643,13 @@ function AttemptDetailContent({ attemptId, role }: { attemptId: string; role: st
         </div>
         <div className="attempt-banner-actions" data-testid="attempt-conversation-actions">
           {detail.email?.classification_url && <Link className="agent-log-button" to={detail.email.classification_url}>打开这封邮件</Link>}
-          {detail.actions.wechat_open_url && <button type="button" className="secondary-button" onClick={() => void runAction(detail.actions.wechat_open_url || "", "已打开微信消息")}>查看微信消息</button>}
-          {detail.actions.delivery_action_url && <button type="button" className="primary-button" onClick={() => { if (window.confirm(detail.actions.delivery_action_label === "发送" ? "确认发送这条微信回复？" : "确认重新尝试发送这条微信回复？")) void runAction(detail.actions.delivery_action_url || "", `${detail.actions.delivery_action_label}已提交`); }}>{detail.actions.delivery_action_label}</button>}
           {detail.actions.consumer_url && <Link className="agent-log-button" to={detail.actions.consumer_url} title="查看 Agent 如何形成这次处理方案">查看处理过程</Link>}
           {detail.actions.audit_url && <Link className="agent-log-button" to={detail.actions.audit_url} title="查看 Agent 如何核验方案、边界和实际结果">查看审计过程</Link>}
           {detail.actions.agent_url && <Link className="agent-log-button" to={detail.actions.agent_url} title="查看关联的 Agent 会话">查看 Agent session</Link>}
-          {detail.actions.can_rerun && <button type="button" className="danger-button" onClick={() => { if (window.confirm(detail.actions.rerun_confirmation)) void runAction(detail.actions.rerun_url, "重跑已提交"); }}>{detail.actions.rerun_label}</button>}
-          {detail.actions.can_resend_wechat && <button type="button" className="danger-button" onClick={() => {
-            const messageId = detail.actions.resend_message_id || "";
-            if (window.confirm(`确认再次发送微信回复？\n原消息 ID：${messageId}\n${detail.trigger.text}`)) {
-              void runAction(detail.actions.resend_wechat_url || "", "再次发送已提交", { trigger_message_id: messageId });
-            }
-          }}>再次发送</button>}
-          {detail.actions.can_recall && <button type="button" className="danger-button" onClick={() => { if (window.confirm("确认撤回已发送消息？")) void runAction(detail.actions.recall_url, "撤回已提交"); }}>撤回发送</button>}
+          {detail.actions.can_rerun && <button type="button" className="danger-button" onClick={() => { if (window.confirm(isWechat ? "确认重新起草这条微信回复？" : detail.actions.rerun_confirmation)) void runAction(detail.actions.rerun_url, isWechat ? "重新起草已提交" : "重跑已提交"); }}>{isWechat ? "重新起草" : detail.actions.rerun_label}</button>}
+          {!isWechat && detail.actions.can_recall && <button type="button" className="danger-button" onClick={() => { if (window.confirm("确认撤回已发送消息？")) void runAction(detail.actions.recall_url, "撤回已提交"); }}>撤回发送</button>}
           {!detail.agent_execution_record && <span className="muted">未记录 Agent 过程</span>}
-          {detail.actions.terminal && <span className="disabled-action">无需操作</span>}
+          {detail.actions.terminal && !manualReply && <span className="disabled-action">无需操作</span>}
           {detail.actions.dingtalk_url && <a className="compact-button open-dingtalk-action" href={detail.actions.dingtalk_url} target="_blank" rel="noreferrer">{detail.oa.url ? "查看审批" : "查看钉钉消息"}</a>}
           {detail.actions.rerun_block_reason && <p className="attempt-rerun-blocked" role="status">{detail.actions.rerun_block_reason}</p>}
         </div>
@@ -653,7 +663,7 @@ function AttemptDetailContent({ attemptId, role }: { attemptId: string; role: st
             decision: detail.oa.decision,
             status_message: detail.status.message,
           }} />}
-          <section className="console-card attempt-review-main"><div className="reply-meta" aria-label="处理状态">{detail.action_pills.map((pill) => <StatusBadge key={`${pill.label}-${pill.status}`} value={pill.status} />)}</div><TriggerBlock key={detail.id} detail={detail} /><AuditExplanation detail={detail} /><ReviewBlock title={detail.generated_reply.title} value={detail.generated_reply.text} className="attempt-generated-reply" /></section>
+          <section className="console-card attempt-review-main"><div className="reply-meta" aria-label="处理状态">{detail.action_pills.map((pill) => <StatusBadge key={`${pill.label}-${pill.status}`} value={pill.status} />)}</div><TriggerBlock key={detail.id} detail={detail} /><AuditExplanation detail={detail} />{manualReply ? <ManualWechatReply reply={manualReply} /> : <ReviewBlock title={detail.generated_reply.title} value={detail.generated_reply.text} className="attempt-generated-reply" />}</section>
           {detail.delivery && <section className="console-card" aria-label="Action 投递回执"><h2>投递回执</h2><dl className="attempt-email-grid"><div><dt>Action</dt><dd>#{detail.delivery.action_id}</dd></div><div><dt>外部消息</dt><dd>{detail.delivery.provider_message_id || "未提供"}</dd></div><div><dt>发送时间</dt><dd>{detail.delivery.sent_at || "未提供"}</dd></div><div><dt>来源事实</dt><dd>{detail.delivery.source_label}</dd></div><div><dt>操作</dt><dd>{detail.delivery.operation || "未提供"}</dd></div><div><dt>目标</dt><dd>{detail.delivery.target || "未提供"}</dd></div><div><dt>回执</dt><dd>{detail.delivery.provider_receipt.available ? `#${detail.delivery.provider_receipt.id}` : "未记录"}</dd></div><div><dt>撤回状态</dt><dd>{detail.delivery.recall_status || "未撤回"}{detail.delivery.recalled_at ? ` · ${detail.delivery.recalled_at}` : ""}</dd></div></dl>{detail.delivery.provider_receipt.available && <details><summary>Provider 回执正文</summary><pre>{detail.delivery.provider_receipt.body}</pre></details>}</section>}
           <EmailContext email={detail.email} />
           <References references={detail.references} />
