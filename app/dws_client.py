@@ -4451,8 +4451,15 @@ class DwsClient:
                     or self._error_code(result.stdout)
                     or self._process_error_code(result.returncode)
                 )
+            # The provider reuses 430104 for some write rejections. Only
+            # the native roster read returns this code as a rate limit here.
+            group_members_throttled = (
+                code == "430104"
+                and command[1:5] == ["chat", "group", "members", "--id"]
+            )
             retryable_error = automatic_retry_allowed and (
                 self._is_retryable_error(command, code)
+                or group_members_throttled
                 or code is None
             )
             if retryable_error and remaining_retries > 0:
@@ -4460,7 +4467,9 @@ class DwsClient:
                     self._refresh_cache()
                 self._sleep_before_retry(
                     attempt_index,
-                    minimum_delay_seconds=10.0 if code == "RATE_LIMIT_ERROR" else 0.0,
+                    minimum_delay_seconds=(
+                        10.0 if code == "RATE_LIMIT_ERROR" or group_members_throttled else 0.0
+                    ),
                 )
                 attempt_index += 1
                 remaining_retries -= 1

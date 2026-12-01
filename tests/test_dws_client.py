@@ -6117,6 +6117,62 @@ def test_run_json_still_retries_read_timeout(monkeypatch):
     assert calls == [command, command]
 
 
+def test_group_members_read_retries_throttled_cursor_without_restarting_roster(monkeypatch):
+    calls = []
+    sleeps = []
+    outputs = iter((
+        SimpleNamespace(returncode=0, stdout='{"result":{"list":[{"openDingTalkId":"person-a"}],"hasMore":true,"nextCursor":"next"}}', stderr=""),
+        SimpleNamespace(
+            returncode=1, stdout="",
+            stderr='{"error.code":1,"error.message":"操作频繁，请稍后再试",'
+                   '"error.reason":"business_error","error.server_error_code":"430104"}',
+        ),
+        SimpleNamespace(returncode=0, stdout='{"result":{"list":[{"openDingTalkId":"person-b"}],"hasMore":false}}', stderr=""),
+    ))
+
+    def fake_run(command, text, capture_output, check, timeout, env=None):
+        calls.append(command)
+        return next(outputs)
+
+    monkeypatch.setattr("app.dws_client.subprocess.run", fake_run)
+    monkeypatch.setattr("app.dws_client.time.sleep", sleeps.append)
+
+    client = DwsClient(transient_retry_attempts=1)
+    assert client.list_group_member_open_dingtalk_ids("cid-1") == {"person-a", "person-b"}
+    assert calls == [
+        client.build_group_members_command("cid-1", cursor="0"),
+        client.build_group_members_command("cid-1", cursor="next"),
+        client.build_group_members_command("cid-1", cursor="next"),
+    ]
+    assert sleeps == [10.0]
+
+
+@pytest.mark.parametrize("arguments", [
+    ["chat", "group", "members", "add", "--id", "cid-1"],
+    ["chat", "message", "send", "--conversation-id", "cid-1", "--uuid", "existing-key"],
+])
+def test_group_roster_numeric_throttle_does_not_retry_write(monkeypatch, arguments):
+    calls = []
+    command = ["dws", *arguments]
+
+    def fake_run(command_arg, text, capture_output, check, timeout, env=None):
+        calls.append(command_arg)
+        return SimpleNamespace(
+            returncode=1, stdout="",
+            stderr='{"error.code":1,"error.message":"含有不合适的内容",'
+                   '"error.reason":"business_error","error.server_error_code":"430104"}',
+        )
+
+    monkeypatch.setattr("app.dws_client.subprocess.run", fake_run)
+    sleeps = []
+    monkeypatch.setattr("app.dws_client.time.sleep", sleeps.append)
+    with pytest.raises(DwsError) as exc:
+        DwsClient(transient_retry_attempts=1).run_json(command)
+    assert exc.value.code == "430104"
+    assert calls == [command]
+    assert not sleeps
+
+
 def test_run_json_retries_current_user_rate_limit_after_provider_wait(monkeypatch):
     calls = []
     sleeps = []
