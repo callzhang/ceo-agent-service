@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from http.client import HTTPConnection, HTTPException
 import json
+import logging
 import threading
 from time import monotonic
 
@@ -132,6 +133,7 @@ class PanelController:
         self.activate = activate
         self.clock = clock
         self.highest_presented = highest_presented
+        self.highest_activation_attempt = 0
         self.save_presented = save_presented
         self.window = None
         self.draft = None
@@ -149,10 +151,13 @@ class PanelController:
     def wants_window(self, draft, idle_seconds):
         return draft is not None and (
             self.draft == draft
-            or (idle_seconds >= IDLE_SECONDS and draft.id > self.highest_presented)
+            or (idle_seconds >= IDLE_SECONDS
+                and draft.id > max(self.highest_presented, self.highest_activation_attempt))
         )
 
     def update(self, snapshot, *, idle_seconds, window=None, frame=None):
+        if idle_seconds < IDLE_SECONDS:
+            self.highest_activation_attempt = 0
         draft = snapshot.presentation if snapshot is not None else None
         if self.draft != draft:
             self.hide()
@@ -175,9 +180,8 @@ class PanelController:
         if self.window is None:
             self.window = window.identity
             self.draft = draft
-            self.highest_presented = draft.id
-            self.save_presented(draft.id)
             if not window.frontmost:
+                self.highest_activation_attempt = draft.id
                 if self.activate(window.pid):
                     self.activation_deadline = self.clock() + 2
                 else:
@@ -186,8 +190,10 @@ class PanelController:
         if not window.frontmost:
             self.hide()
             return
-        self.view.show(frame, draft)
-        self.visible = True
+        if self.view.show(frame, draft) and not self.visible:
+            self.visible = True
+            self.highest_presented = draft.id
+            self.save_presented(draft.id)
 
 
 def _wechat_window_on_screen(quartz, pid, point, dimensions):
@@ -352,6 +358,7 @@ def run_reply_panel(port: int) -> None:
                 self.frame = frame
             if not self.panel.isVisible():
                 self.panel.orderFrontRegardless()
+            return bool(self.panel.isVisible())
 
         @python_method
         def hide(self):
@@ -425,10 +432,14 @@ def run_reply_panel(port: int) -> None:
     view = PanelView.alloc().init()
     view.build()
     defaults = NSUserDefaults.standardUserDefaults()
+    def save_presented(draft_id):
+        defaults.setInteger_forKey_(draft_id, PRESENTED_DRAFT_KEY)
+        logging.getLogger(__name__).info("WeChat reply panel shown for draft %s", draft_id)
+
     controller = PanelController(
         view, activate,
         highest_presented=defaults.integerForKey_(PRESENTED_DRAFT_KEY),
-        save_presented=lambda draft_id: defaults.setInteger_forKey_(draft_id, PRESENTED_DRAFT_KEY),
+        save_presented=save_presented,
     )
     poll_thread = threading.Thread(target=poll, name="ceo-wechat-draft-poll", daemon=True)
     poll_thread.start()

@@ -97,15 +97,20 @@ def test_hidden_batch_stays_hidden_until_a_fresh_draft(event):
     activate.assert_not_called()
 
 
-def test_delayed_foreground_does_not_reactivate_or_present_when_user_resumes_activity():
-    view, activate = Mock(), Mock(return_value=True)
-    controller = PanelController(view, activate, highest_presented=0, save_presented=Mock(), clock=lambda: 1)
+def test_activation_interrupted_by_user_activity_can_retry_on_the_next_idle_period():
+    view, activate, save = Mock(), Mock(return_value=True), Mock()
+    controller = PanelController(view, activate, highest_presented=0, save_presented=save, clock=lambda: 1)
     controller.update(BATCH, idle_seconds=30, window=WINDOW, frame=FRAME)
     front = replace(WINDOW, frontmost=True)
     controller.update(BATCH, idle_seconds=1, window=front, frame=FRAME)
-    controller.update(BATCH, idle_seconds=35, window=WINDOW, frame=FRAME)
-    activate.assert_called_once_with(WINDOW.pid)
     view.show.assert_not_called()
+    save.assert_not_called()
+
+    controller.update(BATCH, idle_seconds=30, window=WINDOW, frame=FRAME)
+    assert activate.call_count == 2
+    controller.update(BATCH, idle_seconds=31, window=front, frame=FRAME)
+    view.show.assert_called_once_with(FRAME, DRAFT)
+    save.assert_called_once_with(DRAFT.id)
 
 
 def test_activation_waits_for_the_same_window_to_settle_before_showing():
@@ -123,15 +128,31 @@ def test_activation_waits_for_the_same_window_to_settle_before_showing():
 
 
 def test_activation_that_does_not_settle_before_the_deadline_stays_hidden():
-    view, activate = Mock(), Mock(return_value=True)
+    view, activate, save = Mock(), Mock(return_value=True), Mock()
     clock = Mock(return_value=10)
-    controller = PanelController(view, activate, highest_presented=0, save_presented=Mock(), clock=clock)
+    controller = PanelController(view, activate, highest_presented=0, save_presented=save, clock=clock)
     controller.update(BATCH, idle_seconds=31, window=WINDOW, frame=FRAME)
     clock.return_value = 12
     controller.update(BATCH, idle_seconds=33)
     controller.update(BATCH, idle_seconds=34, window=replace(WINDOW, frontmost=True), frame=FRAME)
+    controller.update(BATCH, idle_seconds=35, window=WINDOW, frame=FRAME)
     activate.assert_called_once_with(WINDOW.pid)
     view.show.assert_not_called()
+    save.assert_not_called()
+
+
+def test_no_presentation_is_recorded_until_the_native_view_is_visible():
+    view, save = Mock(), Mock()
+    controller = PanelController(view, Mock(), highest_presented=0, save_presented=save)
+    front = replace(WINDOW, frontmost=True)
+    view.show.side_effect = [False, True, True]
+    controller.update(BATCH, idle_seconds=30, window=front, frame=FRAME)
+    save.assert_not_called()
+    assert not controller.visible
+    controller.update(BATCH, idle_seconds=31, window=front, frame=FRAME)
+    controller.update(BATCH, idle_seconds=32, window=front, frame=FRAME)
+    assert controller.visible
+    save.assert_called_once_with(DRAFT.id)
 
 
 def test_restart_only_presents_drafts_newer_than_the_persisted_batch():
@@ -145,20 +166,23 @@ def test_restart_only_presents_drafts_newer_than_the_persisted_batch():
     controller.update(BATCH, idle_seconds=30)
     controller.update(BATCH, idle_seconds=1, window=WINDOW, frame=FRAME)
     assert state["highest"] == 0
-    controller.update(BATCH, idle_seconds=30, window=WINDOW, frame=FRAME)
+    controller.update(BATCH, idle_seconds=30, window=replace(WINDOW, frontmost=True), frame=FRAME)
     assert state["highest"] == DRAFT.id
 
     restarted = PanelController(view, activate, highest_presented=state["highest"], save_presented=save)
     restarted.update(BATCH, idle_seconds=90, window=WINDOW, frame=FRAME)
     older = replace(DRAFT, id=1)
     restarted.update(DraftSnapshot(True, (older,), older.id), idle_seconds=90, window=WINDOW, frame=FRAME)
-    activate.assert_called_once_with(WINDOW.pid)
-    view.show.assert_not_called()
+    activate.assert_not_called()
+    view.show.assert_called_once_with(FRAME, DRAFT)
 
     newer = replace(DRAFT, id=3)
     restarted.update(DraftSnapshot(True, (newer,), newer.id), idle_seconds=90, window=WINDOW, frame=FRAME)
+    assert state["highest"] == DRAFT.id
+    restarted.update(DraftSnapshot(True, (newer,), newer.id), idle_seconds=91,
+                     window=replace(WINDOW, frontmost=True), frame=FRAME)
     assert state["highest"] == newer.id
-    assert activate.call_count == 2
+    activate.assert_called_once_with(WINDOW.pid)
 
 
 @pytest.mark.parametrize("state", ["login", "sheet", "locked", "off_space", "ready"])
