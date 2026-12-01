@@ -1979,6 +1979,42 @@ def test_planner_and_audit_treat_group_coverage_as_sufficient_for_ordinary_actio
     assert "有重复私信时要求移除" in audit_prompt
 
 
+def test_audit_gets_verified_non_attendee_evidence_only_for_exact_candidate():
+    from app.dws_client import DwsUserProfile
+    from app.meeting_alignment_models import MeetingAlignmentAuditResult, TranscriptLine
+
+    class CapturingCodex(FakeMeetingCodex):
+        def audit(self, *, prompt, run_id):
+            self.audit_input = json.loads(prompt.split("## Read-only source and candidate\n", 1)[1])
+            return MeetingAlignmentAuditResult(outcome="approve", summary="Supported", feedback=None)
+
+    class Directory:
+        def search_user_profiles(self, name):
+            assert name == "C"
+            return [DwsUserProfile(name="C", user_id="user-c", open_dingtalk_id="open-c")]
+
+        def list_group_member_open_dingtalk_ids(self, group):
+            return {"open-a"}
+
+    paragraph = "C owns the device account maintenance."
+    meeting = source().model_copy(update={"transcript": [TranscriptLine(speaker_name="Alex", text=paragraph)]})
+    payload = valid_send_decision()
+    payload["ordinary_follow_up_messages"] = [{
+        "target": {"kind": "direct", "conversation_id": "", "direct_user_id": "user-c", "title": "C", "candidates": []},
+        "message": "Please take over device account maintenance.", "assignment_evidence": paragraph,
+    }]
+    codex = CapturingCodex(payload)
+    agent = MeetingAlignmentAgent(codex)
+    decision = agent.decide(meeting, assignee_directory=Directory())
+    agent.audit(meeting, decision, run_id=1)
+    assert codex.audit_input["verified_ordinary_assignees"] == [{
+        "user_id": "user-c", "open_dingtalk_id": "open-c", "directory_name": "C", "matched_name": "C",
+        "group_conversation_id": decision.target.conversation_id, "group_roster_complete": True, "group_member": False,
+    }]
+    agent.audit(meeting, decision.model_copy(update={"final_message": "Changed"}), run_id=2)
+    assert "verified_ordinary_assignees" not in codex.audit_input
+
+
 def test_sensitive_private_summary_can_address_source_identified_principal():
     payload = summary_payload()
     payload['sensitive_private_message'] = {

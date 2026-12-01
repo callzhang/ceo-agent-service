@@ -28,6 +28,7 @@ from app.meeting_alignment_models import (
     MeetingAlignmentDecision,
     MeetingAssigneeDirectory,
     MeetingSource,
+    meeting_alignment_decision_digest,
     meeting_alignment_rule_for_message,
     meeting_business_direct_recipient,
     meeting_ordinary_followup_recipient,
@@ -167,6 +168,7 @@ class MeetingAlignmentAgent:
 
     def __init__(self, codex: MeetingAlignmentCodex):
         self.codex = codex
+        self._assignee_readback: tuple[str, str, list[dict[str, Any]]] | None = None
 
     def decide(
         self,
@@ -181,6 +183,7 @@ class MeetingAlignmentAgent:
         audit_feedback: MeetingAlignmentAuditFeedback | None = None,
         assignee_directory: MeetingAssigneeDirectory | None = None,
     ) -> MeetingAlignmentDecision:
+        self._assignee_readback = None
         profile = work_profile_instruction()
         profile_source = (
             "work_profile:sha256:" + hashlib.sha256(profile.encode("utf-8")).hexdigest()
@@ -227,7 +230,7 @@ class MeetingAlignmentAgent:
                     ],
                 })
             try:
-                _validate_source_aware_target(
+                verified_assignees = _validate_source_aware_target(
                     source, decision, group_candidates=group_candidates or [],
                     assignee_directory=assignee_directory,
                 )
@@ -249,6 +252,10 @@ class MeetingAlignmentAgent:
                         problem=str(exc),
                     )
                 continue
+            if verified_assignees:
+                self._assignee_readback = (
+                    source.meeting_id, meeting_alignment_decision_digest(decision), verified_assignees,
+                )
             return decision
         raise RuntimeError("meeting alignment target repair did not return a decision")
 
@@ -273,6 +280,10 @@ class MeetingAlignmentAgent:
             ],
             "candidate": decision.model_dump(mode="json"),
         }
+        if self._assignee_readback is not None:
+            meeting_id, digest, assignees = self._assignee_readback
+            if meeting_id == source.meeting_id and digest == meeting_alignment_decision_digest(decision):
+                evidence["verified_ordinary_assignees"] = assignees
         prompt = (
             "独立审核以下 Meeting 对外消息候选。规划 Agent 的 audit_summary 只是候选文本，"
             "不是审核结论。请只根据本次会议来源、当前群候选证据与候选内容，核对事实准确性、"
@@ -281,6 +292,7 @@ class MeetingAlignmentAgent:
             "候选仅限简要转达该工作和必要会议结论时，不要求另有逐字‘请发送给他’的指示。"
             "不能据此扩大到与该工作无关的内容；敏感内容须另按本次会议敏感私聊规则核验，职位本身也不构成授权。"
             "逐条核对 ordinary_follow_up_messages 的精确收件人、会议分工证据、独立提醒的必要性和正文，"
+            "verified_ordinary_assignees 是服务对同一候选的实时通讯录和群名册核验，可据此核对精确账号和群覆盖情况，仍须从会议原文和来源证据判断分工与提醒必要性。"
             "每条仅含该负责人所需的普通业务信息。不因缺少私信而退回已覆盖的普通行动，有重复私信时要求移除。"
             "缺少有证据支持的必要独立提醒、证据或身份不符、含敏感信息时退回修订。"
             "不执行工具、不联系任何人、不改写候选。只有候选内容和精确收件目标均有证据支持"
@@ -933,9 +945,9 @@ def _validate_source_aware_target(
     *,
     group_candidates: list[dict[str, Any]] | None = None,
     assignee_directory: MeetingAssigneeDirectory | None = None,
-) -> None:
+) -> list[dict[str, Any]]:
     if decision.action != "send":
-        return
+        return []
     target = decision.target
     if target is None and not decision.sensitive_private_messages:
         raise MeetingAlignmentTargetError("send requires an explicit delivery target")
@@ -953,11 +965,23 @@ def _validate_source_aware_target(
                 raise MeetingAlignmentTargetError(str(exc)) from exc
         elif target is not None and target.kind != "group":
             raise MeetingAlignmentTargetError("business summary requires a verified audience")
+        ordinary_assignees = []
+        attendees = {person.user_id.strip() for person in source.participants}
         for followup in decision.ordinary_follow_up_messages:
             try:
-                meeting_ordinary_followup_recipient(source, followup, target, assignee_directory)
+                recipient = meeting_ordinary_followup_recipient(source, followup, target, assignee_directory)
             except ValueError as exc:
                 raise MeetingAlignmentTargetError(str(exc)) from exc
+            if recipient.user_id not in attendees and target is not None:
+                ordinary_assignees.append({
+                    "user_id": recipient.user_id,
+                    "open_dingtalk_id": recipient.open_dingtalk_id,
+                    "directory_name": recipient.name,
+                    "matched_name": followup.target.title,
+                    "group_conversation_id": target.conversation_id,
+                    "group_roster_complete": True,
+                    "group_member": False,
+                })
         for private_message in decision.sensitive_private_messages:
             try:
                 meeting_source_direct_recipient(
@@ -971,7 +995,7 @@ def _validate_source_aware_target(
                 raise MeetingAlignmentTargetError(
                     "sensitive private target requires recipient evidence"
                 )
-        return
+        return ordinary_assignees
     if (
         source.attendee_evidence != "calendar"
         or not source.attendee_roster_complete
@@ -1014,6 +1038,7 @@ def _validate_source_aware_target(
                 f"participant: expected {counterpart.name!r}, "
                 f"got {target.title!r}"
             )
+    return []
 
 
 def _canonical_person_name(value: str) -> str:
