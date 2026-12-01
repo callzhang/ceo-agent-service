@@ -9,6 +9,7 @@ import pytest
 from app.agent_cron.options import (
     ScheduledTaskOptionService,
     ScheduledTaskOptionUnavailableError,
+    ScheduledRuntimeTemporarilyUnavailableError,
 )
 from app.agent_runtime_contracts import (
     PROBE_VERIFIED_RUNTIME_CAPABILITIES,
@@ -154,6 +155,18 @@ def test_run_is_unavailable_only_when_no_route_in_the_fallback_order_can_take_it
         match="claude_api: snapshot_unhealthy; runtime route codex_oauth: snapshot_unhealthy",
     ):
         service.resolve_runtime_route("claude_api")
+
+
+def test_transient_runtime_unavailability_has_typed_reason(tmp_path: Path) -> None:
+    service = _service(tmp_path, snapshots={
+        "codex_oauth": _snapshot("codex_oauth", healthy=True, expires_at=NOW),
+        "claude_api": _snapshot("claude_api", healthy=False),
+    })
+    with pytest.raises(ScheduledRuntimeTemporarilyUnavailableError):
+        service.resolve_runtime_route("codex_oauth")
+    with pytest.raises(ScheduledTaskOptionUnavailableError) as exc:
+        service.resolve_runtime_route("missing")
+    assert not isinstance(exc.value, ScheduledRuntimeTemporarilyUnavailableError)
 
 
 @pytest.mark.parametrize(
