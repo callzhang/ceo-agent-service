@@ -26,8 +26,8 @@ from tests.test_agent_orchestrator import ScriptedAudit, ScriptedConsumer, candi
 from tests.test_dingtalk_delivery_verification import reply_receipt
 
 
-def historical_receipt(tmp_path):
-    store, task, context = task_and_context(tmp_path)
+def historical_receipt(tmp_path, *, fixture=None):
+    store, task, context = fixture or task_and_context(tmp_path)
     data = candidate().model_dump(mode="json")
     action = data["proposal"]["actions"][0]
     action.update(capability="dingtalk-chat", operation="reply_to_message",
@@ -67,6 +67,53 @@ def historical_receipt(tmp_path):
     attempt = store.list_candidate_action_attempts(execution["id"])[0]
     receipt = store.get_candidate_external_action(attempt["external_action_key"])
     return store, task, context, driver, handler, receipt, execution
+
+
+@pytest.mark.parametrize("case", ["verified", "wrong_account", "wrong_conversation", "uncertain", "missing_receipt"])
+def test_duplicate_reconciliation_binds_exact_native_source_and_reviewed_receipt(tmp_path, case):
+    from app.agent_orchestrator import AgentTaskContext
+    from app.dingtalk_models import DingTalkMessage
+    from app.dingtalk_delivery_repair import reconcile_duplicate_dingtalk_task
+    from app.store import AutoReplyStore
+
+    store = AutoReplyStore(tmp_path / "state.sqlite3")
+    store.set_current_user_id("principal")
+    original = DingTalkMessage(open_conversation_id="conversation", open_message_id="trigger",
+        conversation_title="Test", single_chat=True, sender_name="Requester", create_time="2026-10-04 00:00:00",
+        content="Review")
+
+    def enqueue(queue_id, native_id):
+        store.enqueue_reply_task(conversation_id=queue_id, conversation_title="Test", single_chat=True,
+            trigger_message_id="trigger", trigger_create_time=original.create_time,
+            trigger_sender=original.sender_name, trigger_text=original.content,
+            trigger_message_json=original.model_copy(update={"open_conversation_id": native_id}).model_dump_json())
+        return store.claim_reply_tasks(1)[0]
+
+    failed = enqueue("conversation", "conversation")
+    store.fail_reply_task(failed.id, "dependency_read_unavailable", expected_execution_generation=failed.execution_generation)
+    later = enqueue("alias", "other" if case == "wrong_conversation" else "conversation")
+    context = AgentTaskContext(task_id=later.id, channel=later.channel, conversation_id=later.conversation_id,
+        conversation_title=later.conversation_title, single_chat=True, trigger_message_id=later.trigger_message_id,
+        trigger_sender=later.trigger_sender, trigger_create_time=later.trigger_create_time, trigger_text=later.trigger_text,
+        messages=(), materials=(), prior_receipts=())
+    if case != "missing_receipt":
+        *_, receipt, _ = historical_receipt(tmp_path, fixture=(store, later, context))
+        assert apply_delivery_reverification(store, proof(receipt, "sent"))
+    else:
+        store.complete_reply_task(later.id, expected_execution_generation=later.execution_generation)
+
+    dws = SimpleNamespace(get_current_user_id=lambda: "other" if case == "wrong_account" else "principal",
+        read_message_by_id=lambda conversation, message_id: original,
+        verify_message_send_result=lambda result: {"state": "ambiguous" if case == "uncertain" else "sent",
+                                                  "open_task_id": "send-task-1"})
+    if case == "verified":
+        assert reconcile_duplicate_dingtalk_task(store, dws, failed.id, later.id)
+        assert store.get_reply_task(failed.id).status == "done"
+        assert store.get_service_state(f"dingtalk_duplicate_reconciliation:{failed.id}")
+    else:
+        with pytest.raises(ValueError):
+            reconcile_duplicate_dingtalk_task(store, dws, failed.id, later.id)
+        assert store.get_reply_task(failed.id).status == "failed"
 
 
 def proof(receipt, state):

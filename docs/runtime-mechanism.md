@@ -230,6 +230,8 @@ pending -> processing -> done
 
 ### 失败与人工决策通知
 
+钉钉常规消息轮询和补查按触发消息携带的原生会话 ID 与消息 ID 创建同一 Reply Task。历史别名重复可用 `POST /api/console/history/tasks/{task_id}/reconcile-dingtalk-duplicate`，绑定明确的 `successor_task_id`。要求旧任务无自身执行证据、两条输入的原生触发一致、当前账号能精确读回原消息，以及后续同一候选通过独立 Audit 并有同一 provider 任务当前送达回执。落盘前重查两条任务和回执，在事务内保存对账证据并结清旧任务。原失败 Attempt 保留，入口只读钉钉，不调度发送。
+
 `failed` 和 `needs_human` 都使用同一条通用本地通知链路，不按业务频道假定目标是钉钉。通知携带当前
 `attempt_id`，点击通过 `/open-attempt` 打开对应审计详情；若存在已打开的 CEO 页面，由 Service Worker
 导航到 `/attempts/{attempt_id}`，否则由本机通知回退直接打开该详情页。钉钉会话只能作为额外上下文入口，

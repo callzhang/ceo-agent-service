@@ -845,7 +845,7 @@ def register_console_routes(
             },
         })
 
-    register_history_task_routes(app, store_factory)
+    register_history_task_routes(app, store_factory, dws_factory=dws_factory)
 
     @app.get("/api/console/history/{attempt_id}")
     def console_history_detail(attempt_id: int):

@@ -1790,6 +1790,18 @@ def test_disabled_message_triage_skips_new_dingtalk_task(tmp_path, monkeypatch):
     assert worker.store.count_reply_tasks(channel="dingtalk") == 0
 
 
+def test_automatic_dingtalk_intake_uses_the_native_message_identities(tmp_path, monkeypatch):
+    worker = make_worker(tmp_path, FakeDws([], {}), FakeCodex([]), monkeypatch)
+    native = conversation(single_chat=True)
+    alias = native.model_copy(update={"open_conversation_id": "contact-alias"})
+    trigger = message("请核对邮件", single_chat=True)
+
+    assert worker._enqueue_reply_task(native, trigger, replace_pending_single_chat=False)
+    assert not worker._enqueue_reply_task(alias, trigger, replace_pending_single_chat=False)
+    assert worker.store.count_reply_tasks(channel="dingtalk") == 1
+    assert worker.store.get_reply_task_for_message("cid-1", "msg-1") is not None
+
+
 def test_scheduled_service_trigger_persists_consumer_context_on_new_reply_task(
     tmp_path, monkeypatch
 ):

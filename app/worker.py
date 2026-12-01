@@ -3590,6 +3590,10 @@ class DingTalkAutoReplyWorker:
         error: str = "",
         replace_pending_single_chat: bool = True,
     ) -> bool:
+        if not self._is_service_task_trigger(trigger):
+            conversation = conversation.model_copy(update={
+                "open_conversation_id": trigger.open_conversation_id,
+            })
         feature_id = (
             "calendar_invite"
             if self._is_calendar_message(trigger)

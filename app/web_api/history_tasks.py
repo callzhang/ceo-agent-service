@@ -25,6 +25,11 @@ class StalledRecoveryInput(BaseModel):
     execution_generation: str = Field(min_length=1)
 
 
+class DuplicateDingTalkRecoveryInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    successor_task_id: int = Field(gt=0)
+
+
 def _chunks(ids: list[int]):
     for start in range(0, len(ids), _CHUNK):
         yield ids[start:start + _CHUNK]
@@ -190,7 +195,7 @@ def build_task_history(store: Any, task_id: int) -> dict[str, Any] | None:
     }
 
 
-def register_history_task_routes(app: FastAPI, store_factory: Any) -> None:
+def register_history_task_routes(app: FastAPI, store_factory: Any, *, dws_factory: Any = None) -> None:
     @app.get("/api/console/history/tasks/{task_id}")
     def console_history_task(task_id: int):
         payload = build_task_history(store_factory(), task_id)
@@ -213,6 +218,23 @@ def register_history_task_routes(app: FastAPI, store_factory: Any) -> None:
                                  "message": str(exc)}, status_code=409)
         return {"item": {"task_id": task.id, "status": task.status,
                          "execution_generation": task.execution_generation},
+                "meta": {"snapshot_at": snapshot_at()}}
+
+    @app.post("/api/console/history/tasks/{task_id}/reconcile-dingtalk-duplicate")
+    def console_reconcile_dingtalk_duplicate(task_id: int, binding: DuplicateDingTalkRecoveryInput):
+        from app.dingtalk_delivery_repair import reconcile_duplicate_dingtalk_task
+        from app.dws_client import DwsError
+
+        if dws_factory is None:
+            return JSONResponse({"ok": False, "code": "dingtalk_readback_unavailable"}, status_code=503)
+        try:
+            reconcile_duplicate_dingtalk_task(store_factory(), dws_factory(), task_id, binding.successor_task_id)
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "code": "duplicate_reconciliation_not_allowed",
+                                 "message": str(exc)}, status_code=409)
+        except DwsError:
+            return JSONResponse({"ok": False, "code": "dingtalk_readback_unavailable"}, status_code=502)
+        return {"item": {"task_id": task_id, "status": "done", "successor_task_id": binding.successor_task_id},
                 "meta": {"snapshot_at": snapshot_at()}}
 
     @app.post("/api/console/history/tasks/{task_id}/retry")

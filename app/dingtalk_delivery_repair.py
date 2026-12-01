@@ -553,3 +553,108 @@ def apply_native_chat_readback(store, proof: dict) -> bool:
             raise ValueError("reply task changed during reconciliation")
         store._compact_settled_reply_task_input(db, task_id)
     return True
+
+
+def _duplicate_native_trigger(task):
+    payload = (
+        json.loads(task["input_provenance_json"] or "{}").get("source", {})
+        if not task["trigger_message_json"]
+        else json.loads(task["trigger_message_json"])
+    )
+    conversation = payload.get("open_conversation_id")
+    message = payload.get("open_message_id")
+    if not isinstance(conversation, str) or not conversation or message != task["trigger_message_id"]:
+        raise ValueError("task has no exact native DingTalk trigger")
+    return conversation, message
+
+
+def _duplicate_reply_snapshot(db, task_id, successor_id):
+    from app.state_definitions import state_projection
+
+    tasks = db.execute(f"select * from ({REPLY_TASK_SQL}) where id in (?, ?) order by id",
+                       (task_id, successor_id)).fetchall()
+    if len(tasks) != 2 or task_id >= successor_id:
+        raise ValueError("duplicate reconciliation requires a distinct later task")
+    old, later = tasks
+    if (old["channel"] != "dingtalk" or later["channel"] != "dingtalk"
+            or old["status"] != "failed" or later["status"] != "done"
+            or old["conversation_id"] == later["conversation_id"]
+            or old["single_chat"] != later["single_chat"]
+            or old["trigger_create_time"] != later["trigger_create_time"]
+            or _duplicate_native_trigger(old) != _duplicate_native_trigger(later)):
+        raise ValueError("tasks do not bind the same native DingTalk trigger")
+    if db.execute("""select 1 from runs r where r.task_id=? and (
+        exists (select 1 from run_execution_progress p where p.consumer_run_id=r.id)
+        or exists (select 1 from action_receipts a where a.agent_run_id=r.id or a.execution_run_id=r.id))""",
+        (task_id,)).fetchone():
+        raise ValueError("failed task already has its own execution evidence")
+    receipts = db.execute(f"""select sent.external_action_key, receipt.target_identifiers_json,
+        receipt.provider_result_json, receipt.provider_receipt_id, audit.id as audit_id
+        from ({SENT_REPLY_SQL}) sent
+        join runs audit on audit.id=sent.agent_run_id
+        join run_adopted_reviews approval on approval.audit_run_id=audit.id
+        join run_adopted_results candidate on candidate.consumer_run_id=approval.consumer_run_id
+        join run_execution_progress progress on progress.consumer_run_id=candidate.consumer_run_id
+            and progress.approved_audit_run_id=audit.id
+        join ({EXTERNAL_ACTION_RESULT_SQL}) receipt on receipt.external_action_key=sent.external_action_key
+            and receipt.first_agent_run_id=candidate.consumer_run_id
+        where audit.task_id=? and audit.execution_generation=? and audit.role='audit' and audit.status='completed'
+          and approval.decision='approve' and approval.candidate_digest=candidate.candidate_digest
+          and candidate.invalidated_at='' and progress.status='done'
+          and sent.channel='dingtalk' and sent.recall_status='' and sent.conversation_id=?
+          and sent.trigger_message_id=? and receipt.operation='reply_to_message'
+          and receipt.business_object_key=? and receipt.provider_receipt_id is not null
+          and json_extract(receipt.provider_result_json, '$.verification.state')='sent'""",
+        (successor_id, later["execution_generation"], later["conversation_id"],
+         later["trigger_message_id"], later["business_object_key"])).fetchall()
+    conversation, message = _duplicate_native_trigger(old)
+    if len(receipts) != 1 or json.loads(receipts[0]["target_identifiers_json"]) != {
+        "conversation_id": conversation, "message_id": message,
+    }:
+        raise ValueError("later task has no unique audited receipt for the exact trigger")
+    principal = db.execute(f"select value_json from ({state_projection('org_cache_metadata')}) "
+                           "where key='current_user_id'").fetchone()
+    if principal is None or not json.loads(principal[0]):
+        raise ValueError("local DingTalk account identity is unavailable")
+    return old, later, receipts[0], json.loads(principal[0])
+
+
+def reconcile_duplicate_dingtalk_task(store, dws, task_id: int, successor_id: int) -> bool:
+    """Close a failed pre-execution duplicate using the later audited native reply."""
+    from app.dingtalk_models import DingTalkConversation
+    from app.state_storage import state_json_field, upsert_state
+
+    with store._connect() as db:
+        snapshot = _duplicate_reply_snapshot(db, task_id, successor_id)
+    old, _later, receipt, principal = snapshot
+    if dws.get_current_user_id() != principal:
+        raise ValueError("live DingTalk account differs from the queue account")
+    conversation, message = _duplicate_native_trigger(old)
+    original = dws.read_message_by_id(DingTalkConversation(
+        open_conversation_id=conversation, title=old["conversation_title"],
+        single_chat=bool(old["single_chat"]), unread_point=0), message)
+    if original is None or (original.open_conversation_id, original.open_message_id) != (conversation, message):
+        raise ValueError("current DingTalk account cannot read the exact original message")
+    recorded = json.loads(receipt["provider_result_json"])
+    verification = dws.verify_message_send_result(recorded["provider_result"])
+    open_task_id = recorded["verification"].get("open_task_id")
+    if not open_task_id or verification.get("state") != "sent" or verification.get("open_task_id") != open_task_id:
+        raise ValueError("the original provider receipt could not be verified as sent")
+    checked_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with store._immediate_write_transaction() as db:
+        if _duplicate_reply_snapshot(db, task_id, successor_id) != snapshot:
+            raise ValueError("DingTalk tasks or receipt changed during verification")
+        if update_task_cas(db, task_id=task_id, expected={
+            "status": "failed", "execution_generation": old["execution_generation"],
+        }, changes={"status": "done", "error": "", "available_at": "", "locked_at": None,
+                    "updated_at": db.execute("select current_timestamp").fetchone()[0]}) is None:
+            raise ValueError("failed DingTalk task changed during verification")
+        evidence = {"successor_task_id": successor_id, "principal_user_id": principal,
+                    "conversation_id": conversation, "message_id": message, "checked_at": checked_at,
+                    "audit_run_id": receipt["audit_id"], "provider_receipt_id": receipt["provider_receipt_id"],
+                    "open_task_id": open_task_id}
+        upsert_state(db, "service_state", {"key": f"dingtalk_duplicate_reconciliation:{task_id}",
+                     "value": json.dumps(evidence, sort_keys=True)},
+                     {"value": state_json_field("value"), "updated_at": "json_quote(current_timestamp)"})
+        store._compact_settled_reply_task_input(db, task_id)
+    return True
