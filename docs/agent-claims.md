@@ -5,8 +5,6 @@
 
 # Concurrent agent file claims
 
-| codex-meeting-audit-evidence-20261201 | app/meeting_alignment_agent.py; tests/test_meeting_alignment_agent.py; architecture and runtime contract | Carry verified non-attendee assignee evidence into the independent Audit for the exact candidate. | 2026-12-01 |
-
 
 
 
