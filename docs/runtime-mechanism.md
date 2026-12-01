@@ -228,6 +228,8 @@ pending -> processing -> done
 - `needs_human`：当前完整 Consumer 规则问题已通过 Audit，只等待对适用于这一类任务的 2–4 个规则选项作出反馈。选项必须标记 `applies_to=task_class`，不能要求 Derek 决定当前具体事项；当前事实问题应由 Agent 通过普通、安全的 proposal 处理。历史问题和未经审核的 Consumer 输出不能作为当前人工待办。分数是结果分类的硬门槛：信息完整度低于 0.5 时先 ask-back；否则只有高风险且置信度低于 0.5，或规则覆盖低于 0.5，才可能进入 `needs_human`。
 - `failed`：执行、依赖、解析、状态转换或外部系统最终失败；必须保留失败原因和阶段。
 
+钉钉原消息若要求代读、转发或使用他人的一次性登录验证码，Consumer 可提交 `handoff_authentication`，附同一触发会话和消息的证据。独立 Audit 批准后，服务以无外发动作结案，并在 Attention 显示「待本人处理」。投影仅取当前执行代的最新结果，已有发送回执的历史消息不会重新挂起。仅提及验证码、普通报销和账号权限咨询继续按原消息分流处理。
+
 ### 失败与人工决策通知
 
 钉钉常规消息轮询和补查按触发消息携带的原生会话 ID 与消息 ID 创建同一 Reply Task。历史别名重复可用 `POST /api/console/history/tasks/{task_id}/reconcile-dingtalk-duplicate`，绑定明确的 `successor_task_id`。要求旧任务无自身执行证据、两条输入的原生触发一致、当前账号能精确读回原消息，以及后续同一候选通过独立 Audit 并有同一 provider 任务当前送达回执。落盘前重查两条任务和回执，在事务内保存对账证据并结清旧任务。原失败 Attempt 保留，入口只读钉钉，不调度发送。对账同时绑定旧任务执行代次和最新 Consumer/Audit Run。启动投影保留同一旧 Run 已核验的结案，仍按新 Run 或新执行代次记录其失败。

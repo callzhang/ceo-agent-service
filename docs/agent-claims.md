@@ -56,7 +56,6 @@ reverts committed work they did not author.
 
 ## Current claims
 
-| codex-authentication-message-handoff-20261201 | `app/consumer_purpose.py`, `app/agent_wire_contracts.py`, the Reply Attention projection, `ci/shared-skills/ceo-message-triage/SKILL.md` and its release digest, focused contract and outcome tests, affected runtime docs, this row | Derek approved the #16342 authentication-request handoff, with no chat dispatch and no replay. | 2026-12-01 UTC, isolated worktree `~/Projects/ceo-authentication-message-handoff-20261201` |
 
 
 

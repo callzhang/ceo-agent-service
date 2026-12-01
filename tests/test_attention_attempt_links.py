@@ -221,3 +221,72 @@ def test_task_link_selects_latest_current_attempt_without_mutating_facts(tmp_pat
         assert before == {
             t: db.execute(f"select * from {t}").fetchall() for t in before
         }
+
+
+@pytest.mark.parametrize('case', ['authentication', 'already_sent', 'mentions_code', 'expense'])
+def test_authentication_handoff_only_leaves_current_unsent_request_in_attention(tmp_path, case):
+    from dataclasses import replace
+    from app.agent_orchestrator import AgentOrchestrator
+    from app.agent_wire_contracts import consumer_wire_model
+    from app.audit_web import _human_decision_attention_rows
+    from app.consumer_agent import _prepare_reviewable_candidate
+    from app.system_executor import SystemExecutor
+    from test_agent_orchestrator import ScriptedAudit, ScriptedConsumer, VerifiedHandler, task_and_context
+
+    store, task, context = task_and_context(tmp_path)
+    target = {'conversation_id': task.conversation_id, 'message_id': task.trigger_message_id}
+    is_authentication = case in {'authentication', 'already_sent'}
+    wire = {
+        'action': 'handoff_authentication' if is_authentication else 'reply',
+        'reason': 'Account holder verification' if is_authentication else 'The user asked an ordinary policy question',
+        'summary': 'Review the original request', 'target': target,
+        'payload': {} if is_authentication else {'content': 'Use the company expense workflow.'},
+        'evidence_refs': [f'message:{task.trigger_message_id}'],
+        'risk': 'high' if is_authentication else 'low', 'confidence': 1.0,
+        'rule_coverage': 1.0, 'information_completeness': 1.0,
+    }
+    source_text = {
+        'authentication': 'Can you get the login code from the account holder’s phone?',
+        'already_sent': 'Can you get the login code from the account holder’s phone?',
+        'mentions_code': 'Our training guide mentions verification codes. What is the expense procedure?',
+        'expense': 'What is the expense procedure?',
+    }[case]
+    context = replace(context, trigger_text=source_text)
+    result = consumer_wire_model('general').model_validate(wire).to_result()
+    if is_authentication:
+        result = _prepare_reviewable_candidate(result, store=store, task=task,
+            context=context, proposal_revision=0, source_client=None)
+    if case == 'already_sent':
+        store.record_sent_reply(task.conversation_id, task.trigger_message_id, 'An earlier review declined.')
+
+    consumer = ScriptedConsumer(store, result)
+    audit = ScriptedAudit(store, 'approve')
+    handler = VerifiedHandler()
+    runtime = AgentOrchestrator(store=store, consumer=consumer, audit=audit,
+        system_executor=SystemExecutor(store, {('dingtalk-chat', 'reply_to_message'): handler}))
+    outcome = runtime.process(task, context, refresh_context=lambda: context)
+    assert len(audit.calls) == 1
+    if is_authentication:
+        assert outcome.status == 'no_action'
+        assert not handler.calls
+        assert not store.list_verified_candidate_actions(task.id)
+    else:
+        assert outcome.status == 'executed'
+        assert len(handler.calls) == 1
+    attempt = store.finalize_orchestrated_reply_task(
+        task_id=task.id, expected_execution_generation=task.execution_generation,
+        run_id=audit.calls[0][0], task_status='done', task_error='', available_at='',
+        conversation_id=task.conversation_id, conversation_title=task.conversation_title,
+        trigger_message_id=task.trigger_message_id, trigger_sender=task.trigger_sender,
+        trigger_text=source_text, audit_tool_events_json='[]', audit_summary='Reviewed',
+        send_status='skipped' if is_authentication else 'completed', send_error='', channel='dingtalk',
+    )
+
+    rows = _human_decision_attention_rows(store)
+    if case == 'authentication':
+        assert len(rows) == 1
+        assert rows[0]['status'] == 'pending'
+        assert rows[0]['detail_url'] == f'/attempts/{attempt}'
+        assert source_text not in rows[0]['summary']
+    else:
+        assert rows == []

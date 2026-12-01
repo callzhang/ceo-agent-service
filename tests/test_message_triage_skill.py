@@ -182,3 +182,12 @@ def test_message_triage_skill_does_not_treat_receipt_as_substantive_completion()
         "re.compile",
     ):
         assert forbidden not in text
+
+
+def test_authentication_requests_are_handed_off_without_a_chat_reply():
+    text = (ROOT / "ci/shared-skills/ceo-message-triage/SKILL.md").read_text(encoding="utf-8")
+    assert "`handoff_authentication`" in text
+    assert "Do not send a refusal, acknowledgment, reaction, or follow-up" in text
+    assert "a message that merely mentions verification codes" in text
+    assert "A reply already sent for the original message remains historical" in text
+    assert "Audit must return any outbound proposal for this authentication request" in text

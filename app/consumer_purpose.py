@@ -67,6 +67,9 @@ class Emoji(_Strict):
     emoji: str = Field(min_length=1)
 
 
+AUTHENTICATION_HANDOFF = "handoff_authentication"
+
+
 def action_contracts(purpose: str):
     from app.agent_contracts import ConsumerProposal
 
@@ -90,6 +93,7 @@ def action_contracts(purpose: str):
         return {**common,
             'reply': (MessageTarget, Content, 'dingtalk-chat', 'reply_to_message'),
             'react': (MessageTarget, Emoji, 'dingtalk-chat', 'add_message_emoji'),
+            AUTHENTICATION_HANDOFF: (MessageTarget, Empty, '', ''),
             'request_access': (MessageTarget, Content, 'dingtalk-chat', 'reply_to_message'),
             'request_oa_review': (OAProcess, ReviewReason, 'dingtalk-oa', 'request_review'),
         }
@@ -111,7 +115,7 @@ def _purpose_schema(schema, model):
             shape = deepcopy(_action_model_schema(definition))
             schema.setdefault('$defs', {}).update(shape.pop('$defs', {}))
             fields[field] = shape
-        if name == 'retry':
+        if name in {'retry', AUTHENTICATION_HANDOFF}:
             fields['evidence_refs'] = {'minItems': 1}
         branches.append({'properties': fields, 'required': ['action', 'target', 'payload']})
     schema['allOf'] = [{'oneOf': branches}]
@@ -158,6 +162,8 @@ class ConsumerPurposeOutput(_Strict):
             raise ValueError('evidence references must be nonempty')
         if self.action == 'retry' and not self.evidence_refs:
             raise ValueError('retry requires verified request evidence')
+        if self.action == AUTHENTICATION_HANDOFF and not self.evidence_refs:
+            raise ValueError('authentication handoff requires the original message as evidence')
         return self
 
     def to_proposal(self):

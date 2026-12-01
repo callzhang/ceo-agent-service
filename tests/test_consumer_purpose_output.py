@@ -185,3 +185,29 @@ def test_action_schema_reuses_fixed_models_without_sharing_mutable_output(monkey
                       if b['properties']['action']['const'] == 'reply')
         assert branch['properties']['payload']['properties']['content']['minLength'] == 1
     assert builds == [CurrentContent]
+
+
+def test_dingtalk_authentication_handoff_has_no_outbound_plan():
+    from app.agent_wire_contracts import consumer_wire_model
+
+    request = {
+        'action': 'handoff_authentication',
+        'reason': 'The account holder needs to handle a sign-in request personally.',
+        'target': {'conversation_id': 'conversation', 'message_id': 'original-message'},
+        'payload': {},
+        'evidence_refs': ['message:original-message'],
+        'summary': 'Authentication needs the account holder.',
+        'risk': 'high', 'confidence': 1.0, 'rule_coverage': 1.0,
+        'information_completeness': 1.0,
+    }
+    wire = consumer_wire_model('general')
+    result = wire.model_validate(request).to_result()
+    assert result.outcome.value == 'no_action'
+    assert result.proposal is None
+    assert not result.decision_options
+    assert result.purpose_output['action'] == 'handoff_authentication'
+    assert not list(Draft202012Validator(wire.model_json_schema()).iter_errors(request))
+    with pytest.raises(ValidationError):
+        wire.model_validate({**request, 'payload': {'content': 'Reply to the group'}})
+    with pytest.raises(ValidationError):
+        consumer_wire_model('oa').model_validate(request)

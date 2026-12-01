@@ -19840,13 +19840,30 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                     manual_rerun_attempt_id,
                 ),
             ).fetchone()
+            action = "agent_run"
+            if channel == "dingtalk" and send_status == "skipped" and task_status == "done":
+                from app.consumer_purpose import AUTHENTICATION_HANDOFF
+
+                handoff = db.execute(
+                    """select 1 from run_adopted_reviews review
+                    join run_adopted_results candidate on candidate.consumer_run_id=review.consumer_run_id
+                      and candidate.candidate_digest=review.candidate_digest and candidate.invalidated_at=''
+                    where review.audit_run_id=? and review.decision='approve'
+                      and json_extract(candidate.candidate_json,'$.outcome')='no_action'
+                      and json_extract(candidate.candidate_json,'$.purpose_output.action')=?
+                      and json_extract(candidate.candidate_json,'$.purpose_output.target.conversation_id')=?
+                      and json_extract(candidate.candidate_json,'$.purpose_output.target.message_id')=?""",
+                    (run_id, AUTHENTICATION_HANDOFF, conversation_id, trigger_message_id),
+                ).fetchone()
+                if handoff is not None:
+                    action = AUTHENTICATION_HANDOFF
             projection_values = {
                 "conversation_id": conversation_id,
                 "conversation_title": conversation_title,
                 "trigger_message_id": trigger_message_id,
                 "trigger_sender": trigger_sender,
                 "trigger_text": trigger_text,
-                "action": "agent_run", "sensitivity_kind": "general",
+                "action": action, "sensitivity_kind": "general",
                 "agent_run_id": run_id, "codex_reason": audit_summary,
                 "codex_session_id": run["session_id"],
                 "codex_transcript_start_line": run["transcript_start"],
