@@ -26,9 +26,11 @@ from app.meeting_alignment_models import (
     MeetingAlignmentAuditFeedback,
     MeetingAlignmentAuditResult,
     MeetingAlignmentDecision,
+    MeetingAssigneeDirectory,
     MeetingSource,
     meeting_alignment_rule_for_message,
     meeting_business_direct_recipient,
+    meeting_ordinary_followup_recipient,
     meeting_source_direct_recipient,
     render_meeting_alignment_cross_field_rules,
 )
@@ -65,6 +67,7 @@ MEETING_ORDINARY_FOLLOW_UP_SCOPE = (
     "普通行动优先写进合适的业务群总结，必要时在对应事项旁 @ 负责人。"
     "仅在有独立提醒需要的具体证据时才单独私信。"
     "任务已明确指派本身不构成另发理由，同一负责人的多项独立提醒合成一条。"
+    "未参会的负责人仅在原文明确指派、通讯录唯一匹配且接收总结的群不覆盖本人时可列入普通提醒。"
 )
 MEETING_SENSITIVE_PRIVATE_SCOPE = (
     "Ordinary meeting information goes to the appropriate business group; sensitive information "
@@ -176,6 +179,7 @@ class MeetingAlignmentAgent:
         skill_protocol: str = "",
         skill_materials: tuple[ServiceCommandSkillMaterial, ...] = (),
         audit_feedback: MeetingAlignmentAuditFeedback | None = None,
+        assignee_directory: MeetingAssigneeDirectory | None = None,
     ) -> MeetingAlignmentDecision:
         profile = work_profile_instruction()
         profile_source = (
@@ -224,7 +228,8 @@ class MeetingAlignmentAgent:
                 })
             try:
                 _validate_source_aware_target(
-                    source, decision, group_candidates=group_candidates or []
+                    source, decision, group_candidates=group_candidates or [],
+                    assignee_directory=assignee_directory,
                 )
             except MeetingAlignmentTargetError as exc:
                 if repair_attempt >= MEETING_SOURCE_TARGET_REPAIR_LIMIT:
@@ -606,7 +611,7 @@ def build_meeting_alignment_prompt(
 - personal 只适用于整场会议均为个人事项，必须返回 audience_scope=personal；只有完整日历 1:1（attendee_evidence=calendar、attendee_roster_complete=true、恰好两名参会人）时，才可以使用 target.kind=direct，目标只能是另一位参会人。
 - 裁员、减员、人员优化的存在、进展和安排本身就是敏感信息，没有具体名单或人数也不得作为普通业务内容发到业务群。业务会议中出现这类组织层面信息，或人员评价、绩效、薪酬、晋升、去留、候选人结论、健康或请假等人员敏感内容时，必须从 final_message 和 message_title 中移除全部敏感详情及间接暗示，并放入独立 sensitive_private_messages；即使群是 HR 群或群成员与会人员高度匹配，也不得把敏感详情放入群消息。
 - {MEETING_ORDINARY_FOLLOW_UP_SCOPE}
-- ordinary_follow_up_messages 只填写有必要单独发送、且会议明确分配的普通行动。按来源参会人的稳定 user_id 和姓名匹配负责人，在 assignment_evidence 写明来源里的具体分工。普通提醒不得带敏感细节或暗示，无符合项填 []。
+- ordinary_follow_up_messages 只填写有必要单独发送、且会议明确分配的普通行动。参会负责人以来源名册为准。未参会负责人使用通讯录的准确姓名和稳定 user_id，在 assignment_evidence 放入明确指派的逐字稿原句，并在 audit_summary 写清别名核对和群未覆盖的依据。普通提醒不得带敏感细节或暗示，无符合项填 []。
 - sensitive_private_messages[].target 必须是 direct，稳定 user_id 必须唯一匹配来源参会人，recipient_evidence 写明具体敏感内容与收件人的参与、决定或后续工作关系。
 {MEETING_SENSITIVE_PRIVATE_SCOPE}
 - 普通的工作分工、交付进展、项目风险和业务结果不是人员敏感内容，不得因为出现姓名就从群消息中删除。
@@ -927,6 +932,7 @@ def _validate_source_aware_target(
     decision: MeetingAlignmentDecision,
     *,
     group_candidates: list[dict[str, Any]] | None = None,
+    assignee_directory: MeetingAssigneeDirectory | None = None,
 ) -> None:
     if decision.action != "send":
         return
@@ -949,7 +955,7 @@ def _validate_source_aware_target(
             raise MeetingAlignmentTargetError("business summary requires a verified audience")
         for followup in decision.ordinary_follow_up_messages:
             try:
-                meeting_business_direct_recipient(source, followup.target, participant_only=True)
+                meeting_ordinary_followup_recipient(source, followup, target, assignee_directory)
             except ValueError as exc:
                 raise MeetingAlignmentTargetError(str(exc)) from exc
         for private_message in decision.sensitive_private_messages:

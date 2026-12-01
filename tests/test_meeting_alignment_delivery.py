@@ -1683,3 +1683,40 @@ def test_unverified_ordinary_followup_blocks_every_send():
     with pytest.raises(MeetingDeliveryError):
         deliver_meeting_alignment(decision, meeting_source(), dws)
     assert not dws.sent
+
+
+@pytest.mark.parametrize("case", ["eligible", "covered", "namesake", "wrong_id", "no_quote", "sensitive"])
+def test_non_attendee_followup_requires_verified_assignment_and_group_gap(case):
+    class DirectoryDws(FakeDws):
+        def search_user_profiles(self, query):
+            assert query == "C"
+            profiles = [DwsUserProfile(name="C", user_id="u-c", open_dingtalk_id="open-c")]
+            if case == "namesake":
+                profiles.append(DwsUserProfile(name="C", user_id="u-other", open_dingtalk_id="open-other"))
+            return profiles
+
+        def list_group_member_open_dingtalk_ids(self, conversation_id):
+            assert conversation_id == "cid-first"
+            return {"open-a", "open-c" if case == "covered" else "open-b"}
+
+    from app.meeting_alignment_models import TranscriptLine
+
+    quote = "C will maintain the device account after setup."
+    source = meeting_source().model_copy(update={"transcript": [TranscriptLine(speaker_name="A", text=quote)]})
+    payload = send_decision(mention_names=[]).model_dump(mode="json")
+    followup = _ordinary_followup("C", "u-wrong" if case == "wrong_id" else "u-c")
+    followup["assignment_evidence"] = "An ungrounded claim" if case == "no_quote" else quote
+    if case == "sensitive":
+        payload["sensitive_private_messages"] = [{"target": followup["target"], "message": "Private content", "reason": "Sensitive", "recipient_evidence": [quote]}]
+    else:
+        payload["ordinary_follow_up_messages"] = [followup]
+    decision = MeetingAlignmentDecision.model_validate(payload)
+    dws = DirectoryDws()
+    if case == "eligible":
+        result = deliver_meeting_alignment(decision, source, dws)
+        assert [m.get("user_id") for m in dws.sent] == [None, "u-c"]
+        assert result.ordinary_follow_up_deliveries[0].target_id == "u-c"
+    else:
+        with pytest.raises(MeetingDeliveryError):
+            deliver_meeting_alignment(decision, source, dws)
+        assert not dws.sent

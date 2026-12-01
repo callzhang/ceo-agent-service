@@ -18,6 +18,7 @@ from app.meeting_alignment_models import (
     OrdinaryMeetingFollowUp,
     SensitivePrivateMessage,
     meeting_business_direct_recipient,
+    meeting_ordinary_followup_recipient,
     meeting_source_direct_recipient,
 )
 from app.service_message_sender import ServiceMessageSender
@@ -106,6 +107,8 @@ class MeetingDeliveryDws(Protocol):
 
     def search_user_profiles(self, query: str) -> list[DwsUserProfile]: ...
 
+    def list_group_member_open_dingtalk_ids(self, conversation_id: str) -> set[str]: ...
+
     def read_recent_messages(
         self, conversation: DingTalkConversation, limit: int = 50
     ) -> list[DingTalkMessage]: ...
@@ -180,8 +183,8 @@ def deliver_meeting_alignment(
             for item in private_messages
         }
         ordinary_recipients = {
-            item.target.direct_user_id: meeting_business_direct_recipient(
-                source, item.target, participant_only=True
+            item.target.direct_user_id: meeting_ordinary_followup_recipient(
+                source, item, target, dws
             )
             for item in ordinary_followups
         }

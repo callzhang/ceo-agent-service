@@ -1,6 +1,6 @@
 import json
 import hashlib
-from typing import Any, Literal, NamedTuple, Self
+from typing import Any, Literal, NamedTuple, Protocol, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -9,6 +9,7 @@ from app.decision_quality import (
     DecisionRisk,
     classify_decision_quality,
 )
+from app.dws_client import DwsUserProfile
 
 
 class StrictModel(BaseModel):
@@ -408,6 +409,48 @@ def meeting_business_direct_recipient(
     ):
         raise ValueError("private target must not be a verified alias of the principal")
     return recipient
+
+
+class MeetingAssigneeDirectory(Protocol):
+    def search_user_profiles(self, query: str) -> list[DwsUserProfile]: ...
+
+    def list_group_member_open_dingtalk_ids(self, conversation_id: str) -> set[str]: ...
+
+
+def meeting_ordinary_followup_recipient(
+    source: MeetingSource,
+    followup: OrdinaryMeetingFollowUp,
+    summary_target: DeliveryTarget | None,
+    directory: MeetingAssigneeDirectory | None,
+) -> MeetingParticipant:
+    target = followup.target
+    user_id = target.direct_user_id.strip()
+    if any(person.user_id.strip() == user_id for person in source.participants):
+        return meeting_business_direct_recipient(source, target, participant_only=True)
+    if not source.current_user_id.strip() or user_id == source.current_user_id.strip():
+        raise ValueError("ordinary follow-up requires a verified recipient other than the principal")
+    if directory is None or summary_target is None or summary_target.kind != "group":
+        raise ValueError("non-attendee follow-up requires a verified business group and directory")
+    quote = " ".join(followup.assignment_evidence.split())
+    transcript = " ".join(" ".join(line.text.split()) for line in source.transcript)
+    if not quote or quote not in transcript:
+        raise ValueError("non-attendee follow-up requires an exact transcript excerpt assigning the work")
+    title = " ".join(target.title.split()).casefold()
+    matches = [
+        profile for profile in directory.search_user_profiles(target.title)
+        if title in {" ".join(label.split()).casefold() for label in (profile.name, profile.nick)}
+    ]
+    if len(matches) != 1 or matches[0].user_id.strip() != user_id:
+        raise ValueError("ordinary follow-up requires a unique exact directory name and user ID match")
+    open_id = (matches[0].open_dingtalk_id or "").strip()
+    if not open_id or any(
+        person.open_dingtalk_id.strip() == open_id for person in source.participants
+    ):
+        raise ValueError("non-attendee follow-up must identify a distinct directory recipient")
+    roster = directory.list_group_member_open_dingtalk_ids(summary_target.conversation_id)
+    if not roster or open_id in roster:
+        raise ValueError("non-attendee follow-up requires a complete group roster excluding the recipient")
+    return MeetingParticipant(name=matches[0].name, user_id=user_id, open_dingtalk_id=open_id)
 
 
 def _decision_schema_extra(schema: dict[str, Any]) -> None:

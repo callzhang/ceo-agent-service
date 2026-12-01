@@ -1404,6 +1404,7 @@ def _analyze_meeting_job(
             source,
             similar_sessions=similar_sessions,
             group_candidates=group_candidates,
+            assignee_directory=dws,
             run_id=run_id,
             consumer_prompt=(
                 scheduled_consumer.prompt if scheduled_consumer is not None else ""
@@ -1508,6 +1509,14 @@ def _analyze_meeting_job(
         )
         store.update_meeting_alignment_job(
             job.id, status="failed", error=error
+        )
+        return
+    except DwsError as exc:
+        error = _error_json("meeting_group_discovery", str(exc))
+        _record_agent_run(store, runner, run_id, status="retry", error=error)
+        _retry_or_fail(
+            store, job, kind="meeting_group_discovery", exc=exc, now=now,
+            retry_delay=retry_delay, max_attempts=max_attempts, external_dependency=True,
         )
         return
     except RuntimeError as exc:
