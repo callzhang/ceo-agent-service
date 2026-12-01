@@ -56,6 +56,8 @@ reverts committed work they did not author.
 
 ## Current claims
 
+| codex-dingtalk-progress-reconcile-20261201 | app/processing_reaction.py; exact message read in app/dws_client.py; tests/test_processing_reaction.py; scoped docs/architecture.md and docs/runtime-mechanism.md | Approved read-only settlement of historical DingTalk progress reactions with exact identity and absence evidence. | 2026-12-01 |
+
 
 
 
