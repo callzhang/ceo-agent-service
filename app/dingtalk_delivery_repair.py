@@ -616,7 +616,12 @@ def _duplicate_reply_snapshot(db, task_id, successor_id):
                            "where key='current_user_id'").fetchone()
     if principal is None or not json.loads(principal[0]):
         raise ValueError("local DingTalk account identity is unavailable")
-    return old, later, receipts[0], json.loads(principal[0])
+    latest_run = db.execute(
+        """select id from runs where task_id=? and execution_generation=?
+           and role in ('consumer','audit') order by id desc limit 1""",
+        (task_id, old["execution_generation"]),
+    ).fetchone()
+    return old, later, receipts[0], json.loads(principal[0]), latest_run
 
 
 def reconcile_duplicate_dingtalk_task(store, dws, task_id: int, successor_id: int) -> bool:
@@ -626,7 +631,7 @@ def reconcile_duplicate_dingtalk_task(store, dws, task_id: int, successor_id: in
 
     with store._connect() as db:
         snapshot = _duplicate_reply_snapshot(db, task_id, successor_id)
-    old, _later, receipt, principal = snapshot
+    old, _later, receipt, principal, latest_run = snapshot
     if dws.get_current_user_id() != principal:
         raise ValueError("live DingTalk account differs from the queue account")
     conversation, message = _duplicate_native_trigger(old)
@@ -651,6 +656,8 @@ def reconcile_duplicate_dingtalk_task(store, dws, task_id: int, successor_id: in
             raise ValueError("failed DingTalk task changed during verification")
         evidence = {"successor_task_id": successor_id, "principal_user_id": principal,
                     "conversation_id": conversation, "message_id": message, "checked_at": checked_at,
+                    "execution_generation": old["execution_generation"],
+                    "settled_run_id": latest_run["id"] if latest_run else None,
                     "audit_run_id": receipt["audit_id"], "provider_receipt_id": receipt["provider_receipt_id"],
                     "open_task_id": open_task_id}
         upsert_state(db, "service_state", {"key": f"dingtalk_duplicate_reconciliation:{task_id}",

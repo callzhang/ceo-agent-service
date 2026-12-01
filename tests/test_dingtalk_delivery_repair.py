@@ -74,7 +74,7 @@ def test_duplicate_reconciliation_binds_exact_native_source_and_reviewed_receipt
     from app.agent_orchestrator import AgentTaskContext
     from app.dingtalk_models import DingTalkMessage
     from app.dingtalk_delivery_repair import reconcile_duplicate_dingtalk_task
-    from app.store import AutoReplyStore
+    from app.store import AgentRole, AutoReplyStore
 
     store = AutoReplyStore(tmp_path / "state.sqlite3")
     store.set_current_user_id("principal")
@@ -90,6 +90,15 @@ def test_duplicate_reconciliation_binds_exact_native_source_and_reviewed_receipt
         return store.claim_reply_tasks(1)[0]
 
     failed = enqueue("conversation", "conversation")
+
+    def fail_consumer(turn_attempt):
+        run = store.claim_agent_run(failed.id, failed.execution_generation,
+            role=AgentRole.CONSUMER, proposal_revision=0, turn_attempt=turn_attempt,
+            parent_agent_run_id=None, operation_id="", owner="consumer").run
+        store.fail_agent_run(run.id, {"code": "dependency_read_unavailable"}, owner="consumer")
+        return run.id
+
+    original_failed_run = fail_consumer(0)
     store.fail_reply_task(failed.id, "dependency_read_unavailable", expected_execution_generation=failed.execution_generation)
     later = enqueue("alias", "other" if case == "wrong_conversation" else "conversation")
     context = AgentTaskContext(task_id=later.id, channel=later.channel, conversation_id=later.conversation_id,
@@ -110,6 +119,11 @@ def test_duplicate_reconciliation_binds_exact_native_source_and_reviewed_receipt
         assert reconcile_duplicate_dingtalk_task(store, dws, failed.id, later.id)
         assert store.get_reply_task(failed.id).status == "done"
         assert store.get_service_state(f"dingtalk_duplicate_reconciliation:{failed.id}")
+        assert store.reconcile_done_reply_tasks_with_failed_current_run() == 0
+        assert store.get_reply_task(failed.id).status == "done"
+        assert fail_consumer(1) > original_failed_run
+        assert store.reconcile_done_reply_tasks_with_failed_current_run() == 1
+        assert store.get_reply_task(failed.id).status == "failed"
     else:
         with pytest.raises(ValueError):
             reconcile_duplicate_dingtalk_task(store, dws, failed.id, later.id)

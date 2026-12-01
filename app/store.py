@@ -19949,6 +19949,15 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
         receipt_exclusion = ""
         native_receipt_exclusion = ""
         receipt_parameters: list[str] = []
+        duplicate_settlement_exclusion = f"""
+                and not exists (
+                    select 1 from ({state_projection('service_state')}) as settlement
+                    where tasks.channel='dingtalk'
+                      and settlement.key='dingtalk_duplicate_reconciliation:' || tasks.id
+                      and json_extract(settlement.value, '$.execution_generation')=tasks.execution_generation
+                      and json_extract(settlement.value, '$.settled_run_id')=runs.id
+                )
+        """
         with self._connect() as db:
             from app.action_storage import NATIVE_EXTERNAL_ACTION_RESULT_SQL
             if self._email_unsubscribe_receipts_table_exists(db):
@@ -20034,6 +20043,7 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                 )
                 where tasks.status='done' and runs.status='failed'
                   {shared_exclusions}
+                  {duplicate_settlement_exclusion}
                 order by tasks.id
                 """,
                 receipt_parameters,
@@ -20075,6 +20085,7 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                           limit 1
                       )
                       {native_shared_exclusions}
+                      {duplicate_settlement_exclusion}
                     order by tasks.id
                     """,
                     [*batch_parameters, *receipt_parameters],
