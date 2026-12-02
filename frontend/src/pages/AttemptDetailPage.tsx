@@ -625,6 +625,8 @@ function AttemptDetailContent({ attemptId, role }: { attemptId: string; role: st
     }
   };
 
+  const showRepairAsHistory = detail?.repair?.status === "no_code_change"
+    && detail.status.raw !== "failed" && !detail.failure_reason;
   const manualReply = detail?.manual_wechat_reply;
   const isWechat = detail?.channel === "wechat" || Boolean(manualReply);
   const executionRole = role === "consumer" || role === "audit" ? role : null;
@@ -635,7 +637,7 @@ function AttemptDetailContent({ attemptId, role }: { attemptId: string; role: st
     {state === "loading" && !detail && <section className="console-card page-state" role="status">正在加载…</section>}
     {state === "error" && <section className="console-card page-state page-state-error" role="alert">{message}</section>}
     {detail && <>
-      <AutomaticRepairCard repair={detail.repair} />
+      {!showRepairAsHistory && <AutomaticRepairCard repair={detail.repair} />}
       <section className="console-card compact-card attempt-conversation-banner" aria-label="主题与操作">
         <div className="attempt-conversation-left" data-testid="attempt-conversation-summary">
           <div className="attempt-conversation-title"><span>{detail.conversation.label}：</span><strong>{detail.conversation.title}</strong></div>
@@ -673,6 +675,10 @@ function AttemptDetailContent({ attemptId, role }: { attemptId: string; role: st
           {(detail.calendar.event_id || detail.calendar.response_status) && <DetailSection title="日历信息" value={[detail.calendar.event_id, detail.calendar.response_status, displayValue(detail.calendar.result)].filter(Boolean).join("\n")} />}
           <SystemExecutionProgress detail={detail} />
           <HistoricalAttempt detail={detail} />
+          {showRepairAsHistory && <details className="console-card attempt-process-batch">
+            <summary>查看此前的自动修复诊断</summary>
+            <AutomaticRepairCard repair={detail.repair} />
+          </details>}
           {detail.quality_warnings.length > 0 && <section className="console-card attempt-quality-warning"><h2>Audit quality warnings</h2><ul>{detail.quality_warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul></section>}
           <ProcessingPanel detail={detail} />
         </div>

@@ -241,6 +241,34 @@ describe("AttemptDetailPage", () => {
     expect(screen.getByRole("link", { name: "查看原始 Agent 记录" })).toHaveAttribute("href", "/codex/original");
   });
 
+  it.each([["pending", ""], ["failed", "当前轮仍然失败"]])(
+    "distinguishes a saved diagnostic from the current %s result",
+    async (status, failureReason) => {
+      const repairSummary = "早先自动修复诊断：当前状态为失败。";
+      getAttemptDetail.mockResolvedValue({ item: {
+        ...detail,
+        status: { ...detail.status, raw: status, message: failureReason || "待本人处理，请在邮件中回复。" },
+        failure_reason: failureReason,
+        repair: {
+          status: "no_code_change", summary: repairSummary,
+          conversation_url: "/?task=100", pr_url: "", turn_count: 1,
+        },
+      }, meta: { snapshot_at: "2026-12-02T12:23:22Z" } });
+      renderPage();
+      if (status === "pending") {
+        const currentResult = await screen.findByText("待本人处理，请在邮件中回复。");
+        const disclosure = screen.getByText("查看此前的自动修复诊断").closest("details");
+        expect(disclosure).not.toHaveAttribute("open");
+        expect(currentResult.compareDocumentPosition(disclosure!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+        expect(within(disclosure!).getByText(repairSummary)).toBeInTheDocument();
+      } else {
+        const activeRepair = await screen.findByRole("region", { name: "自动修复" });
+        expect(within(activeRepair).getByText(repairSummary)).toBeVisible();
+        expect(screen.queryByText("查看此前的自动修复诊断")).not.toBeInTheDocument();
+      }
+    },
+  );
+
   it("shows saved OA facts and the decision table before execution details", async () => {
     getAttemptDetail.mockResolvedValue({ item: {
       ...detail,
