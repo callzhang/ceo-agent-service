@@ -188,6 +188,19 @@ def test_committed_native_schema_matches_current_wire_contract(purpose):
     )
 
 
+def test_submitted_native_schema_accepts_authentication_handoff():
+    native = _consumer(
+        "handoff_authentication",
+        target={"conversation_id": "conversation", "message_id": "message"},
+    )
+    submitted = json.loads(native_output_schema_path(purpose="general").read_text())
+    Draft202012Validator(submitted).validate(native)
+    result = parse_native_result(_event(native), "consumer", parser=parse_consumer_agent_wire_result)
+    assert result.outcome.value == "no_action"
+    assert result.proposal is None
+    assert result.purpose_output["action"] == "handoff_authentication"
+
+
 @pytest.mark.parametrize("purpose", ["general", "oa"])
 def test_native_non_human_schema_rejects_decision_basis(purpose):
     from tests.test_agent_contracts import _decision_basis
