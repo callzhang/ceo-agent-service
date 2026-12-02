@@ -1245,6 +1245,8 @@ DWS 读到详情后将条目记为可读。钉钉未提供可申请对象的记�
 
 需要复用本人 Chrome 登录态的无头浏览器任务默认使用共享副本。听记权限申请保留自己的专用浏览器会话，Dingteam OKR 保留现有专用会话并通过既有本机 SSO 刷新。共享副本的同步方式为：服务每天 `06:00`（`Asia/Shanghai`）运行“同步 Chrome 登录态”（`sync-chrome-cookies`，定时任务，`chrome-cookie-copy-daily-v1`），用 SQLite 备份接口把 `~/Library/Application Support/Google/Chrome/Default/Cookies` 复制到服务数据库旁的 `chrome-cookies/Default/Cookies`，再按明文 `host_key` 删掉 `CEO_CHROME_COOKIE_DENY_DOMAINS`（逗号分隔的域名，含子域名）里的银行、券商和支付类域名，其余全部保留供各任务复用；这份名单为空时命令拒绝执行。整个过程不解密任何 cookie，也不碰钥匙串。 Dingteam OKR token 缓存读取时先验证 JWT 有效期；过期或将过期的缓存不会返回，调用者在锁内重新读取缓存后再尝试既有 Chrome/本机 SSO 刷新。新捕获 token 也先验证再写入；认证仍不可用时保留认证失败。
 
+同步的 SQLite 失败保留在原定时运行回执，标明打开源库、打开临时库、备份或过滤阶段及 SQLite 错误码。源库阶段失败时，服务在同一进程只探测文件能否打开，记录系统错误码或文件可打开；探测不读取 Cookie 内容。失败保留上次成功的快照和目录权限，不替换原件。
+
 所有任务只通过 `app/service_browser.py` 的 `launch_service_chrome` 启动浏览器：真 Chrome、始终无头、指向调用方自己的资料目录；默认启动前把最新的副本放进该目录的 `Default/Cookies`；已维护专用会话的调用显式传 `initialize_from_snapshot=False`，保留原 Cookie 和附属文件，不按任务名、域名或路径判断。两种方式都去掉 Playwright 默认的 `--use-mock-keychain`（否则 Chrome 解不开复制来的 cookie）。这样由真 Chrome 自己读“Chrome Safe Storage”钥匙串项，不会弹授权。副本是快照，会话过期后等下一次同步；不连接你正在用的 Chrome（Chrome 136 起默认资料目录不允许远程调试）。
 
 每天 `19:30`（`Asia/Shanghai`）运行的“申请读不到的钉钉 AI 听记”从听记管理后台发现条目，在听记页面提交申请并读回送达。对方批准后，`20:00` 的归档任务读取内容。无头 Chrome 与可见登录窗口使用服务数据库旁的同一个 `minutes-console-profile`。后台启动显式保留该资料目录的 Cookie 和 Chrome 会话，并以 `zh-CN` 加载管理页，让日期筛选控件与扫描使用的中文标签一致。登录失效时先关闭无头实例，再打开该目录的可见窗口。用户在这个窗口完成钉钉原生登录并退出该实例，后续后台任务即可接管，无需运行 `sync-chrome-cookies`。钉钉显示组织选择时仍选取列表第一个组织。登录页加载超时或组织跳转失败继续保留失败记录，收到完整扫描结果后才恢复。申请去重和运行摘要沿用原有回执。

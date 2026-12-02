@@ -20,6 +20,7 @@ running Chrome is never attached to: only this copy is opened.
 
 from __future__ import annotations
 
+import errno
 import os
 from pathlib import Path
 import sqlite3
@@ -83,12 +84,16 @@ def sync_chrome_cookie_snapshot(
     )
     os.close(handle)
     temporary = Path(temporary_name)
+    stage = "source_open"
     try:
         origin = sqlite3.connect(f"file:{source}?mode=ro", uri=True, timeout=30)
         try:
+            stage = "destination_open"
             copy = sqlite3.connect(temporary)
             try:
+                stage = "backup"
                 origin.backup(copy)
+                stage = "filter_snapshot"
                 total = int(copy.execute("select count(*) from cookies").fetchone()[0])
                 for domain in deny:
                     copy.execute(
@@ -107,6 +112,17 @@ def sync_chrome_cookie_snapshot(
         for stale in target.parent.glob("Cookies-journal"):
             stale.unlink()
         os.replace(temporary, target)
+    except sqlite3.Error as exc:
+        detail = f"stage={stage} sqlite={getattr(exc, 'sqlite_errorname', type(exc).__name__)}"
+        if stage in {"source_open", "backup"}:
+            # SQLite may fold a file access error into CANTOPEN. An open-only
+            # probe under the same process privileges preserves the OS reason.
+            try:
+                with source.open("rb"):
+                    detail += " source_access=ok"
+            except OSError as access_error:
+                detail += f" source_access={errno.errorcode.get(access_error.errno, 'unknown')}"
+        raise RuntimeError(f"Chrome snapshot SQLite failure: {detail}") from exc
     finally:
         temporary.unlink(missing_ok=True)
     return {"source_cookies": total, "kept_cookies": kept, "removed_cookies": total - kept}

@@ -63,6 +63,47 @@ def test_a_missing_chrome_store_is_an_error_not_an_empty_copy(tmp_path: Path):
     assert not snapshot_cookies_path(tmp_path / "snap").exists()
 
 
+def test_source_open_failure_reports_os_denial_and_preserves_snapshot(tmp_path, monkeypatch):
+    import errno
+
+    source = _chrome_cookies(tmp_path / "source", ["github.com"])
+    root = tmp_path / "snap"
+    sync_chrome_cookie_snapshot(source=source, root=root, deny=())
+    connect = sqlite3.connect
+    open_path = Path.open
+
+    def sqlite_connect(database, *args, **kwargs):
+        if kwargs.get("uri"):
+            raise sqlite3.OperationalError("unable to open database file")
+        return connect(database, *args, **kwargs)
+
+    def open_source(path, *args, **kwargs):
+        if path == source:
+            raise PermissionError(errno.EPERM, "Operation not permitted")
+        return open_path(path, *args, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", sqlite_connect)
+    monkeypatch.setattr(Path, "open", open_source)
+    with pytest.raises(RuntimeError, match=r"stage=source_open .*source_access=EPERM") as exc:
+        sync_chrome_cookie_snapshot(source=source, root=root, deny=())
+    assert str(source) not in str(exc.value)
+    assert isinstance(exc.value.__cause__, sqlite3.OperationalError)
+    assert _hosts(snapshot_cookies_path(root)) == ["github.com"]
+    assert [p.name for p in snapshot_cookies_path(root).parent.iterdir()] == ["Cookies"]
+
+
+def test_readable_invalid_source_reports_backup_failure(tmp_path):
+    source = tmp_path / "source"
+    source.write_bytes(b"not a sqlite database")
+    root = tmp_path / "snap"
+
+    with pytest.raises(RuntimeError, match=r"stage=backup sqlite=SQLITE_NOTADB"):
+        sync_chrome_cookie_snapshot(source=source, root=root, deny=())
+
+    assert not snapshot_cookies_path(root).exists()
+    assert not list(snapshot_cookies_path(root).parent.iterdir())
+
+
 def test_a_profile_gets_the_current_copy_and_no_stale_sidecars(tmp_path: Path, monkeypatch):
     source = _chrome_cookies(tmp_path / "Cookies", ["github.com"])
     root = tmp_path / "snap"

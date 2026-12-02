@@ -603,4 +603,3 @@ reverts committed work they did not author.
 
 
 
-| codex-chrome-snapshot-failure-evidence-20261202 | app/chrome_cookie_snapshot.py SQLite backup diagnostics; tests/test_chrome_cookie_snapshot.py regressions; docs/runtime-mechanism.md Chrome snapshot diagnostics | Capture the live source-access and SQLite failure stage for scheduled task 15 before deciding what recovery is permitted. Keep path, filtering, and publish rules intact. | Active 2026-12-02 UTC |
