@@ -56,6 +56,8 @@ reverts committed work they did not author.
 
 ## Current claims
 
+| codex-18621-repair-history | frontend/src/pages/AttemptDetailPage.tsx and its test; console display note in docs/runtime-mechanism.md | Keep historical repair diagnoses accessible below the current result when the original task has recovered. No changes to runtime, authorization, or approval actions. | 2026-12-02 |
+
 
 
 
