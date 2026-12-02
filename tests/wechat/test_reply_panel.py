@@ -13,7 +13,7 @@ from app.wechat.reply_panel import (
 )
 
 
-FRAME = Rect(800, 80, 352, 420)
+FRAME = Rect(800, 80, 352, 544)
 WINDOW = WechatWindow(17, "window", Rect(100, 30, 680, 470), False)
 DRAFT = ReplyDraft(2, 21, "会话", "direct", "11:33", "消息", "  多行\n回复 👍\n")
 BATCH = DraftSnapshot(True, (DRAFT,), DRAFT.id)
@@ -21,15 +21,15 @@ BATCH = DraftSnapshot(True, (DRAFT,), DRAFT.id)
 
 def test_panel_prefers_right_then_left_and_never_overlays_the_window():
     screen = Rect(0, 0, 1600, 900)
-    assert panel_frame(Rect(400, 200, 600, 500), [screen]) == Rect(1012, 280, 352, 420)
-    assert panel_frame(Rect(700, 200, 600, 500), [screen]) == Rect(336, 280, 352, 420)
+    assert panel_frame(Rect(400, 200, 600, 500), [screen]) == Rect(1012, 156, 352, 544)
+    assert panel_frame(Rect(700, 200, 600, 500), [screen]) == Rect(336, 156, 352, 544)
     assert panel_frame(Rect(60, 200, 1400, 500), [screen]) is None
     assert panel_frame(Rect(-500, 200, 500, 500), [screen]) is None
 
 
 def test_placement_can_follow_a_window_onto_an_adjacent_display():
     screens = [Rect(-900, 120, 900, 720), Rect(0, 30, 1200, 870)]
-    assert panel_frame(Rect(-800, 200, 790, 480), screens) == Rect(2, 260, 352, 420)
+    assert panel_frame(Rect(-800, 200, 790, 480), screens) == Rect(2, 136, 352, 544)
     assert panel_frame(Rect(150, 30, 600, 120), [Rect(0, 30, 1200, 400)]) is None
 
 

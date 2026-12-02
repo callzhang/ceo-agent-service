@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from datetime import datetime
 from http.client import HTTPConnection, HTTPException
 import json
 import logging
@@ -19,7 +20,7 @@ from app.wechat.accessibility import (
 REPLY_DRAFTS_PATH = "/api/console/wechat/reply-drafts"
 IDLE_SECONDS = 30
 PANEL_WIDTH = 352
-PANEL_HEIGHT = 420
+PANEL_HEIGHT = 544
 PANEL_GAP = 12
 PRESENTED_DRAFT_KEY = "highestPresentedReplyDraftID"
 
@@ -278,12 +279,50 @@ def _macos_wechat_window(frontmost_pid: int, primary_top: float) -> WechatWindow
     return WechatWindow(pid, window, frame, frontmost)
 
 
-def run_reply_panel(port: int) -> None:
-    """Run AppKit on the main thread; poll the loopback API off the UI thread."""
+def _draft_time_label(value: str) -> str:
+    try:
+        timestamp = datetime.fromisoformat(value)
+    except ValueError:
+        return value
+    if timestamp.tzinfo is not None:
+        timestamp = timestamp.astimezone()
+    return timestamp.strftime("%m-%d %H:%M")
+
+
+def _build_panel_view(dismiss, refresh):
     import AppKit as NS
-    import Quartz
+    import Quartz  # noqa: F401 - Register CGColor with PyObjC before accessing CALayer.
+    from Foundation import NSObject
     from objc import python_method
-    from Foundation import NSObject, NSTimer, NSOperationQueue, NSUserDefaults
+
+    def bounds(x, top, width, height):
+        return ((x, PANEL_HEIGHT - top - height), (width, height))
+
+    def color(red, green, blue):
+        return NS.NSColor.colorWithSRGBRed_green_blue_alpha_(red, green, blue, 1)
+
+    ink = color(.08, .09, .09)
+    muted = color(.34, .35, .35)
+    quiet = color(.42, .43, .43)
+    white = NS.NSColor.whiteColor()
+    stroke = color(.85, .85, .85)
+    green = color(.09, .61, .36)
+    margin = 24
+    body_width = PANEL_WIDTH - 2 * margin
+
+    def font(size, bold=False):
+        name = "PingFangSC-Semibold" if bold else "PingFangSC-Regular"
+        return NS.NSFont.fontWithName_size_(name, size) or NS.NSFont.systemFontOfSize_(size)
+
+    def paint(view, background, *, radius=0, border=None):
+        view.setWantsLayer_(True)
+        layer = view.layer()
+        layer.setBackgroundColor_(background.CGColor())
+        layer.setCornerRadius_(radius)
+        layer.setMasksToBounds_(bool(radius))
+        if border:
+            layer.setBorderColor_(border.CGColor())
+            layer.setBorderWidth_(1)
 
     class ReplyPanel(NS.NSPanel):
         def canBecomeKeyWindow(self):
@@ -300,48 +339,119 @@ def run_reply_panel(port: int) -> None:
         @python_method
         def build(self):
             self.panel = ReplyPanel.alloc().initWithContentRect_styleMask_backing_defer_(
-                ((0, 0), (PANEL_WIDTH, 1)),
-                NS.NSWindowStyleMaskTitled | NS.NSWindowStyleMaskNonactivatingPanel,
+                ((0, 0), (PANEL_WIDTH, PANEL_HEIGHT)),
+                NS.NSWindowStyleMaskBorderless | NS.NSWindowStyleMaskNonactivatingPanel,
                 NS.NSBackingStoreBuffered,
                 False,
             )
-            self.panel.setTitle_("微信回复草稿")
+            self.panel.setTitle_("待回复")
+            self.panel.setAppearance_(NS.NSAppearance.appearanceNamed_(NS.NSAppearanceNameAqua))
             self.panel.setFloatingPanel_(True)
+            self.panel.setLevel_(NS.NSFloatingWindowLevel)
+            self.panel.setOpaque_(False)
+            self.panel.setBackgroundColor_(NS.NSColor.clearColor())
+            self.panel.setHasShadow_(True)
             self.panel.setHidesOnDeactivate_(False)
             self.panel.setCollectionBehavior_(NS.NSWindowCollectionBehaviorTransient)
-            self.panel.setFrame_display_(((0, 0), (PANEL_WIDTH, PANEL_HEIGHT)), False)
             self.draft = None
             self.frame = None
 
-            content = self.panel.contentView()
-            content_width, content_height = content.bounds().size
-            self.headline = NS.NSTextField.labelWithString_("")
-            self.headline.setFrame_(((16, content_height - 40), (content_width - 32, 28)))
-            self.headline.setFont_(NS.NSFont.boldSystemFontOfSize_(15))
-            content.addSubview_(self.headline)
+            self.content = self.panel.contentView()
+            paint(self.content, white, radius=18, border=stroke)
+            self.surface((0, 0, PANEL_WIDTH, 55), color(.95, .95, .95))
+            self.surface((0, 55, PANEL_WIDTH, 1), stroke)
+            self.label("待回复", (margin, 15, 236, 27), 23, ink, bold=True)
+            close = self.button("×", "dismiss:", (PANEL_WIDTH - 53, 10, 38, 36))
+            close.setAccessibilityLabel_("关闭")
+            self.set_button_title(close, "×", 25, muted)
 
+            self.headline = self.label("", (margin, 76, body_width, 35), 27, ink, bold=True)
+            self.label("原消息", (margin, 132, 90, 23), 17, muted)
+            self.time = self.label("", (margin + 98, 133, body_width - 98, 22), 13, quiet)
+            self.time.setAlignment_(NS.NSTextAlignmentRight)
+            self.surface((margin, 163, body_width, 56), color(.93, .93, .93), radius=9)
+            self.original = self.label("", (margin + 12, 171, body_width - 24, 42), 17, ink, wrap=True)
+
+            self.label("拟回复", (margin, 238, body_width, 23), 17, muted)
+            self.surface((margin, 268, body_width, 79), white, radius=9, border=color(.74, .75, .75))
             self.scroll = NS.NSTextView.scrollableTextView()
-            self.scroll.setFrame_(((16, 60), (content_width - 32, content_height - 106)))
-            self.scroll.setBorderType_(NS.NSBezelBorder)
+            self.scroll.setFrame_(bounds(margin + 2, 270, body_width - 4, 75))
+            self.scroll.setBorderType_(NS.NSNoBorder)
+            self.scroll.setDrawsBackground_(False)
+            self.scroll.setAutohidesScrollers_(True)
             self.preview = self.scroll.documentView()
             self.preview.setEditable_(False)
             self.preview.setSelectable_(False)
-            self.preview.setFont_(NS.NSFont.systemFontOfSize_(13))
+            self.preview.setDrawsBackground_(False)
+            self.preview.setTextColor_(ink)
+            self.preview.setFont_(font(18))
             self.preview.setTextContainerInset_((9, 9))
-            content.addSubview_(self.scroll)
+            self.content.addSubview_(self.scroll)
 
-            self.later = self.button("稍后", "later:", 182, 64)
-            self.copy = self.button("复制回复", "copyReply:", 246, 90)
+            self.copy = self.button("复制回复", "copyReply:", (margin, 368, body_width, 53))
+            paint(self.copy, green, radius=10)
+            icon = NS.NSImage.imageWithSystemSymbolName_accessibilityDescription_("square.on.square", None)
+            self.copy_icon = icon.imageWithSymbolConfiguration_(
+                NS.NSImageSymbolConfiguration.configurationWithPaletteColors_([white])
+            ) if icon is not None else None
+            self.set_copy_title("复制回复")
+
+            later = self.button("稍后", "dismiss:", (margin, 432, body_width, 39))
+            self.set_button_title(later, "稍后", 20, muted)
+            self.surface((margin, 480, body_width, 1), stroke)
+            footer = self.label("在微信中粘贴并发送", (margin, 494, body_width, 29), 18, quiet)
+            footer.setAlignment_(NS.NSTextAlignmentCenter)
 
         @python_method
-        def button(self, title, action, x, width):
-            button = PanelButton.alloc().initWithFrame_(((x, 16), (width, 30)))
+        def surface(self, frame, background, *, radius=0, border=None):
+            view = NS.NSView.alloc().initWithFrame_(bounds(*frame))
+            paint(view, background, radius=radius, border=border)
+            self.content.addSubview_(view)
+
+        @python_method
+        def label(self, value, frame, size, foreground, *, bold=False, wrap=False):
+            if wrap:
+                label = NS.NSTextField.wrappingLabelWithString_(value)
+                label.setMaximumNumberOfLines_(2)
+                label.setLineBreakMode_(NS.NSLineBreakByTruncatingTail)
+            else:
+                label = NS.NSTextField.labelWithString_(value)
+                label.setLineBreakMode_(NS.NSLineBreakByTruncatingTail)
+            label.setFrame_(bounds(*frame))
+            label.setFont_(font(size, bold))
+            label.setTextColor_(foreground)
+            self.content.addSubview_(label)
+            return label
+
+        @python_method
+        def button(self, title, action, frame):
+            button = PanelButton.alloc().initWithFrame_(bounds(*frame))
             button.setTitle_(title)
-            button.setBezelStyle_(NS.NSBezelStyleRounded)
+            button.setAccessibilityLabel_(title)
+            button.setBordered_(False)
             button.setTarget_(self)
             button.setAction_(action)
-            self.panel.contentView().addSubview_(button)
+            self.content.addSubview_(button)
             return button
+
+        @python_method
+        def set_button_title(self, button, title, size, foreground, *, bold=False):
+            attributes = {NS.NSFontAttributeName: font(size, bold), NS.NSForegroundColorAttributeName: foreground}
+            button.setAttributedTitle_(NS.NSAttributedString.alloc().initWithString_attributes_(title, attributes))
+
+        @python_method
+        def set_copy_title(self, title):
+            text = NS.NSMutableAttributedString.alloc().initWithString_attributes_(
+                f"  {title}" if self.copy_icon else title,
+                {NS.NSFontAttributeName: font(22, True), NS.NSForegroundColorAttributeName: white},
+            )
+            if self.copy_icon:
+                attachment = NS.NSTextAttachment.alloc().init()
+                attachment.setImage_(self.copy_icon)
+                attachment.setBounds_(((0, -3), (22, 22)))
+                text.insertAttributedString_atIndex_(NS.NSAttributedString.attributedStringWithAttachment_(attachment), 0)
+            self.copy.setAttributedTitle_(text)
+            self.copy.setAccessibilityLabel_(title)
 
         @python_method
         def show(self, frame, draft):
@@ -351,11 +461,12 @@ def run_reply_panel(port: int) -> None:
                 title = f"{draft.conversation_title} · {kind}"
                 self.headline.setStringValue_(title)
                 self.headline.setToolTip_(title)
-                self.preview.setString_(
-                    f"原消息 · {draft.trigger_at}\n{draft.trigger_text}\n\n回复草稿\n{draft.reply_text}"
-                )
-                self.preview.scrollPoint_((0, 0))
-                self.copy.setTitle_("复制回复")
+                self.time.setStringValue_(_draft_time_label(draft.trigger_at))
+                self.original.setStringValue_(draft.trigger_text)
+                self.original.setToolTip_(draft.trigger_text)
+                self.preview.setString_(draft.reply_text)
+                self.preview.scrollRangeToVisible_((0, 0))
+                self.set_copy_title("复制回复")
             if frame != self.frame:
                 self.panel.setFrame_display_(((frame.x, frame.y), (frame.width, frame.height)), True)
                 self.frame = frame
@@ -368,20 +479,31 @@ def run_reply_panel(port: int) -> None:
             self.panel.orderOut_(None)
             self.draft = None
 
-        def later_(self, sender):
-            controller.hide()
+        def dismiss_(self, sender):
+            dismiss()
 
         def copyReply_(self, sender):
             selected = self.draft
-            tick()
+            refresh()
             if selected is None or selected != self.draft:
                 return
             pasteboard = NS.NSPasteboard.generalPasteboard()
             pasteboard.clearContents()
             if pasteboard.setString_forType_(selected.reply_text, NS.NSPasteboardTypeString):
-                self.copy.setTitle_("已复制")
+                self.set_copy_title("已复制")
             else:
-                self.copy.setTitle_("复制失败")
+                self.set_copy_title("复制失败")
+
+    view = PanelView.alloc().init()
+    view.build()
+    return view
+
+
+def run_reply_panel(port: int) -> None:
+    """Run AppKit on the main thread; poll the loopback API off the UI thread."""
+    import AppKit as NS
+    import Quartz
+    from Foundation import NSTimer, NSOperationQueue, NSUserDefaults
 
     def rect(frame):
         return Rect(frame.origin.x, frame.origin.y, frame.size.width, frame.size.height)
@@ -432,8 +554,7 @@ def run_reply_panel(port: int) -> None:
 
     app = NS.NSApplication.sharedApplication()
     app.setActivationPolicy_(NS.NSApplicationActivationPolicyAccessory)
-    view = PanelView.alloc().init()
-    view.build()
+    view = _build_panel_view(lambda: controller.hide(), tick)
     defaults = NSUserDefaults.standardUserDefaults()
     def save_presented(draft_id):
         defaults.setInteger_forKey_(draft_id, PRESENTED_DRAFT_KEY)
