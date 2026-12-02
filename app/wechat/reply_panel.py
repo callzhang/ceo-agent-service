@@ -1,13 +1,12 @@
 """Nonactivating macOS panel for approved, manually sent WeChat replies."""
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime
 from http.client import HTTPConnection, HTTPException
 import json
 import logging
 import threading
-from time import monotonic
 
 from app.wechat.accessibility import (
     MacWechatAccessibility,
@@ -18,11 +17,10 @@ from app.wechat.accessibility import (
 
 
 REPLY_DRAFTS_PATH = "/api/console/wechat/reply-drafts"
-IDLE_SECONDS = 30
 PANEL_WIDTH = 352
 PANEL_HEIGHT = 544
 PANEL_GAP = 12
-PRESENTED_DRAFT_KEY = "highestPresentedReplyDraftID"
+DISMISSED_DRAFTS_KEY = "dismissedReplyDraftIDs"
 
 
 @dataclass(frozen=True)
@@ -40,28 +38,28 @@ class ReplyDraft:
 class DraftSnapshot:
     enabled: bool
     drafts: tuple[ReplyDraft, ...]
-    presentation_draft_id: int | None
+    presentation_draft_ids: tuple[int, ...]
 
     @property
-    def presentation(self) -> ReplyDraft | None:
-        if self.enabled and self.presentation_draft_id is not None:
-            return next((draft for draft in self.drafts if draft.id == self.presentation_draft_id), None)
-        return None
+    def presentable(self) -> tuple[ReplyDraft, ...]:
+        if not self.enabled:
+            return ()
+        eligible = set(self.presentation_draft_ids)
+        return tuple(sorted((draft for draft in self.drafts if draft.id in eligible), key=lambda draft: draft.id))
 
     @classmethod
     def from_payload(cls, payload):
         item = payload["item"]
         enabled = item["enabled"]
-        presentation_draft_id = item["presentation_draft_id"]
-        if not isinstance(enabled, bool) or not isinstance(item["drafts"], list):
+        ids = item["presentation_draft_ids"]
+        if (not isinstance(enabled, bool) or not isinstance(item["drafts"], list)
+                or not isinstance(ids, list) or any(type(draft_id) is not int for draft_id in ids)):
             raise ValueError("invalid reply draft snapshot")
-        if presentation_draft_id is not None and type(presentation_draft_id) is not int:
-            raise ValueError("invalid presentation draft id")
         drafts = tuple(
             ReplyDraft(**{field: row[field] for field in ReplyDraft.__dataclass_fields__})
             for row in item["drafts"]
         )
-        return cls(enabled, drafts, presentation_draft_id)
+        return cls(enabled, drafts, tuple(ids))
 
 
 def fetch_reply_drafts(port: int) -> DraftSnapshot | None:
@@ -123,81 +121,59 @@ class WechatWindow:
     frame: Rect
     frontmost: bool
 
-    @property
-    def identity(self):
-        return self.pid, self.element
 
 
 class PanelController:
-    def __init__(self, view, activate, *, highest_presented, save_presented, clock=monotonic):
+    def __init__(self, view, *, dismissed_ids, save_dismissed):
         self.view = view
-        self.activate = activate
-        self.clock = clock
-        self.highest_presented = highest_presented
-        self.highest_activation_attempt = 0
-        self.save_presented = save_presented
-        self.window = None
-        self.draft = None
-        self.activation_deadline = None
-        self.visible = False
+        self.dismissed_ids = set(dismissed_ids)
+        self.save_dismissed = save_dismissed
+        self.drafts = ()
+        self.selected_id = None
+        self.displayed_id = None
+
+    @property
+    def visible(self):
+        return self.displayed_id is not None
 
     def hide(self):
         if self.visible:
             self.view.hide()
-        self.window = None
-        self.draft = None
-        self.activation_deadline = None
-        self.visible = False
+            self.displayed_id = None
 
-    def wants_window(self, draft, idle_seconds):
-        return draft is not None and (
-            self.draft == draft
-            or (idle_seconds >= IDLE_SECONDS
-                and draft.id > max(self.highest_presented, self.highest_activation_attempt))
-        )
+    def dismiss(self):
+        if self.visible:
+            self.dismissed_ids.add(self.displayed_id)
+            self.save_dismissed(sorted(self.dismissed_ids))
 
-    def update(self, snapshot, *, idle_seconds, window=None, frame=None):
-        if idle_seconds < IDLE_SECONDS:
-            self.highest_activation_attempt = 0
-            if not self.visible:
-                self.hide()
-                return
-        draft = snapshot.presentation if snapshot is not None else None
-        if self.draft != draft:
-            self.hide()
-        if not self.wants_window(draft, idle_seconds):
+    def move(self, direction):
+        if not self.visible:
+            return
+        index = next(i for i, draft in enumerate(self.drafts) if draft.id == self.displayed_id)
+        index += direction
+        if 0 <= index < len(self.drafts):
+            self.selected_id = self.drafts[index].id
+
+    def update(self, snapshot, *, window=None, frame=None):
+        if snapshot is None:
             self.hide()
             return
-        if self.activation_deadline is not None:
-            if self.clock() >= self.activation_deadline:
-                self.hide()
-                return
-            if window is None or frame is None or not window.frontmost or self.window != window.identity:
-                return
-            self.activation_deadline = None
-        if window is None or frame is None:
+        self.drafts = tuple(draft for draft in snapshot.presentable if draft.id not in self.dismissed_ids)
+        if not self.drafts:
             self.hide()
             return
-        if self.window is not None and self.window != window.identity:
+        index = next((i for i, draft in enumerate(self.drafts) if draft.id == self.selected_id), 0)
+        draft = self.drafts[index]
+        self.selected_id = draft.id
+        if window is None or frame is None or not window.frontmost:
             self.hide()
             return
-        if self.window is None:
-            self.window = window.identity
-            self.draft = draft
-            if not window.frontmost:
-                self.highest_activation_attempt = draft.id
-                if self.activate(window.pid):
-                    self.activation_deadline = self.clock() + 2
-                else:
-                    self.hide()
-                return
-        if not window.frontmost:
+        if self.view.show(frame, draft, index + 1, len(self.drafts)):
+            if self.displayed_id != draft.id:
+                logging.getLogger(__name__).info("WeChat reply panel shown for draft %s", draft.id)
+            self.displayed_id = draft.id
+        else:
             self.hide()
-            return
-        if self.view.show(frame, draft) and not self.visible:
-            self.visible = True
-            self.highest_presented = draft.id
-            self.save_presented(draft.id)
 
 
 def _wechat_window_on_screen(quartz, pid, point, dimensions):
@@ -289,7 +265,7 @@ def _draft_time_label(value: str) -> str:
     return timestamp.strftime("%m-%d %H:%M")
 
 
-def _build_panel_view(dismiss, refresh):
+def _build_panel_view(dismiss, move, refresh):
     import AppKit as NS
     import Quartz  # noqa: F401 - Register CGColor with PyObjC before accessing CALayer.
     from Foundation import NSObject
@@ -354,13 +330,20 @@ def _build_panel_view(dismiss, refresh):
             self.panel.setHidesOnDeactivate_(False)
             self.panel.setCollectionBehavior_(NS.NSWindowCollectionBehaviorTransient)
             self.draft = None
+            self.copied_ids = set()
             self.frame = None
 
             self.content = self.panel.contentView()
             paint(self.content, white, radius=18, border=stroke)
             self.surface((0, 0, PANEL_WIDTH, 55), color(.95, .95, .95))
             self.surface((0, 55, PANEL_WIDTH, 1), stroke)
-            self.label("待回复", (margin, 15, 236, 27), 23, ink, bold=True)
+            self.label("待回复", (margin, 15, 134, 27), 23, ink, bold=True)
+            self.previous = self.button("上一条", "previous:", (157, 10, 36, 36))
+            self.set_button_title(self.previous, "‹", 26, muted)
+            self.counter = self.label("", (194, 18, 58, 23), 14, quiet)
+            self.counter.setAlignment_(NS.NSTextAlignmentCenter)
+            self.next = self.button("下一条", "next:", (253, 10, 36, 36))
+            self.set_button_title(self.next, "›", 26, muted)
             close = self.button("×", "dismiss:", (PANEL_WIDTH - 53, 10, 38, 36))
             close.setAccessibilityLabel_("关闭")
             self.set_button_title(close, "×", 25, muted)
@@ -454,7 +437,13 @@ def _build_panel_view(dismiss, refresh):
             self.copy.setAccessibilityLabel_(title)
 
         @python_method
-        def show(self, frame, draft):
+        def show(self, frame, draft, position, total):
+            self.counter.setStringValue_(f"{position} / {total}")
+            self.counter.setAccessibilityLabel_(f"第 {position} 条，共 {total} 条")
+            self.previous.setEnabled_(position > 1)
+            self.next.setEnabled_(position < total)
+            for control in (self.previous, self.counter, self.next):
+                control.setHidden_(total < 2)
             if self.draft != draft:
                 self.draft = draft
                 kind = "群聊" if draft.conversation_type == "group" else "单聊"
@@ -466,7 +455,7 @@ def _build_panel_view(dismiss, refresh):
                 self.original.setToolTip_(draft.trigger_text)
                 self.preview.setString_(draft.reply_text)
                 self.preview.scrollRangeToVisible_((0, 0))
-                self.set_copy_title("复制回复")
+                self.set_copy_title("已复制" if draft.id in self.copied_ids else "复制回复")
             if frame != self.frame:
                 self.panel.setFrame_display_(((frame.x, frame.y), (frame.width, frame.height)), True)
                 self.frame = frame
@@ -477,7 +466,12 @@ def _build_panel_view(dismiss, refresh):
         @python_method
         def hide(self):
             self.panel.orderOut_(None)
-            self.draft = None
+
+        def previous_(self, sender):
+            move(-1)
+
+        def next_(self, sender):
+            move(1)
 
         def dismiss_(self, sender):
             dismiss()
@@ -485,11 +479,12 @@ def _build_panel_view(dismiss, refresh):
         def copyReply_(self, sender):
             selected = self.draft
             refresh()
-            if selected is None or selected != self.draft:
+            if selected is None or selected != self.draft or not self.panel.isVisible():
                 return
             pasteboard = NS.NSPasteboard.generalPasteboard()
             pasteboard.clearContents()
             if pasteboard.setString_forType_(selected.reply_text, NS.NSPasteboardTypeString):
+                self.copied_ids.add(selected.id)
                 self.set_copy_title("已复制")
             else:
                 self.set_copy_title("复制失败")
@@ -508,12 +503,6 @@ def run_reply_panel(port: int) -> None:
     def rect(frame):
         return Rect(frame.origin.x, frame.origin.y, frame.size.width, frame.size.height)
 
-    def activate(pid):
-        application = MacWechatAccessibility._wechat_app_ref(pid)
-        return application is not None and bool(
-            application.activateWithOptions_(NS.NSApplicationActivateIgnoringOtherApps)
-        )
-
     workspace = NS.NSWorkspace.sharedWorkspace()
 
     def frontmost_pid():
@@ -530,40 +519,42 @@ def run_reply_panel(port: int) -> None:
             stop.wait(2)
 
     def tick():
-        current = snapshot
-        draft = current.presentation if current is not None else None
-        idle_seconds = MacWechatAccessibility._hid_idle_seconds()
         window = frame = None
-        if controller.wants_window(draft, idle_seconds):
-            screens = NS.NSScreen.screens()
-            if screens:
-                window = _macos_wechat_window(frontmost_pid(), rect(screens[0].frame()).top)
-                if window is not None:
-                    frame = panel_frame(window.frame, [rect(screen.visibleFrame()) for screen in screens])
-                    idle_seconds = MacWechatAccessibility._hid_idle_seconds()
-                    latest = snapshot
-                    if latest is None or latest.presentation != draft or not _macos_screen_available(Quartz):
-                        window = None
-                    else:
-                        window = replace(window, frontmost=frontmost_pid() == window.pid)
-        controller.update(current, idle_seconds=idle_seconds, window=window, frame=frame)
+        current = snapshot
+        if current is not None and current.enabled and any(
+            draft_id not in controller.dismissed_ids for draft_id in current.presentation_draft_ids
+        ):
+            front = workspace.frontmostApplication()
+            if front is not None and front.bundleIdentifier() == MacWechatAccessibility.BUNDLE_ID:
+                screens = NS.NSScreen.screens()
+                if screens:
+                    candidate = _macos_wechat_window(int(front.processIdentifier()), rect(screens[0].frame()).top)
+                    if (candidate is not None and frontmost_pid() == candidate.pid
+                            and _macos_screen_available(Quartz)):
+                        window = candidate
+                        frame = panel_frame(window.frame, [rect(screen.visibleFrame()) for screen in screens])
+        controller.update(snapshot, window=window, frame=frame)
 
     def focus_changed(notification):
-        if controller.visible and controller.window[0] != frontmost_pid():
-            controller.hide()
+        tick()
+
+    def dismiss():
+        controller.dismiss()
+        tick()
+
+    def move(direction):
+        tick()
+        controller.move(direction)
+        tick()
 
     app = NS.NSApplication.sharedApplication()
     app.setActivationPolicy_(NS.NSApplicationActivationPolicyAccessory)
-    view = _build_panel_view(lambda: controller.hide(), tick)
+    view = _build_panel_view(dismiss, move, tick)
     defaults = NSUserDefaults.standardUserDefaults()
-    def save_presented(draft_id):
-        defaults.setInteger_forKey_(draft_id, PRESENTED_DRAFT_KEY)
-        logging.getLogger(__name__).info("WeChat reply panel shown for draft %s", draft_id)
-
     controller = PanelController(
-        view, activate,
-        highest_presented=defaults.integerForKey_(PRESENTED_DRAFT_KEY),
-        save_presented=save_presented,
+        view,
+        dismissed_ids=defaults.arrayForKey_(DISMISSED_DRAFTS_KEY) or (),
+        save_dismissed=lambda ids: defaults.setObject_forKey_(ids, DISMISSED_DRAFTS_KEY),
     )
     poll_thread = threading.Thread(target=poll, name="ceo-wechat-draft-poll", daemon=True)
     poll_thread.start()

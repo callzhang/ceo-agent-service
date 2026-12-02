@@ -127,12 +127,14 @@ def reply_draft_queue(store) -> dict:
         ready = ready_account_state(store)
         with store._connect() as db:
             pending = [draft for draft in _drafts(db) if draft["status"] == "pending"]
-    presentation_id = next((
+    presentation_ids = [
         draft["id"] for draft in pending
         if ready and draft["account_id"] == ready["account_id"]
-    ), None)
+    ]
     return {
-        "enabled": enabled, "presentation_draft_id": presentation_id,
+        "enabled": enabled,
+        "presentation_draft_id": next(iter(presentation_ids), None),
+        "presentation_draft_ids": presentation_ids,
         "drafts": [public_reply_draft(draft) for draft in pending],
     }
 

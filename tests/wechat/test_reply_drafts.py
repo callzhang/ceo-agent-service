@@ -57,6 +57,7 @@ def test_audited_draft_is_local_until_reader_verifies_manual_send(tmp_path):
     assert result.outcome == "executed"
     queue = reply_draft_queue(store)
     assert not queue["enabled"] and queue["presentation_draft_id"] is None
+    assert queue["presentation_draft_ids"] == []
     draft, = queue["drafts"]
     assert draft["id"] == candidate["id"] and draft["status"] == "pending"
     assert draft["reply_text"] == prepared.proposal.actions[0].payload["text"]
@@ -144,3 +145,30 @@ def test_new_draft_replaces_the_older_one_and_preserves_historical_readback(tmp_
     historical_attempt = next(entry for entry in older_history["attempts"] if entry["id"] == attempt_id)
     assert historical_attempt["manual_wechat_reply"]["status"] == "sent"
     assert reply_draft_queue(store)["drafts"] == [draft]
+
+
+def test_desktop_queue_exposes_all_pending_drafts_for_the_ready_account(tmp_path, monkeypatch):
+    from app.store import AutoReplyStore
+    from app.wechat import reply_drafts
+
+    store = AutoReplyStore(tmp_path / "queue.sqlite3")
+    store.upsert_wechat_read_state(
+        account_id="active", account_dir="/active", db_dir="/active/db", app_version="4",
+        self_user_id="self", capability_status="ready", capability_reason="",
+    )
+    template = dict(
+        task_id=1, conversation_title="Example", conversation_type="direct",
+        trigger_at="", trigger_text="", reply_text="Draft", message_id="", sent_at="", status="pending",
+    )
+    records = [
+        dict(template, id=5, account_id="active"),
+        dict(template, id=4, account_id="other"),
+        dict(template, id=3, account_id="active"),
+        dict(template, id=2, account_id="active", status="superseded"),
+    ]
+    monkeypatch.setattr(reply_drafts, "_drafts", lambda db: records)
+    store.set_service_state(reply_drafts.REMINDER_KEY, "1")
+    queue = reply_drafts.reply_draft_queue(store)
+    assert queue["enabled"]
+    assert queue["presentation_draft_ids"] == [5, 3]
+    assert [item["id"] for item in queue["drafts"]] == [5, 4, 3]

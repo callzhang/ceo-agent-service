@@ -183,7 +183,7 @@ function WechatTargetRow({ target, selected, onToggle }: { target: WechatScopeTa
   </label>;
 }
 
-function WechatIdleReminderSetting() {
+function WechatForegroundReminderSetting() {
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -193,7 +193,7 @@ function WechatIdleReminderSetting() {
     getWechatReplyDrafts(controller.signal).then(({ item }) => {
       if (!controller.signal.aborted) setEnabled(item.enabled);
     }).catch((reason: unknown) => {
-      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "读取空闲提醒设置失败");
+      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "读取微信浮窗设置失败");
     });
     return () => controller.abort();
   }, []);
@@ -205,17 +205,17 @@ function WechatIdleReminderSetting() {
       const { item } = await saveWechatReplyDraftSettings(next);
       setEnabled(item.enabled);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "保存空闲提醒设置失败");
+      setError(reason instanceof Error ? reason.message : "保存微信浮窗设置失败");
     } finally {
       setSaving(false);
     }
   }
 
-  return <section className="wechat-auto-reply-control" aria-labelledby="wechat-idle-reminder-title">
-    <div><h4 id="wechat-idle-reminder-title">空闲时提醒</h4><p className="muted">在这台 Mac 空闲时显示待本人发送的微信回复草稿。</p>{error && <p className="field-error" role="alert">{error}</p>}</div>
+  return <section className="wechat-auto-reply-control" aria-labelledby="wechat-foreground-reminder-title">
+    <div><h4 id="wechat-foreground-reminder-title">微信前台时显示草稿</h4><p className="muted">打开微信并切到前台时，立即显示待本人发送的回复草稿。</p>{error && <p className="field-error" role="alert">{error}</p>}</div>
     <label className="email-account-switch">
       <span>{saving ? "保存中…" : enabled === null ? (error ? "读取失败" : "读取中…") : enabled ? "已开启" : "已关闭"}</span>
-      <input type="checkbox" role="switch" aria-label="空闲时提醒" checked={enabled === true} disabled={enabled === null || saving} onChange={(event) => void change(event.target.checked)} />
+      <input type="checkbox" role="switch" aria-label="微信前台时显示草稿" checked={enabled === true} disabled={enabled === null || saving} onChange={(event) => void change(event.target.checked)} />
     </label>
   </section>;
 }
@@ -351,7 +351,7 @@ function WechatReplyScopePanel() {
       <div><h4 id="wechat-auto-reply-title">自动生成回复草稿</h4><p className="muted">关闭后仍会保留微信读取和已选对象，但不会从新消息生成草稿。已生成的草稿仍可在工作台查看。</p></div>
       <label className="email-account-switch"><span>{autoReplyEnabled ? "已开启" : "已关闭"}</span><input type="checkbox" role="switch" aria-label="启用微信回复草稿" checked={autoReplyEnabled === true} disabled={autoReplyState === "loading" || autoReplyState === "saving" || autoReplyEnabled === null} onChange={() => void toggleAutoReply()} /></label>
     </section>
-    <WechatIdleReminderSetting />
+    <WechatForegroundReminderSetting />
     {autoReplyState === "loading" && <p className="muted" role="status">正在读取草稿生成状态…</p>}
     {autoReplyError && <p className="field-error" role="alert">{autoReplyError}</p>}
     {loadState === "loading" && <div className="page-state" role="status">正在加载已保存的回复范围…</div>}

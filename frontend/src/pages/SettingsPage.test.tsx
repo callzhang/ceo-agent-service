@@ -763,7 +763,7 @@ describe("SettingsPage", () => {
     saveWechatReplyDraftSettings.mockResolvedValueOnce({ item: { enabled: true, drafts: [] }, meta: { snapshot_at: "" } });
     renderSettings("/settings?tab=connectors&connector=wechat");
 
-    const reminder = await screen.findByRole("switch", { name: "空闲时提醒" });
+    const reminder = await screen.findByRole("switch", { name: "微信前台时显示草稿" });
     await waitFor(() => expect(reminder).toBeEnabled());
     expect(reminder).not.toBeChecked();
     await user.click(reminder);

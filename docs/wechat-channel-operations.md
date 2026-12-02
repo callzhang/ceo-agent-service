@@ -1,6 +1,6 @@
 # WeChat Personal-Account Channel — Operations
 
-Personal WeChat replies use audited drafts. Open **工作台 → 微信回复草稿** to copy a draft, then select the conversation, paste, and send in WeChat. The **空闲时提醒** switch under the WeChat settings is off by default. The Reader confirms manual sends from the local message database.
+Personal WeChat replies use audited drafts. Open **工作台 → 微信回复草稿** to copy a draft, then select the conversation, paste, and send in WeChat. The **微信前台时显示草稿** switch under the WeChat settings is off by default. The Reader confirms manual sends from the local message database.
 
 ## What is implemented (`app/wechat/`)
 
@@ -149,9 +149,11 @@ require the one-time Full Disk Access setting above.
 
 The Workbench uses the local console URL `/#wechat-reply-drafts`. Each conversation contributes only its latest available draft. A card shows the conversation name and type, the original message time and summary, and the full approved reply. **复制回复** copies the entire text. Copying leaves the draft pending.
 
-Enable **空闲时提醒** in the WeChat settings to use the optional macOS panel. It uses the existing Accessibility grant to `~/Applications/CEO WeChat Sender.app` with bundle ID `com.stardust.ceo-agent.wechat-sender`. The app keeps the prior identity and installation path to preserve the macOS permission binding. If macOS requests the grant after installation, enable that app manually in System Settings. The Workbench works without the grant.
+Enable **微信前台时显示草稿** in the WeChat settings to use the optional macOS panel. It uses the existing Accessibility grant to `~/Applications/CEO WeChat Sender.app` with bundle ID `com.stardust.ceo-agent.wechat-sender`. The app keeps the prior identity and installation path to preserve the macOS permission binding. If macOS requests the grant after installation, enable that app manually in System Settings. The Workbench works without the grant.
 
-After 30 seconds without HID input, the panel checks a usable WeChat window in the current desktop session and places WeChat in front. The panel is nonactivating and sits to the right of the WeChat window where space permits, otherwise to the left. It moves with the window. A lock screen, a login prompt, a closed or unavailable window, or insufficient space leaves the draft available in Workbench. The panel displays one draft and records the reminder after the panel is visible. An interrupted activation can retry in the next idle period. A shown batch reminds once. Switching away, closing the header, or clicking **稍后** closes the panel. The card has separate original-message and reply sections. Its main green button is **复制回复**, with **在微信中粘贴并发送** below it. **复制回复** updates the clipboard and shows **已复制** while WeChat keeps focus. Choose the destination conversation and send in WeChat.
+The panel appears immediately beside an available foreground WeChat window. It prefers the right edge, then the left, and follows the window. It hides when you switch away and can resume when you return. Locked screens, login prompts, unavailable windows and limited screen space leave the drafts available in Workbench.
+
+The panel shows one draft at a time. The header shows the current position and total, with previous and next controls. New drafts update the total while preserving the current draft. The header close button and **稍后** dismiss the current draft from the panel, and Workbench still offers it. **复制回复** copies the complete approved draft and displays **已复制** while WeChat retains focus. Choose the conversation, paste, and send in WeChat.
 
 ## Signed helper release
 
@@ -257,7 +259,7 @@ Existing automatic-send and confirm settings both migrate to manual replies. Ear
 
 Use the focused WeChat tests and the standard deployment checks. For native verification, use an isolated test conversation and inspect right and left placement, narrow and multiple displays, moving the window, lock and login behavior, focus after copy, and dismissal. The Workbench must still offer the draft after dismissal. Verify that a single matching native message ID is required for delivery status. After deployment, read back the service PID, health, reminders setting, draft queue, and History.
 
-Turn off **空闲时提醒** to disable desktop presentation. Pause the WeChat scheduled task or set `CEO_WECHAT_READER_ENABLED=0` to pause new reads. The channel uses the existing local Reader and decrypted mirror. The Reader keeps the mirror directory at mode 700 and files at mode 600.
+Turn off **微信前台时显示草稿** to disable desktop presentation. Pause the WeChat scheduled task or set `CEO_WECHAT_READER_ENABLED=0` to pause new reads. The channel uses the existing local Reader and decrypted mirror. The Reader keeps the mirror directory at mode 700 and files at mode 600.
 
 ## Known residual risks / TODO
 
