@@ -188,9 +188,10 @@ def test_committed_native_schema_matches_current_wire_contract(purpose):
     )
 
 
-def test_submitted_native_schema_accepts_authentication_handoff():
+@pytest.mark.parametrize("action", ["handoff_authentication", "handoff_email_approval"])
+def test_submitted_native_schema_accepts_operator_handoff(action):
     native = _consumer(
-        "handoff_authentication",
+        action,
         target={"conversation_id": "conversation", "message_id": "message"},
     )
     submitted = json.loads(native_output_schema_path(purpose="general").read_text())
@@ -198,7 +199,7 @@ def test_submitted_native_schema_accepts_authentication_handoff():
     result = parse_native_result(_event(native), "consumer", parser=parse_consumer_agent_wire_result)
     assert result.outcome.value == "no_action"
     assert result.proposal is None
-    assert result.purpose_output["action"] == "handoff_authentication"
+    assert result.purpose_output["action"] == action
 
 
 @pytest.mark.parametrize("purpose", ["general", "oa"])

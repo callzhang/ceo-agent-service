@@ -2104,6 +2104,8 @@ Meeting Codex Developer 指令只保留任务特有的 DWS 群与身份只读取
 
 ## Complete inline schema formatting
 
+通用 Consumer 实际提交给原生 CLI 的固定 JSON Schema 与当前结果合同同步声明`handoff_authentication` 和 `handoff_email_approval`。两者都绑定原会话和消息，其载荷为空，由独立 Audit 核准后显示内部待办。回归读取实际提交的文件，验证两种结果可解析为无外发动作，并校验通用和 OA 文件与各自结果合同一致。
+
 Claude Consumer additionally passes a compatible `ConsumerAgentWireResult` schema
 inline through native CLI `--json-schema`. This projection retains the field
 shapes and required fields and removes the unsupported `oneOf`, `allOf` and
