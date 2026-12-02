@@ -230,6 +230,8 @@ pending -> processing -> done
 
 钉钉原消息若要求代读、转发或使用他人的一次性登录验证码，Consumer 可提交 `handoff_authentication`，附同一触发会话和消息的证据。通用 Consumer 的原生输出 schema 包含此动作，并与当前 wire contract 保持一致；变更 wire contract 时需同步生成并验证已提交的原生 schema。独立 Audit 批准后，服务以无外发动作结案，并在 Attention 显示「待本人处理」。投影仅取当前执行代的最新结果，已有发送回执的历史消息不会重新挂起。仅提及验证码、普通报销和账号权限咨询继续按原消息分流处理。
 
+钉钉催办明确要求本人审阅并回复已核实的原邮件，邮件尚未处理且当前任务没有邮件回复能力时，Consumer 使用 `handoff_email_approval`，引用原触发消息和原邮件。沿用现有的审核后内部交接，Attention 和 Attempt 详情显示「待本人处理」。它无外发计划，也没有审批回执。原邮件已经回复时用普通 `no_action`，真实读取失败继续保留各自的错误。
+
 ### 失败与人工决策通知
 
 钉钉常规消息轮询和补查按触发消息携带的原生会话 ID 与消息 ID 创建同一 Reply Task。历史别名重复可用 `POST /api/console/history/tasks/{task_id}/reconcile-dingtalk-duplicate`，绑定明确的 `successor_task_id`。要求旧任务无自身执行证据、两条输入的原生触发一致、当前账号能精确读回原消息，以及后续同一候选通过独立 Audit 并有同一 provider 任务当前送达回执。落盘前重查两条任务和回执，在事务内保存对账证据并结清旧任务。原失败 Attempt 保留，入口只读钉钉，不调度发送。对账同时绑定旧任务执行代次和最新 Consumer/Audit Run。启动投影保留同一旧 Run 已核验的结案，仍按新 Run 或新执行代次记录其失败。
@@ -1100,7 +1102,7 @@ Reply Task。它独立于同步业务 worker，因此即使该 worker 卡在单�
 - 外部动作的 operation、target 和 provider result identifier（若 provider 返回）会保留用于去重；缺少标识属于 provider/Agent 失败，不转换为额外状态。
 - WeChat reader 由独立 launchd job 自动保持运行；worker 连续三次 IPC 超时后主动 kickstart 该 job，处理“进程仍在但 IPC 已卡住”的情况。worker 只恢复 reader 进程，不启动 WeChat 主应用，也不重放消息。
 - 微信工作台查询已审定且已完成的 `wechat / prepare_reply` 结果，以任务、执行代和提案版本绑定。相同审核执行恢复时复用本地结果。桌面组件使用同一 loopback API，只在启用「空闲时提醒」且连续 30 秒无输入时考虑显示，默认关闭。
-- 桌面组件通过当前微信进程的 Accessibility 控件确认微信主界面可用。非激活浮窗优先贴右，左侧次之，随窗口移动。空间不足、锁屏、微信未运行或出现登录窗口时只保留工作台入口。只有浮窗可见后才记作已提醒。激活中断后可在下一次空闲时重试，已展示的草稿每批只提醒一次。切离微信或点击「稍后」收起。复制只写剪贴板。用户完成会话选择、粘贴和发送。
+- 桌面组件通过当前微信进程的 Accessibility 控件确认微信主界面可用。非激活浮窗优先贴右，左侧次之，随窗口移动。空间不足、锁屏、微信未运行或出现登录窗口时只保留工作台入口。只有浮窗可见后才记作已提醒。激活中断后可在下一次空闲时重试，已展示的草稿每批只提醒一次。切离微信、点击右上角关闭或「稍后」会收起卡片。「原消息」保留时间和摘要，「拟回复」可滚动查看完整正文。复制只写剪贴板。用户完成会话选择、粘贴和发送。
 - 旧投递的 History 只读对账维持既有审核、候选、账号、会话和读回证据绑定。对已经完成的 no_action 任务，精确的未派发和完整 Reader 零命中可以用于记录历史 `confirmed_no_effect`。历史自动投递的批准、重试和再次发送入口已停用；旧未知结果继续保留，不进入草稿队列。
 - OKR 无头来源启动使用进程锁；并发调用者取得锁后必须再次读取共享缓存，复用前一个调用刚刷新的认证信息，不能重复启动浏览器或把正常刷新误报为锁超时。锁等待上限为 130 秒，worker 运行上限为 220 秒，调用方上限为 240 秒；worker 超时后会先终止并回收自己的 Chromium 进程组。认证刷新通过 `app.service_browser.launch_service_chrome(..., initialize_from_snapshot=False)` 复用现有 OKR 专用会话，不覆盖其 Cookie 或附属文件；真 Chrome、无头、钥匙串启动参数和既有本机 SSO 保持一致，不启动或清理独立的 bundled Chromium 子进程。其他调用默认仍使用每日 Chrome cookie 副本。本机 SSO 的登录按钮、账号头像和组织选项仅从当前 `.app-page.app-page-curr` 选择；Account 页通过容器外共享 `tablist` 的未选标签进入扫码页，等待 `.app-qr-login-page` 后继续，已在扫码页不反向切换。共享标签依据原生页面状态和 `aria-selected` 定位，不依赖本地化文案或固定索引。旧步骤 DOM 不参与选择。选账号后先等待当前页出现组织选择，仅选择配置的组织；仍停在登录确认页且组织选择没有出现时，才调用原生桌面确认。整次运行上限、账号、目标组织和凭据验证保持不变。
 - OKR 共用 Skill source 模块使用 HTTPX 原生连接池复用业务 API 连接；每次请求仍显式绑定同一调用者的 headers/body，保留原无 Cookie processor 行为（含重定向）。周期、目标列表、每目标评论、每 KR 明细和进度均完整串行读取，不缓存业务数据；单阶段 30 秒、传输失败最多 3 次及 1.5/3 秒等待、worker 总计 220 秒均不变。包装器按 HTTPX 原生异常继续区分 HTTP 401 shared、其他 HTTP 状态 member、传输失败 member 与无效响应 member；不以库异常类型变化抹掉原诊断分类。服务依赖已含 httpx，共用 Skill 入口也声明相同安装要求。

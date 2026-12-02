@@ -1425,7 +1425,7 @@ Derek 的设计决定：Consumer 运行在各 CLI 的原生 auto 模式里（Cod
 
 本地草稿结果引用已审核候选，避免复制正文时重新渲染或追加后缀。任务完成后，History 独立显示「待本人发送」。工作台每个账号、会话类型和会话仅提供最新可用草稿。工作台和桌面提醒读取同一个仅本机可访问的队列；空闲提醒默认关闭。
 
-启用提醒后，复用原签名桌面组件的应用标识和安装路径。Mac 连续空闲 30 秒，组件核对已有微信窗口可用且有贴边空间，将微信置前并展示 AppKit 非激活浮窗。优先右侧，空间不足时使用左侧；条件不满足时草稿仍留在工作台。浮窗可见后才记作已提醒，切换中断后可在下一次空闲时重试。用户在微信中选会话、粘贴并发送。复制只写剪贴板并在浮窗显示「已复制」。
+启用提醒后，复用原签名桌面组件的应用标识和安装路径。Mac 连续空闲 30 秒，组件核对已有微信窗口可用且有贴边空间，将微信置前并展示 AppKit 非激活浮窗。优先右侧，空间不足时使用左侧；条件不满足时草稿仍留在工作台。浮窗可见后才记作已提醒，切换中断后可在下一次空闲时重试。「待回复」卡片分开呈现原消息与拟回复，提供整行绿色「复制回复」、关闭和「稍后」入口，并提示在微信中粘贴并发送。复制只写剪贴板并在浮窗显示「已复制」。
 
 Reader 周期检查同账号、同会话、草稿生成之后的本人出站文本。完整读回中唯一一条消息与已审核正文逐字相等时，保存微信消息 ID 和时间。消息 ID 的核验归属与草稿结果在同一事务记录，一条消息仅结算一份草稿。重复匹配、读回不全或本人编辑过正文时继续等待核验。
 
@@ -2169,6 +2169,8 @@ Claude attempt start/end coordinates use the native Claude JSONL line counter, i
 ## Consumer purpose 动作输出和权限重试
 
 Consumer 的业务核心输出统一为 `action/reason/target/payload/evidence_refs`；`evidence_refs` 对每个结果都是必填字段，无可用引用时返回空数组，权限重试必须列出验证访问请求的引用，评分、阶段绑定和长期记忆保留为元数据。服务在推理前选择 purpose，生成动作集合及严格的 target/payload 分支；普通 purpose 支持 typed plan、reply/react 等动作，OA purpose 支持同意、退回、加签、评论和按附件请求读取权限。所有新 Consumer 输出均禁止提出 OA 驳回，包含多动作计划和人工处理选项。发现有需要驳回的实质依据时，保留当前待办并按 OA Skill 交本人决定。`return` 明确映射到真实 OA `revert_task`。自然语言 reason 不用于分流。多动作 plan 保留既有完整提案结构。每个新 proposal action 必须使用 system-action contract 表中的已注册 capability/operation pair；typed-result parser 在送交 Audit 前拒绝未注册 pair，交由现有的同会话结果修正处理。该校验不改变 Audit 判断或外部动作授权。新输出先规范化为现有 ConsumerAgentResult，再绑定来源、计算摘要并交 Audit；历史候选保持原样。Consumer 的 purpose 输出另存于候选中，以保留动作来源和回执关联。
+
+普通钉钉任务确认原邮件仍待本人审批或回复、且当前任务不能回复原邮件时，可用 `handoff_email_approval` 经现有审核流程生成控制台「待本人处理」。待办绑定原钉钉触发消息，原邮件作为判断证据。会话与邮件仍各自保留原业务状态。
 
 Purpose 等待在业务动作成功完成或经审核 no_action 后关闭活动调度；原次数和期限保留，显式重新等待同一回执也不清零。恢复旧候选时省略不存在的 purpose_output 元数据，保持原候选字节及摘要。字段、动作表、JSON 示例和计数边界见 [Consumer purpose 输出与权限重试](consumer-purpose-output.md)；发布证据见 [验证记录](archive/records/consumer-purpose-actions-validation.md)。
 
