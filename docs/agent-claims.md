@@ -56,6 +56,8 @@ reverts committed work they did not author.
 
 ## Current claims
 
+| codex-email-approval-handoff-18621 | app/consumer_purpose.py; app/agent_wire_contracts.py; app/consumer_agent.py candidate preparation; app/store.py approved no-action projection; app/audit_web.py Attention projection; app/web_api/attempts.py status projection; existing message triage skill and its release manifest entry; focused tests; architecture/runtime docs | Repair email approval reminders misreported as failed using the existing reviewed internal handoff. No email dispatch, recipient changes or Audit policy changes. | Active 2026-12-01 |
+
 
 
 
