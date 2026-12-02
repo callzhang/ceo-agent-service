@@ -25,7 +25,7 @@ from app.agent_contracts import (
 )
 from app.agent_reported_error import agent_error_payload
 from app.agent_result import ResultParseError, parse_typed_agent_result
-from app.consumer_purpose import AUTHENTICATION_HANDOFF, ConsumerPurposeOutput, _purpose_schema
+from app.consumer_purpose import OPERATOR_HANDOFF_ACTIONS, ConsumerPurposeOutput, _purpose_schema
 
 
 class _WireBase(BaseModel):
@@ -72,7 +72,7 @@ class _ConsumerWire(_ConsumerWireBase, ConsumerPurposeOutput):
 
     @property
     def outcome(self):
-        if self.action == AUTHENTICATION_HANDOFF:
+        if self.action in OPERATOR_HANDOFF_ACTIONS:
             return "no_action"
         if self.action in {"retry", "needs_human", "no_action", "failed"}:
             return self.action
@@ -111,12 +111,13 @@ class ConsumerAgentWireResult(RootModel[_ConsumerWire]):
             properties = branch["properties"]
             outcome = properties.pop("outcome")
             properties.pop("proposal", None)
+            available_actions = wire["properties"]["action"]["enum"]
             if outcome.get("const") == "proposal":
-                outcome = {"enum": [name for name in wire["properties"]["action"]["enum"]
-                    if name not in {"retry", "no_action", "failed", "needs_human", AUTHENTICATION_HANDOFF}]}
-            elif ("no_action" in outcome.get("enum", ())
-                  and AUTHENTICATION_HANDOFF in wire["properties"]["action"]["enum"]):
-                outcome = {"enum": [*outcome["enum"], AUTHENTICATION_HANDOFF]}
+                terminal_actions = {"retry", "no_action", "failed", "needs_human", *OPERATOR_HANDOFF_ACTIONS}
+                outcome = {"enum": [name for name in available_actions if name not in terminal_actions]}
+            elif "no_action" in outcome.get("enum", ()):
+                handoffs = [name for name in OPERATOR_HANDOFF_ACTIONS if name in available_actions]
+                outcome = {"enum": [*outcome["enum"], *handoffs]}
             properties["action"] = outcome
         wire["allOf"].append({"oneOf": branches})
         wire["allOf"].append({

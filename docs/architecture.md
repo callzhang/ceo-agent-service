@@ -2170,6 +2170,8 @@ Claude attempt start/end coordinates use the native Claude JSONL line counter, i
 
 Consumer 的业务核心输出统一为 `action/reason/target/payload/evidence_refs`；`evidence_refs` 对每个结果都是必填字段，无可用引用时返回空数组，权限重试必须列出验证访问请求的引用，评分、阶段绑定和长期记忆保留为元数据。服务在推理前选择 purpose，生成动作集合及严格的 target/payload 分支；普通 purpose 支持 typed plan、reply/react 等动作，OA purpose 支持同意、退回、加签、评论和按附件请求读取权限。所有新 Consumer 输出均禁止提出 OA 驳回，包含多动作计划和人工处理选项。发现有需要驳回的实质依据时，保留当前待办并按 OA Skill 交本人决定。`return` 明确映射到真实 OA `revert_task`。自然语言 reason 不用于分流。多动作 plan 保留既有完整提案结构。每个新 proposal action 必须使用 system-action contract 表中的已注册 capability/operation pair；typed-result parser 在送交 Audit 前拒绝未注册 pair，交由现有的同会话结果修正处理。该校验不改变 Audit 判断或外部动作授权。新输出先规范化为现有 ConsumerAgentResult，再绑定来源、计算摘要并交 Audit；历史候选保持原样。Consumer 的 purpose 输出另存于候选中，以保留动作来源和回执关联。
 
+普通钉钉任务确认原邮件仍待本人审批或回复、且当前任务不能回复原邮件时，可用 `handoff_email_approval` 经现有审核流程生成控制台「待本人处理」。待办绑定原钉钉触发消息，原邮件作为判断证据。会话与邮件仍各自保留原业务状态。
+
 Purpose 等待在业务动作成功完成或经审核 no_action 后关闭活动调度；原次数和期限保留，显式重新等待同一回执也不清零。恢复旧候选时省略不存在的 purpose_output 元数据，保持原候选字节及摘要。字段、动作表、JSON 示例和计数边界见 [Consumer purpose 输出与权限重试](consumer-purpose-output.md)；发布证据见 [验证记录](archive/records/consumer-purpose-actions-validation.md)。
 
 ## Dashboard console (2026-10-20)

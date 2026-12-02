@@ -187,11 +187,12 @@ def test_action_schema_reuses_fixed_models_without_sharing_mutable_output(monkey
     assert builds == [CurrentContent]
 
 
-def test_dingtalk_authentication_handoff_has_no_outbound_plan():
+@pytest.mark.parametrize("action", ["handoff_authentication", "handoff_email_approval"])
+def test_dingtalk_operator_handoff_has_no_outbound_plan(action):
     from app.agent_wire_contracts import consumer_wire_model
 
     request = {
-        'action': 'handoff_authentication',
+        'action': action,
         'reason': 'The account holder needs to handle a sign-in request personally.',
         'target': {'conversation_id': 'conversation', 'message_id': 'original-message'},
         'payload': {},
@@ -205,7 +206,7 @@ def test_dingtalk_authentication_handoff_has_no_outbound_plan():
     assert result.outcome.value == 'no_action'
     assert result.proposal is None
     assert not result.decision_options
-    assert result.purpose_output['action'] == 'handoff_authentication'
+    assert result.purpose_output['action'] == action
     assert not list(Draft202012Validator(wire.model_json_schema()).iter_errors(request))
     with pytest.raises(ValidationError):
         wire.model_validate({**request, 'payload': {'content': 'Reply to the group'}})
