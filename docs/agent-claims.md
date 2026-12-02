@@ -56,8 +56,6 @@ reverts committed work they did not author.
 
 ## Current claims
 
-| codex-email-approval-rerun-18621 | Native Consumer schema snapshot; generic DingTalk producer replay Skill refresh in app/audit_web.py; focused native/replay tests and docs | Ensure repaired runtime contract and current selected Skill reach the live replay. Preserve original trigger, prompt and execution history. | Active 2026-12-01 |
-
 
 
 

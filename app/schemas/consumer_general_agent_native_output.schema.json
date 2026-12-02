@@ -486,6 +486,128 @@
             "action": {
               "type": "string",
               "enum": [
+                "handoff_authentication"
+              ]
+            },
+            "target": {
+              "additionalProperties": false,
+              "properties": {
+                "conversation_id": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "message_id": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "conversation_id",
+                "message_id"
+              ],
+              "type": "object"
+            },
+            "payload": {
+              "additionalProperties": false,
+              "properties": {},
+              "type": "object",
+              "required": []
+            },
+            "decision_options": {
+              "items": {
+                "$ref": "#/$defs/DecisionOption"
+              },
+              "maxItems": 0,
+              "type": "array"
+            },
+            "requested_input": {
+              "type": "null"
+            },
+            "needs_human_reason": {
+              "type": "null"
+            },
+            "decision_basis": {
+              "type": "null"
+            }
+          },
+          "required": [
+            "action",
+            "target",
+            "payload",
+            "decision_options",
+            "requested_input",
+            "needs_human_reason",
+            "decision_basis"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "handoff_email_approval"
+              ]
+            },
+            "target": {
+              "additionalProperties": false,
+              "properties": {
+                "conversation_id": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "message_id": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "conversation_id",
+                "message_id"
+              ],
+              "type": "object"
+            },
+            "payload": {
+              "additionalProperties": false,
+              "properties": {},
+              "type": "object",
+              "required": []
+            },
+            "decision_options": {
+              "items": {
+                "$ref": "#/$defs/DecisionOption"
+              },
+              "maxItems": 0,
+              "type": "array"
+            },
+            "requested_input": {
+              "type": "null"
+            },
+            "needs_human_reason": {
+              "type": "null"
+            },
+            "decision_basis": {
+              "type": "null"
+            }
+          },
+          "required": [
+            "action",
+            "target",
+            "payload",
+            "decision_options",
+            "requested_input",
+            "needs_human_reason",
+            "decision_basis"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
                 "request_access"
               ]
             },
@@ -927,7 +1049,7 @@
           "description": "Lossless JSON object encoded as key/value entries."
         },
         "effect": {
-          "description": "external when performing this action changes something outside the service and a provider must accept it; none when it changes nothing -- a verification, or a state already in place. An action that carries a message body is always external.",
+          "description": "Use external for an action that changes provider state, including sending a message. Use none for verification and local actions such as preparing a WeChat reply draft.",
           "enum": [
             "external",
             "none"
@@ -969,6 +1091,8 @@
             "needs_human",
             "reply",
             "react",
+            "handoff_authentication",
+            "handoff_email_approval",
             "request_access",
             "request_oa_review"
           ]

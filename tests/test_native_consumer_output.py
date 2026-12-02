@@ -188,6 +188,19 @@ def test_committed_native_schema_matches_current_wire_contract(purpose):
     )
 
 
+def test_installed_native_schema_accepts_email_approval_handoff_without_outbound_effect():
+    action = "handoff_email_approval"
+    native = _consumer(action, target={"conversation_id": "group", "message_id": "original"})
+    native["evidence_refs"] = ["message:original", "mail:owner@example.com:email-id"]
+
+    schema = json.loads(native_output_schema_path().read_text())
+    assert Draft202012Validator(schema).is_valid(native)
+    result = parse_native_result(_event(native), "consumer", parser=_parse_consumer_result)
+    assert result.outcome.value == "no_action"
+    assert result.purpose_output["action"] == action
+    assert result.proposal is None
+
+
 @pytest.mark.parametrize("purpose", ["general", "oa"])
 def test_native_non_human_schema_rejects_decision_basis(purpose):
     from tests.test_agent_contracts import _decision_basis

@@ -232,6 +232,8 @@ pending -> processing -> done
 
 钉钉催办明确要求本人审阅并回复已核实的原邮件，邮件尚未处理且当前任务没有邮件回复能力时，Consumer 使用 `handoff_email_approval`，引用原触发消息和原邮件。沿用现有的审核后内部交接，Attention 和 Attempt 详情显示「待本人处理」。它无外发计划，也没有审批回执。原邮件已经回复时用普通 `no_action`，真实读取失败继续保留各自的错误。
 
+对于钉钉消息生产或补查生成的任务，手动重跑时，新执行代按原生产任务当前绑定的 Skill 重新冻结快照。原始钉钉消息、来源调度记录和原提示词继续保留。原生 Consumer 使用与结构化动作定义一致的已提交 JSON Schema。
+
 ### 失败与人工决策通知
 
 钉钉常规消息轮询和补查按触发消息携带的原生会话 ID 与消息 ID 创建同一 Reply Task。历史别名重复可用 `POST /api/console/history/tasks/{task_id}/reconcile-dingtalk-duplicate`，绑定明确的 `successor_task_id`。要求旧任务无自身执行证据、两条输入的原生触发一致、当前账号能精确读回原消息，以及后续同一候选通过独立 Audit 并有同一 provider 任务当前送达回执。落盘前重查两条任务和回执，在事务内保存对账证据并结清旧任务。原失败 Attempt 保留，入口只读钉钉，不调度发送。对账同时绑定旧任务执行代次和最新 Consumer/Audit Run。启动投影保留同一旧 Run 已核验的结案，仍按新 Run 或新执行代次记录其失败。

@@ -57,6 +57,45 @@ def test_scheduled_manual_rerun_refreshes_only_the_selected_skill_snapshot(tmp_p
     assert original.to_execution_json() == original_json
 
 
+def test_dingtalk_producer_rerun_refreshes_only_the_frozen_skill_context(tmp_path):
+    from types import SimpleNamespace
+    from app.audit_web import refresh_dingtalk_producer_rerun_skills
+
+    store, run, options = scheduled_fixture(tmp_path)
+    producer = replace(run, snapshot=replace(run.snapshot, command="produce-once"),
+                       dispatch_status="dispatched", execution_kind="service_command",
+                       execution_id="produce-once")
+    original = ScheduledAgentContextBuilder(options).build_consumer_context(producer)
+    original_payload = {
+        "open_message_id": "message-1",
+        "raw_payload": {"scheduled_consumer": original.to_payload(), "other": "unchanged"},
+    }
+    original_json = json.dumps(original_payload)
+    newer_revision = replace(options.managed, id=options.managed.id + 1, content="current triage rules")
+    options.managed = newer_revision
+    current_task = replace(
+        store.get_scheduled_task(run.snapshot.task_id),
+        command="produce-once",
+        prompt="new producer prompt unrelated to the original request",
+        skill_refs=(replace(run.snapshot.skill_refs[0], managed_revision_id=newer_revision.id),
+                    *run.snapshot.skill_refs[1:]),
+    )
+    saved = SimpleNamespace(
+        get_scheduled_task=lambda _: current_task, get_scheduled_task_run=lambda _: producer,
+    )
+
+    refreshed = json.loads(refresh_dingtalk_producer_rerun_skills(
+        original_json, store=saved, skill_options_factory=lambda: options,
+    ))
+    updated = refreshed["raw_payload"].pop("scheduled_consumer")
+    assert updated["prompt"] == original.prompt
+    assert updated["scheduled_task_id"] == original.scheduled_task_id
+    assert updated["scheduled_task_run_id"] == original.scheduled_task_run_id
+    assert "current triage rules" in updated["skill_materials"][0]["content"]
+    assert refreshed == {"open_message_id": "message-1", "raw_payload": {"other": "unchanged"}}
+    assert "current triage rules" not in original_json
+
+
 def test_manual_scheduled_rerun_budget_is_per_exact_input_revision(tmp_path):
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     source = {

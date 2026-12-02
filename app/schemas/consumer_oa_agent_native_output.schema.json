@@ -1016,7 +1016,7 @@
           "description": "Lossless JSON object encoded as key/value entries."
         },
         "effect": {
-          "description": "external when performing this action changes something outside the service and a provider must accept it; none when it changes nothing -- a verification, or a state already in place. An action that carries a message body is always external.",
+          "description": "Use external for an action that changes provider state, including sending a message. Use none for verification and local actions such as preparing a WeChat reply draft.",
           "enum": [
             "external",
             "none"

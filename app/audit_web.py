@@ -9238,6 +9238,16 @@ def handle_rerun_attempt_post(
                 "Rerun unavailable",
                 "<p>OA Skill snapshot could not be refreshed; rerun was not queued.</p>",
             )
+    elif channel == "dingtalk":
+        try:
+            refreshed_trigger_json = refresh_dingtalk_producer_rerun_skills(
+                trigger_message_json, store=store, skill_options_factory=skill_options_factory,
+            )
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return 409, {}, render_page(
+                "Rerun unavailable",
+                "<p>DingTalk producer Skill snapshot could not be refreshed; rerun was not queued.</p>",
+            )
     elif channel == "scheduled":
         if skill_options_factory is None or existing_task is None:
             return 409, {}, render_page(
@@ -9259,7 +9269,10 @@ def handle_rerun_attempt_post(
                 )
     try:
         force_rotation = False
-        if attempt.oa_process_instance_id or channel == "scheduled":
+        if channel == "dingtalk" and not attempt.oa_process_instance_id:
+            force_rotation = refreshed_trigger_json != trigger_message_json
+            trigger_message_json = refreshed_trigger_json
+        elif attempt.oa_process_instance_id or channel == "scheduled":
             prior_payload = json.loads(existing_task.trigger_message_json)
             refreshed_payload = json.loads(trigger_message_json)
             force_rotation = json.dumps(
@@ -9391,6 +9404,59 @@ def _restore_compacted_oa_pending_trigger(
         },
     )
     return trigger.model_dump_json()
+
+
+def refresh_dingtalk_producer_rerun_skills(
+    trigger_message_json: str,
+    *,
+    store: AutoReplyStore,
+    skill_options_factory: Callable[[], object] | None,
+) -> str:
+    """Keep the original occurrence and prompt while refreshing its selected Skills."""
+    from dataclasses import replace
+
+    from app.agent_cron.commands import (
+        SERVICE_COMMAND_CONSUMER_CONTEXT_KEY,
+        SERVICE_COMMAND_EXECUTION_KIND,
+        ServiceCommandConsumerContext,
+    )
+    from app.agent_cron.context import ScheduledAgentContextBuilder
+
+    payload = json.loads(trigger_message_json)
+    raw_payload = payload.get("raw_payload")
+    if not isinstance(raw_payload, dict) or SERVICE_COMMAND_CONSUMER_CONTEXT_KEY not in raw_payload:
+        return trigger_message_json
+    prior = ServiceCommandConsumerContext.from_payload(
+        raw_payload[SERVICE_COMMAND_CONSUMER_CONTEXT_KEY]
+    )
+    if prior is None:
+        raise ValueError("DingTalk producer Skill snapshot is invalid")
+    if prior.skill_protocol_source != "generated_discovery":
+        return trigger_message_json
+    task = store.get_scheduled_task(prior.scheduled_task_id)
+    if task is not None and task.command not in {"produce-once", "recover-recent-messages"}:
+        return trigger_message_json
+    run = store.get_scheduled_task_run(prior.scheduled_task_run_id)
+    if (
+        run is None or task is None or skill_options_factory is None
+        or run.snapshot.task_id != task.id
+        or run.dispatch_status != "dispatched"
+        or run.execution_kind != SERVICE_COMMAND_EXECUTION_KIND
+        or run.execution_id != task.command
+        or run.snapshot.command != task.command
+    ):
+        raise ValueError("DingTalk producer occurrence is unavailable")
+    refreshed_run = replace(run, snapshot=replace(
+        run.snapshot, prompt=prior.prompt, skill_refs=task.skill_refs,
+    ))
+    refreshed = ScheduledAgentContextBuilder(skill_options_factory()).build_consumer_context(refreshed_run)
+    if refreshed is None:
+        raise ValueError("DingTalk producer has no Consumer context")
+    updated = refreshed.to_payload()
+    if updated == raw_payload[SERVICE_COMMAND_CONSUMER_CONTEXT_KEY]:
+        return trigger_message_json
+    raw_payload[SERVICE_COMMAND_CONSUMER_CONTEXT_KEY] = updated
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
 
 def refresh_oa_rerun_skill_snapshot(
