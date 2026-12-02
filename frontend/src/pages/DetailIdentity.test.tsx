@@ -117,12 +117,18 @@ it.each(["resolve", "reject"] as const)("project isolates CRM input and late %s 
 it.each(["action", "feedback"])("attempt isolates a pending $0 result and draft from another Attempt", async (operation) => {
   const c = cases[4];
   const pending = deferred();
-  api.attempt.mockImplementation((id: string) => Promise.resolve(response(c, id)));
+  api.attempt.mockImplementation((id: string) => {
+    const item = attempt(id);
+    return Promise.resolve({ item: { ...item, actions: { ...item.actions, can_rerun: true, rerun_url: `/api/console/history/${id}/rerun`, rerun_label: "重新处理", rerun_confirmation: "确认重新处理？", terminal: false } }, meta: { snapshot_at: "now" } });
+  });
   api.command.mockReturnValue(pending.promise);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
   renderCase(c);
   await screen.findByText(marker("1"));
   fireEvent.change(screen.getByLabelText("内部反馈意见"), { target: { value: "旧记录未保存草稿" } });
-  fireEvent.click(screen.getByRole("button", { name: operation === "action" ? "查看微信消息" : "保存反馈" }));
+  fireEvent.click(screen.getByRole("button", { name: operation === "action" ? "重新处理" : "保存反馈" }));
+  expect(api.command).toHaveBeenCalledWith(`/api/console/history/1/${operation === "action" ? "rerun" : "feedback"}`, ...(operation === "feedback" ? [expect.any(Object)] : []));
+  confirm.mockRestore();
   fireEvent.click(screen.getByRole("link", { name: "切换详情" }));
   await screen.findByText(marker("2"));
   expect(screen.getByLabelText("内部反馈意见")).toHaveValue("反馈 2");
