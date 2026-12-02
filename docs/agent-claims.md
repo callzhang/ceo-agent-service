@@ -603,3 +603,4 @@ reverts committed work they did not author.
 
 
 
+| codex-goal-native-handoff-18621 | app/schemas/consumer_*_agent_native_output.schema.json; tests/test_native_consumer_output.py handoff cases; docs/runtime-mechanism.md native schema paragraph | Extend existing PR #403 to publish the already-deployed email approval handoff in the exact native CLI schema; retain existing authentication scope, no delivery or audit policy change. | Active, 2026-12-02 UTC |
