@@ -590,9 +590,7 @@ OA 判断以当前节点的实际表单为边界：不存在于当前表单的�
 
 - 待办列表读取或 Skill 绑定失败时，任务历史显示失败及原因；只在实际扫描结束后报告入队数。
 - **`dws oa approval list-pending` 的行在 `result.values`。** cursor 里 `seen_process_instance_ids` 为空表示**解析失败**，不是"没有待办"。
-- **待办查询窗口按钉钉时区解释。** 扫描器所在主机的本地日期可能与钉钉日期不同；DWS 对
-  `--start/--end` 的筛选按日历日期执行。服务先把窗口边界转换到 `Asia/Shanghai` 再调用，避免
-  本地深夜创建、钉钉已进入次日的审批被 `end` 日期排除。窗口长度、分页和后续当前用户 task 校验不变。
+- **按实时待办发现审批。** 默认查询省略发起日期条件，较早发起、刚流转到当前用户的审批同样进入核对。显式指定发起日期范围时，DWS 的日历日期筛选按 `Asia/Shanghai` 解释。发现后仍逐条校验钉钉当前用户及待办节点。
 - **本人的评论不是决策。** `ADD_REMARK` / `COMMENT`
   不终结指纹计算。
 - **每条审批一个会话，且每次扫描都从干净会话开始。** 会话按 conversation id 复用，入队时清空该 conversation 的全部路线会话（`clear_conversation_runtime_sessions`）。

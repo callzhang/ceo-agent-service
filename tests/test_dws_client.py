@@ -2303,6 +2303,8 @@ def test_list_pending_oa_approvals_default_page_size_is_dingtalk_maximum():
     command = DwsClient(dws_bin="dws").build_list_pending_oa_approvals_command()
 
     assert command[command.index("--limit") + 1] == "20"
+    assert "--start" not in command
+    assert "--end" not in command
 
 
 def test_list_pending_oa_approvals_command_and_parser():

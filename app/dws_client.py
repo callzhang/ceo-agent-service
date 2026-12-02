@@ -1033,28 +1033,13 @@ class DwsClient:
         start: str | None = None,
         end: str | None = None,
     ) -> list[str]:
-        if start is None or end is None:
-            now = datetime.now(tz=DINGTALK_MESSAGE_TIME_ZONE)
-            start = (now - timedelta(days=7)).isoformat(timespec="seconds")
-            end = now.isoformat(timespec="seconds")
-        start = _oa_pending_bound_in_dingtalk_timezone(start)
-        end = _oa_pending_bound_in_dingtalk_timezone(end)
-        return [
-            self.dws_bin,
-            "oa",
-            "approval",
-            "list-pending",
-            "--start",
-            start,
-            "--end",
-            end,
-            "--page",
-            str(page),
-            "--limit",
-            str(size),
-            "--format",
-            "json",
-        ]
+        command = [self.dws_bin, "oa", "approval", "list-pending"]
+        if start is not None:
+            command.extend(["--start", _oa_pending_bound_in_dingtalk_timezone(start)])
+        if end is not None:
+            command.extend(["--end", _oa_pending_bound_in_dingtalk_timezone(end)])
+        command.extend(["--page", str(page), "--limit", str(size), "--format", "json"])
+        return command
 
     def build_read_oa_approval_detail_command(self, process_instance_id: str) -> list[str]:
         return [

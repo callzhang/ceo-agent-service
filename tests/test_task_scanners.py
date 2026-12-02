@@ -982,14 +982,7 @@ def test_scan_pending_oa_approvals_enqueues_daily_review_task(tmp_path):
 
     assert queued == 1
     # DingTalk rejects list-pending pages above 20 items (400002 参数错误).
-    assert dws.pages == [
-        (
-            1,
-            20,
-            "2025-07-27T09:30:00+08:00",
-            "2026-07-27T09:30:00+08:00",
-        )
-    ]
+    assert dws.pages == [(1, 20, None, None)]
     assert dws.task_reads == ["proc-1"]
     task = store.claim_reply_tasks(limit=1)[0]
     unchanged_skill_scan = int(
@@ -1759,6 +1752,8 @@ def test_scan_pending_oa_approvals_covers_an_old_process_that_reaches_me_now(tmp
 
         def list_pending_oa_approvals(self, *, page, size, start, end):
             self.pages.append((page, size, start, end))
+            if start is not None or end is not None:
+                return []  # Provider excludes this older process from date-filtered requests.
             return [
                 DwsOaApprovalCandidate(
                     process_instance_id="old-proc",
@@ -1797,7 +1792,7 @@ def test_scan_pending_oa_approvals_covers_an_old_process_that_reaches_me_now(tmp
         now=datetime.fromisoformat("2026-07-31T19:00:00+08:00"),
     ) == 1
 
-    assert dws.pages[0][2] == "2025-07-31T19:00:00+08:00"
+    assert dws.pages == [(1, 20, None, None)]
 
 
 def test_scan_pending_oa_approvals_requeues_when_a_new_remark_arrives(tmp_path):

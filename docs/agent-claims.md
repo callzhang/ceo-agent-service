@@ -56,8 +56,6 @@ reverts committed work they did not author.
 
 ## Current claims
 
-| codex-oa-pending-live-20261202 | app/task_scanners.py pending query; app/dws_client.py pending list command; CLI scan lookback default; focused scanner and DWS regressions, README and runtime docs | Discover every live pending OA node by default independently of the form creation date. Preserve explicit date-filter queries, principal binding and deduplication. | Active 2026-12-02 |
-
 
 
 

@@ -448,7 +448,7 @@ def scan_pending_oa_approvals(
     dws,
     *,
     now: datetime | None = None,
-    lookback_days: int = 365,
+    lookback_days: int | None = None,
     page_size: int = OA_PENDING_PAGE_SIZE_MAX,
     max_pages: int = 10,
     max_new_items: int | None = None,
@@ -491,10 +491,10 @@ def scan_pending_oa_approvals(
     scan_time = _scan_now(now)
     scan_date = scan_time.date().isoformat()
     scan_timestamp = scan_time.strftime("%Y-%m-%d %H:%M:%S")
-    window_start = (scan_time - timedelta(days=lookback_days)).isoformat(
-        timespec="seconds"
-    )
-    window_end = scan_time.isoformat(timespec="seconds")
+    window_start = window_end = None
+    if lookback_days is not None:
+        window_start = (scan_time - timedelta(days=lookback_days)).isoformat(timespec="seconds")
+        window_end = scan_time.isoformat(timespec="seconds")
     approvals = []
     pending_scan_complete = False
     try:

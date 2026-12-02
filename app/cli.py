@@ -237,7 +237,7 @@ class WorkerSettings(BaseModel):
     codex_idle_timeout_seconds: PositiveInt = 900
     task_codex_timeout_seconds: PositiveInt = 1200
     task_codex_idle_timeout_seconds: PositiveInt = 900
-    oa_pending_scan_lookback_days: PositiveInt = 365
+    oa_pending_scan_lookback_days: PositiveInt | None = None
     consumer_workers: PositiveInt = 2
     max_batches: NonNegativeInt | None = None
     repository_upgrade_enabled: bool = repository_upgrade_enabled()
@@ -439,13 +439,8 @@ def build_parser() -> argparse.ArgumentParser:
         subparser.add_argument(
             "--oa-pending-scan-lookback-days",
             type=_positive_int,
-            default=_positive_int(
-                os.getenv(
-                    "CEO_OA_PENDING_SCAN_LOOKBACK_DAYS",
-                    str(defaults.oa_pending_scan_lookback_days),
-                )
-            ),
-            help="days of DingTalk OA pending approvals to query on each scan",
+            default=os.getenv("CEO_OA_PENDING_SCAN_LOOKBACK_DAYS") or None,
+            help="optional process creation date filter for pending OA scans",
         )
         subparser.add_argument(
             "--dws-transient-retry-attempts",

@@ -501,8 +501,7 @@ Task Agent 与完成检查共用 `task-agent:work-tracking:v1` 会话范围，�
   写入 `CEO_WORKSPACE/OKR档案/<period>/company_okr_<period>_raw.json` 和
   `CEO_WORKSPACE/OKR档案/latest_company_okr_index.md`。task agent 会把 latest index 作为公司目标参照，
   用于判断事项是否和 OKR/KR、关键项目或管理风险有关；该索引不是 TODO 完成证据。
-- 钉钉 OA 待审批扫描由定时任务“处理新的钉钉 OA 审批”（默认每小时）触发，启停和频率在“定时任务”页面调整；每次扫描查询最近
-  `CEO_OA_PENDING_SCAN_LOOKBACK_DAYS` 天的待审批，默认 365 天。扫描只会在审批详情中
+- 钉钉 OA 待审批扫描由定时任务“处理新的钉钉 OA 审批”（默认每小时）触发，启停和频率在“定时任务”页面调整。默认查询钉钉当前待办，覆盖更早发起、刚流转到当前用户的审批。显式设置 `CEO_OA_PENDING_SCAN_LOOKBACK_DAYS` 时才按发起日期缩小范围。扫描只会在审批详情中
   确认当前登录用户存在 RUNNING 审批节点时入队，避免猜测 task id；同一审批仅在首次到达
   当前用户、任务 ID 变化或申请方产生新的审批操作/留言时再次入队；服务自身写入的审批
   评论不会触发同一审批单的重复审阅。该扫描器独立运行，不会被
