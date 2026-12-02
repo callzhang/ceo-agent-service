@@ -7694,6 +7694,7 @@ def test_run_service_keeps_terminal_user_rejected_wechat_delivery(tmp_path, monk
         "failed",
         error="user_rejected",
     )
+    before = store.get_wechat_delivery_by_id(delivery_id)
     calls = []
 
     class FakeThread:
@@ -7718,7 +7719,8 @@ def test_run_service_keeps_terminal_user_rejected_wechat_delivery(tmp_path, monk
     )
 
     delivery = store.get_wechat_delivery_by_id(delivery_id)
-    assert delivery.status == "skipped"
+    assert delivery == before
+    assert delivery.status == "failed"
     assert delivery.error == "user_rejected"
     assert calls[-1] == ("wait",)
 

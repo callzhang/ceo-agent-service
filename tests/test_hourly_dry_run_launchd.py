@@ -146,11 +146,11 @@ def test_main_launch_agent_runs_single_keepalive_supervisor():
     assert "CEO_CONDA_PREFIX" not in env
     assert "${HOME:?HOME must be set}/Services/ceo-agent-service" in command[2]
     assert env["PYTHONDONTWRITEBYTECODE"] == "1"
-    # The production launchd job must preserve the explicitly enabled WeChat
-    # channel. The app-level defaults remain disabled for safety in other runs.
+    # Read personal WeChat messages, but leave delivery to the audited manual
+    # draft workflow; the launch job must not enable the old automatic sender.
     assert env["CEO_WECHAT_READER_ENABLED"] == "1"
-    assert env["CEO_WECHAT_SENDER_ENABLED"] == "1"
-    assert env["CEO_WECHAT_SEND_MODE"] == "auto"
+    assert "CEO_WECHAT_SENDER_ENABLED" not in env
+    assert "CEO_WECHAT_SEND_MODE" not in env
     assert "HOME" not in env
     assert "CODEX_HOME" not in env
     assert "DWS_DISABLE_KEYCHAIN" not in env

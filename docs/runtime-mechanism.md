@@ -228,7 +228,7 @@ pending -> processing -> done
 - `needs_human`：当前完整 Consumer 规则问题已通过 Audit，只等待对适用于这一类任务的 2–4 个规则选项作出反馈。选项必须标记 `applies_to=task_class`，不能要求 Derek 决定当前具体事项；当前事实问题应由 Agent 通过普通、安全的 proposal 处理。历史问题和未经审核的 Consumer 输出不能作为当前人工待办。分数是结果分类的硬门槛：信息完整度低于 0.5 时先 ask-back；否则只有高风险且置信度低于 0.5，或规则覆盖低于 0.5，才可能进入 `needs_human`。
 - `failed`：执行、依赖、解析、状态转换或外部系统最终失败；必须保留失败原因和阶段。
 
-钉钉原消息若要求代读、转发或使用他人的一次性登录验证码，Consumer 可提交 `handoff_authentication`，附同一触发会话和消息的证据。独立 Audit 批准后，服务以无外发动作结案，并在 Attention 显示「待本人处理」。投影仅取当前执行代的最新结果，已有发送回执的历史消息不会重新挂起。仅提及验证码、普通报销和账号权限咨询继续按原消息分流处理。
+钉钉原消息若要求代读、转发或使用他人的一次性登录验证码，Consumer 可提交 `handoff_authentication`，附同一触发会话和消息的证据。通用 Consumer 的原生输出 schema 包含此动作，并与当前 wire contract 保持一致；变更 wire contract 时需同步生成并验证已提交的原生 schema。独立 Audit 批准后，服务以无外发动作结案，并在 Attention 显示「待本人处理」。投影仅取当前执行代的最新结果，已有发送回执的历史消息不会重新挂起。仅提及验证码、普通报销和账号权限咨询继续按原消息分流处理。
 
 钉钉催办明确要求本人审阅并回复已核实的原邮件，邮件尚未处理且当前任务没有邮件回复能力时，Consumer 使用 `handoff_email_approval`，引用原触发消息和原邮件。沿用现有的审核后内部交接，Attention 和 Attempt 详情显示「待本人处理」。它无外发计划，也没有审批回执。原邮件已经回复时用普通 `no_action`，真实读取失败继续保留各自的错误。
 
@@ -2103,6 +2103,8 @@ Meeting Codex Developer 指令只保留任务特有的 DWS 群与身份只读取
 正式部署的停止完成条件（2026-10-14）：在 bootout 前读取本次 launchd 服务的 supervisor 及其直接服务子进程 PID；停止等待同时要求标签已卸载和这些已知进程已退出，再进入备份、代码切换和数据库发布。沿用现有停止超时，不扫描或清理无关 CLI，也不增加审批步骤。
 
 ## Complete inline schema formatting
+
+通用 Consumer 实际提交给原生 CLI 的固定 JSON Schema 与当前结果合同同步声明`handoff_authentication` 和 `handoff_email_approval`。两者都绑定原会话和消息，其载荷为空，由独立 Audit 核准后显示内部待办。回归读取实际提交的文件，验证两种结果可解析为无外发动作，并校验通用和 OA 文件与各自结果合同一致。
 
 Claude Consumer additionally passes a compatible `ConsumerAgentWireResult` schema
 inline through native CLI `--json-schema`. This projection retains the field

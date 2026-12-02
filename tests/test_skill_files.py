@@ -221,7 +221,8 @@ def test_sync_installs_the_real_wechat_package_with_its_scripts(tmp_path: Path):
         "ceo-wechat", source_path=repository / "SKILL.md", target_root=runtime_root
     )
 
-    for relative in ("SKILL.md", "capability.json", "scripts/reader.py", "scripts/sender.py"):
+    for relative in ("SKILL.md", "capability.json", "scripts/reader.py"):
         assert (runtime_root / "ceo-wechat" / relative).read_bytes() == (
             repository / relative
         ).read_bytes()
+    assert not (runtime_root / "ceo-wechat" / "scripts" / "sender.py").exists()
