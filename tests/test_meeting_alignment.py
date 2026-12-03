@@ -4384,3 +4384,49 @@ def test_sensitive_summary_never_enters_calendar_description(tmp_path, monkeypat
     else:
         assert len(dws.send_calls) == (1 if mode == "merged" else 2)
         assert any(ordinary in str(call) for call in dws.calendar_update_calls)
+
+
+@pytest.mark.parametrize("has_outbound_history", [False, True])
+def test_send_target_rejection_requeues_only_before_any_outbound_history(
+    tmp_path, monkeypatch, has_outbound_history,
+):
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    dws = ConsumerDws()
+    job_id = seed_consumer_job(store, dws)
+    decision = consumer_send_decision()
+    store.update_meeting_alignment_job(
+        job_id, status="ready_to_send", decision_json=audited_decision_json(decision),
+        final_message=decision.final_message,
+    )
+
+    def reject_before_dispatch(*args, **kwargs):
+        raise meeting_alignment.MeetingPreDispatchTargetError(
+            "ordinary_follow_up_messages[0].target: recipient no longer matches"
+        )
+
+    monkeypatch.setattr(meeting_alignment, "deliver_meeting_alignment", reject_before_dispatch)
+    if has_outbound_history:
+        delivery_key = store.get_meeting_delivery_key(job_id)
+        store.prepare_outbound_postfix(
+            "dingtalk", f"{delivery_key}:target:ordinary-follow-up:recipient",
+            "Existing prepared message", "Existing source",
+        )
+    consume_meeting_alignment_jobs(
+        store, dws, FakeMeetingRunner(decision), now=NOW, limit=1,
+    )
+    job = store.get_meeting_alignment_job(job_id)
+    assert job.status == ("failed" if has_outbound_history else "retry")
+    assert json.loads(job.error) == {
+        "kind": "meeting_target" if has_outbound_history else "meeting_target_revision",
+        "message": "ordinary_follow_up_messages[0].target: recipient no longer matches",
+    }
+    assert dws.send_calls == []
+    if not has_outbound_history:
+        runner = FakeMeetingRunner(decision)
+        consume_meeting_alignment_jobs(
+            store, dws, runner, now=NOW + timedelta(minutes=10), limit=1, deliver=False,
+        )
+        assert "ordinary_follow_up_messages[0].target: recipient no longer matches" in runner.prompts[0]
+        assert "校验约束优先于与它冲突的历史审核意见" in runner.prompts[0]
+        assert runner.audit_run_id
+        assert store.get_meeting_alignment_job(job_id).status == "ready_to_send"

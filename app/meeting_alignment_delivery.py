@@ -28,6 +28,10 @@ class MeetingDeliveryError(RuntimeError):
     """The delivery target contradicts the authoritative meeting source."""
 
 
+class MeetingPreDispatchTargetError(MeetingDeliveryError):
+    """A recipient was rejected before this call prepared or dispatched any delivery."""
+
+
 class MeetingDirectDeliveryResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -182,14 +186,18 @@ def deliver_meeting_alignment(
             )
             for item in private_messages
         }
-        ordinary_recipients = {
-            item.target.direct_user_id: meeting_ordinary_followup_recipient(
-                source, item, target, dws
-            )
-            for item in ordinary_followups
-        }
     except ValueError as exc:
-        raise MeetingDeliveryError(str(exc)) from exc
+        raise MeetingPreDispatchTargetError(f"sensitive_private_messages: {exc}") from exc
+    ordinary_recipients = {}
+    for index, item in enumerate(ordinary_followups):
+        try:
+            ordinary_recipients[item.target.direct_user_id] = (
+                meeting_ordinary_followup_recipient(source, item, target, dws)
+            )
+        except ValueError as exc:
+            raise MeetingPreDispatchTargetError(
+                f"ordinary_follow_up_messages[{index}].target: {exc}"
+            ) from exc
     for private_message in private_messages:
         if not private_message.recipient_evidence or any(
             not evidence.strip() for evidence in private_message.recipient_evidence
@@ -304,7 +312,9 @@ def deliver_meeting_alignment(
             or direct_user_id == principal_id
             or direct_open_dingtalk_id in principal_open_ids
         ):
-            raise MeetingDeliveryError("private target must not be the principal or a verified alias")
+            raise MeetingPreDispatchTargetError(
+                "target: private target must not be the principal or a verified alias"
+            )
 
     resolved_mentions, unresolved_names = _resolve_mentions(
         decision.mention_names,

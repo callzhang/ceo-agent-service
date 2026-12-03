@@ -47,6 +47,7 @@ from app.meeting_alignment_agent import (
 from app.meeting_alignment_delivery import (
     MeetingDeliveryError,
     MeetingDeliveryResult,
+    MeetingPreDispatchTargetError,
     MeetingDeliveryRetry,
     deliver_meeting_alignment,
     meeting_delivery_conversation_id,
@@ -1398,6 +1399,14 @@ def _analyze_meeting_job(
     audit_feedback, feedback_cycles = previous_meeting_audit_feedback(
         job.decision_json
     )
+    consumer_prompt = scheduled_consumer.prompt if scheduled_consumer is not None else ""
+    if isinstance(previous_error, dict) and previous_error.get("kind") == "meeting_target_revision":
+        consumer_prompt += (
+            "\n\n上一次投递前校验失败，请在本次候选修正以下具体问题。"
+            "校验约束优先于与它冲突的历史审核意见。"
+            "保留会议原文指定的直接联系责任。\n"
+            + str(previous_error["message"])
+        )
     run_id = store.claim_professional_run(job.id)
     try:
         decision = agent.decide(
@@ -1406,9 +1415,7 @@ def _analyze_meeting_job(
             group_candidates=group_candidates,
             assignee_directory=dws,
             run_id=run_id,
-            consumer_prompt=(
-                scheduled_consumer.prompt if scheduled_consumer is not None else ""
-            ),
+            consumer_prompt=consumer_prompt,
             skill_protocol=(
                 scheduled_consumer.materialized_skill_protocol()
                 if scheduled_consumer is not None
@@ -1842,7 +1849,6 @@ def _analyze_meeting_job(
         error="",
     )
 
-
 def _deliver_meeting_job(
     store: AutoReplyStore,
     dws: Any,
@@ -1966,6 +1972,15 @@ def _deliver_meeting_job(
             extra_values=values,
             external_dependency=is_external_dependency_error(exc),
         )
+        return
+    except MeetingPreDispatchTargetError as exc:
+        if job.send_result_json == "{}" and not store.meeting_has_outbound_history(job.id):
+            _retry_or_fail(
+                store, job, kind="meeting_target_revision", exc=exc, now=now,
+                retry_delay=retry_delay, max_attempts=max_attempts,
+            )
+        else:
+            _fail_job(store, job.id, "meeting_target", exc)
         return
     except MeetingDeliveryError as exc:
         _fail_job(store, job.id, "meeting_target", exc)

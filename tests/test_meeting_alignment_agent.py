@@ -1973,6 +1973,8 @@ def test_planner_and_audit_treat_group_coverage_as_sufficient_for_ordinary_actio
         assert "群总结能送达负责人且已写清负责人和行动时，一条群消息就够了" in prompt
         assert "仅在有独立提醒需要的具体证据时才单独私信" in prompt
         assert "同一负责人的多项独立提醒合成一条" in prompt
+        assert "普通跟进不能私发给当前用户" in prompt
+        assert "保留会议原文指定的直接联系责任" in prompt
 
     audit_prompt = routed.calls[0]["prompt"]
     assert "不因缺少私信而退回已覆盖的普通行动" in audit_prompt
@@ -2038,3 +2040,29 @@ def test_sensitive_private_is_required_in_planner_and_audit_instead_of_omission(
         assert 'The principal may be the explicitly selected sensitive recipient' in prompt
         assert 'return the candidate for a separate private summary' in prompt
         assert 'approve only when the gap is explicitly recorded' not in prompt
+
+
+def test_principal_followup_validation_names_the_action_and_overrides_conflicting_audit():
+    class CorrectionCodex(FakeMeetingCodex):
+        def __init__(self):
+            self.prompts = []
+
+        def decide(self, *, prompt):
+            self.prompts.append(prompt)
+            payload = valid_send_decision()
+            if len(self.prompts) == 1:
+                payload["ordinary_follow_up_messages"] = [{
+                    "target": {"kind": "direct", "conversation_id": "", "direct_user_id": "derek",
+                               "title": "Derek", "candidates": []},
+                    "message": "Please check the device.", "assignment_evidence": "Avery will contact Derek.",
+                }]
+            return MeetingAlignmentDecision.model_validate(payload)
+
+    codex = CorrectionCodex()
+    decision = MeetingAlignmentAgent(codex).decide(source())
+    assert not decision.ordinary_follow_up_messages
+    assert "普通跟进不能私发给当前用户" in codex.prompts[0]
+    correction = codex.prompts[1]
+    assert "ordinary_follow_up_messages[0].target" in correction
+    assert "保留会议原文指定的直接联系责任" in correction
+    assert "校验约束优先于与它冲突的历史审核意见" in correction

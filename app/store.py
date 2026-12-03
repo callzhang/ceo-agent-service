@@ -14091,6 +14091,25 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                     jobs.append(job)
             return jobs
 
+    @staticmethod
+    def _meeting_has_outbound_history(db: sqlite3.Connection, job_id: int) -> bool:
+        from app.task_entity_storage import get_meeting_delivery_key
+
+        key = get_meeting_delivery_key(db, job_id)
+        target_prefix = key + ":target:"
+        for projection in (OUTBOUND_POSTFIX_SQL, OUTBOUND_POSTFIX_RECEIPT_SQL):
+            if db.execute(
+                f"select 1 from ({projection}) outbound where channel='dingtalk' "
+                "and (delivery_key in (?,?) or substr(delivery_key,1,length(?))=?) limit 1",
+                (key, key + ":sensitive", target_prefix, target_prefix),
+            ).fetchone():
+                return True
+        return False
+
+    def meeting_has_outbound_history(self, job_id: int) -> bool:
+        with self._connect() as db:
+            return self._meeting_has_outbound_history(db, job_id)
+
     def reopen_meeting_alignment_job_for_replay(
         self,
         job_id: int,
@@ -14102,7 +14121,7 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
         eligible_at: str,
     ) -> MeetingAlignmentJob | None:
         from app.meeting_alignment_models import previous_meeting_audit_feedback
-        from app.task_entity_storage import get_meeting_delivery_key, get_task, update_task_cas
+        from app.task_entity_storage import get_task, update_task_cas
         with self._immediate_write_transaction() as db:
             task = get_task(db, job_id)
             current = self._native_meeting_alignment_job(db, job_id)
@@ -14133,23 +14152,7 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                 (job_id,),
             ).fetchone():
                 return None
-            delivery_key = get_meeting_delivery_key(db, job_id)
-            target_key_prefix = delivery_key + ":target:"
-            # Safety gate: a prepared outbound message (sent or not) for this Meeting's
-            # delivery key, its ':sensitive' key or any ':target:' key blocks replay.
-            if db.execute(
-                f"select 1 from ({OUTBOUND_POSTFIX_SQL}) outbound "
-                "where outbound.channel='dingtalk' and (outbound.delivery_key in (?,?) "
-                "or substr(outbound.delivery_key,1,length(?))=?) limit 1",
-                (delivery_key, delivery_key + ":sensitive", target_key_prefix, target_key_prefix),
-            ).fetchone():
-                return None
-            if db.execute(
-                f"select 1 from ({OUTBOUND_POSTFIX_RECEIPT_SQL}) receipt "
-                "where receipt.channel='dingtalk' and (receipt.delivery_key in (?,?) "
-                "or substr(receipt.delivery_key,1,length(?))=?) limit 1",
-                (delivery_key, delivery_key + ":sensitive", target_key_prefix, target_key_prefix),
-            ).fetchone():
+            if self._meeting_has_outbound_history(db, job_id):
                 return None
             parameters = {**task["parameters"], "title": title, "source_json": source_json,
                           "participants_json": participants_json, "ended_at": ended_at, "eligible_at": eligible_at}

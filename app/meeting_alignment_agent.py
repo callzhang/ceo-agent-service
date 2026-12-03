@@ -68,6 +68,8 @@ MEETING_ORDINARY_FOLLOW_UP_SCOPE = (
     "普通行动优先写进合适的业务群总结，必要时在对应事项旁 @ 负责人。"
     "仅在有独立提醒需要的具体证据时才单独私信。"
     "任务已明确指派本身不构成另发理由，同一负责人的多项独立提醒合成一条。"
+    "普通跟进不能私发给当前用户或其已核实别名。会议要求同事直接联系当前用户时，"
+    "保留会议原文指定的直接联系责任，审核不得要求分身补发普通私信给当前用户。"
     "未参会的负责人仅在原文明确指派、通讯录唯一匹配且接收总结的群不覆盖本人时可列入普通提醒。"
 )
 MEETING_SENSITIVE_PRIVATE_SCOPE = (
@@ -531,7 +533,8 @@ def _meeting_alignment_target_repair_prompt(
         "上一次目标选择没有通过实时会议来源校验。请基于同一个会议来源重新输出，"
         "只输出一个满足 schema 且目标可执行的 MeetingAlignmentDecision JSON 对象，"
         "不要调用工具，不要发送消息。\n\n"
-        f"上一次目标错误：{problem}\n\n"
+        f"上一次目标错误：{problem}\n"
+        "校验约束优先于与它冲突的历史审核意见。保留会议原文指定的直接联系责任。\n\n"
         "上一次输出：\n"
         f"{decision.model_dump_json()}\n\n"
         "原始任务与完整会议来源如下：\n"
@@ -967,11 +970,13 @@ def _validate_source_aware_target(
             raise MeetingAlignmentTargetError("business summary requires a verified audience")
         ordinary_assignees = []
         attendees = {person.user_id.strip() for person in source.participants}
-        for followup in decision.ordinary_follow_up_messages:
+        for index, followup in enumerate(decision.ordinary_follow_up_messages):
             try:
                 recipient = meeting_ordinary_followup_recipient(source, followup, target, assignee_directory)
             except ValueError as exc:
-                raise MeetingAlignmentTargetError(str(exc)) from exc
+                raise MeetingAlignmentTargetError(
+                    f"ordinary_follow_up_messages[{index}].target: {exc}"
+                ) from exc
             if recipient.user_id not in attendees and target is not None:
                 ordinary_assignees.append({
                     "user_id": recipient.user_id,
