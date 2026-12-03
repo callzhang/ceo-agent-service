@@ -77,6 +77,7 @@ from app.meeting_alignment_source import (
 )
 from app.notification import (
     dingtalk_conversation_notification_url,
+    meeting_attempt_notification_url,
     send_macos_notification,
 )
 from app.store import AutoReplyStore
@@ -1807,7 +1808,7 @@ def _analyze_meeting_job(
 
     if decision.action != "send":
         store.clear_codex_capacity_pause()
-        _record_agent_run(store, runner, run_id, status="no_action", error="")
+        run_id = _record_agent_run(store, runner, run_id, status="no_action", error="")
         store.update_meeting_alignment_job(
             job.id,
             status="skipped" if decision.action == "skip_interview" else "no_action",
@@ -1817,6 +1818,8 @@ def _analyze_meeting_job(
             send_result_json="{}",
             error="",
         )
+        if decision.action == "skip_no_content":
+            _notify_principal_for_meeting(store, job.id, run_id, decision)
         return
 
     store.clear_codex_capacity_pause()
@@ -1848,6 +1851,9 @@ def _analyze_meeting_job(
         send_result_json="{}",
         error="",
     )
+
+    _notify_principal_for_meeting(store, job.id, run_id, decision)
+
 
 def _deliver_meeting_job(
     store: AutoReplyStore,
@@ -2662,11 +2668,27 @@ def _find_nested_value(payload: Any, key: str) -> str:
     return ""
 
 
+def _notify_principal_for_meeting(
+    store: AutoReplyStore, job_id: int, run_id: int, decision: MeetingAlignmentDecision,
+) -> None:
+    if not decision.principal_notification_reason.strip():
+        return
+    if not store.claim_meeting_principal_notification(job_id, run_id):
+        return
+    send_macos_notification(
+        title="CEO 分身 · 重要事项",
+        message="有一项会议事项需要你查看。",
+        url=meeting_attempt_notification_url(run_id),
+    )
+
+
 def _notify_meeting_sent(job: Any, result: MeetingDeliveryResult) -> None:
     conversation_id = meeting_delivery_conversation_id(result)
     title = job.title
     message = result.message_text or job.final_message
     decision, _ = load_persisted_meeting_alignment_decision(job.decision_json)
+    if decision.principal_notification_reason.strip():
+        return
     if decision.sensitive_private_messages:
         title = decision.message_title
         message = decision.final_message or "敏感会议总结已通过私聊发送。"

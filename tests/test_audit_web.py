@@ -4653,7 +4653,8 @@ def test_open_dingtalk_bridge_opens_conversation_url(tmp_path: Path, monkeypatch
     ]
 
 
-def test_open_attempt_bridge_opens_generic_attempt_detail(tmp_path: Path, monkeypatch):
+@pytest.mark.parametrize(("identity", "section"), [("attempt_id", "attempts"), ("meeting_run_id", "meeting-attempts")])
+def test_open_attempt_bridge_opens_generic_attempt_detail(tmp_path: Path, monkeypatch, identity, section):
     commands = []
 
     def fake_run(command, check=False, **kwargs):
@@ -4664,19 +4665,19 @@ def test_open_attempt_bridge_opens_generic_attempt_detail(tmp_path: Path, monkey
     monkeypatch.setattr("app.audit_web.subprocess.run", fake_run)
     client = TestClient(create_audit_app(tmp_path / "worker.sqlite3"))
 
-    response = client.post("/open-attempt?attempt_id=123")
+    response = client.post(f"/open-attempt?{identity}=123")
 
     assert response.status_code == 200
     assert response.json() == {
         "ok": True,
-        "attempt_id": 123,
-        "detail_url": "http://testserver/attempts/123",
+        identity: 123,
+        "detail_url": f"http://testserver/{section}/123",
         "open_returncode": 0,
         "reused_tab": False,
     }
     # A console tab that is already open is reused (Derek 2026-09-25); only
     # when none is found does the bridge open a new window.
-    assert commands[-1] == (["/usr/bin/open", "http://testserver/attempts/123"], False)
+    assert commands[-1] == (["/usr/bin/open", f"http://testserver/{section}/123"], False)
     assert commands[:-1]
     assert all(command[0][0] == "osascript" for command in commands[:-1])
 

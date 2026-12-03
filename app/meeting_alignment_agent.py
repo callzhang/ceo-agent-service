@@ -295,6 +295,8 @@ class MeetingAlignmentAgent:
             "不能据此扩大到与该工作无关的内容；敏感内容须另按本次会议敏感私聊规则核验，职位本身也不构成授权。"
             "逐条核对 ordinary_follow_up_messages 的精确收件人、会议分工证据、独立提醒的必要性和正文，"
             "verified_ordinary_assignees 是服务对同一候选的实时通讯录和群名册核验，可据此核对精确账号和群覆盖情况，仍须从会议原文和来源证据判断分工与提醒必要性。"
+            "若 principal_notification_reason 非空，逐项核实确有具体、重要且及时的本人行动，"
+            "例行知会或会议已处理的事项要求移除提醒。无需对外发送也可以批准本机提醒。"
             "每条仅含该负责人所需的普通业务信息。不因缺少私信而退回已覆盖的普通行动，有重复私信时要求移除。"
             "缺少有证据支持的必要独立提醒、证据或身份不符、含敏感信息时退回修订。"
             "不执行工具、不联系任何人、不改写候选。只有候选内容和精确收件目标均有证据支持"
@@ -626,6 +628,7 @@ def build_meeting_alignment_prompt(
 - personal 只适用于整场会议均为个人事项，必须返回 audience_scope=personal；只有完整日历 1:1（attendee_evidence=calendar、attendee_roster_complete=true、恰好两名参会人）时，才可以使用 target.kind=direct，目标只能是另一位参会人。
 - 裁员、减员、人员优化的存在、进展和安排本身就是敏感信息，没有具体名单或人数也不得作为普通业务内容发到业务群。业务会议中出现这类组织层面信息，或人员评价、绩效、薪酬、晋升、去留、候选人结论、健康或请假等人员敏感内容时，必须从 final_message 和 message_title 中移除全部敏感详情及间接暗示，并放入独立 sensitive_private_messages；即使群是 HR 群或群成员与会人员高度匹配，也不得把敏感详情放入群消息。
 - {MEETING_ORDINARY_FOLLOW_UP_SCOPE}
+- 重要且有时效、需要当前用户亲自决定或处理的事项，可填写 principal_notification_reason。写清具体行动和会议依据；例行知会填空字符串。本机提醒也可以是本场会议唯一后续。
 - ordinary_follow_up_messages 只填写有必要单独发送、且会议明确分配的普通行动。参会负责人以来源名册为准。未参会负责人使用通讯录的准确姓名和稳定 user_id，在 assignment_evidence 放入明确指派的逐字稿原句，并在 audit_summary 写清别名核对和群未覆盖的依据。普通提醒不得带敏感细节或暗示，无符合项填 []。
 - sensitive_private_messages[].target 必须是 direct，稳定 user_id 必须唯一匹配来源参会人，recipient_evidence 写明具体敏感内容与收件人的参与、决定或后续工作关系。
 {MEETING_SENSITIVE_PRIVATE_SCOPE}

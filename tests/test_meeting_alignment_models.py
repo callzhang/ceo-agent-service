@@ -1198,7 +1198,7 @@ def test_legacy_single_private_message_keeps_its_exact_audit_binding():
     from hashlib import sha256
 
     decision = MeetingAlignmentDecision.model_validate(private_send_decision())
-    payload = decision.model_dump(mode="json", exclude={"ordinary_follow_up_messages"})
+    payload = decision.model_dump(mode="json", exclude={"ordinary_follow_up_messages", "principal_notification_reason"})
     [payload["sensitive_private_message"]] = payload.pop("sensitive_private_messages")
     digest = sha256(json.dumps(
         payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"),

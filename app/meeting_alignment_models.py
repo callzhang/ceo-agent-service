@@ -559,6 +559,14 @@ class MeetingAlignmentDecision(StrictModel):
             "普通业务群选群无需逐一核验成员披露授权。"
         )
     )
+    principal_notification_reason: str = Field(
+        default="",
+        max_length=320,
+        description=(
+            "仅在会议来源证明当前用户需要及时亲自决定、确认或处理重要事项时填写简短原因和来源依据。"
+            "这是经过独立审核的本机提醒，不是钉钉私信；否则填空字符串。"
+        ),
+    )
     ordinary_follow_up_messages: list[OrdinaryMeetingFollowUp] = Field(
         default_factory=list,
         description=(
@@ -724,6 +732,8 @@ class MeetingAlignmentAuditResult(StrictModel):
 
 def meeting_alignment_decision_digest(decision: MeetingAlignmentDecision) -> str:
     payload = decision.model_dump(mode="json")
+    if not payload["principal_notification_reason"]:
+        payload.pop("principal_notification_reason")
     if not payload["ordinary_follow_up_messages"]:
         payload.pop("ordinary_follow_up_messages")
     messages = payload["sensitive_private_messages"]

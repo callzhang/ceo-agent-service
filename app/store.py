@@ -14106,6 +14106,20 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                 return True
         return False
 
+    def claim_meeting_principal_notification(self, job_id: int, run_id: int) -> bool:
+        key = f"meeting_principal_notification:v1:{job_id}"
+        with self._immediate_write_transaction() as db:
+            if db.execute(
+                f"select 1 from ({state_projection('service_state')}) where key=?",
+                (key,),
+            ).fetchone():
+                return False
+            upsert_state(
+                db, "service_state", {"key": key, "value": str(run_id)},
+                {"value": state_json_field("value"), "updated_at": "json_quote(current_timestamp)"},
+            )
+            return True
+
     def meeting_has_outbound_history(self, job_id: int) -> bool:
         with self._connect() as db:
             return self._meeting_has_outbound_history(db, job_id)

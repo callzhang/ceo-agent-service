@@ -1090,6 +1090,8 @@ def register_console_routes(
             {"label": "action", "value": str(decision.get("action") or "")},
             {"label": "status", "value": run_status},
             {"label": "job status", "value": task_status},
+            *([{"label": "重要事项提醒", "value": decision["principal_notification_reason"]}]
+              if decision.get("principal_notification_reason") else []),
             {"label": "target kind", "value": job.target_kind if job is not None else ""},
             {"label": "delivery target", "value": (job.target_title or job.target_id) if job is not None else ""},
             {"label": "decision target", "value": decision_target},

@@ -376,6 +376,12 @@
       "title": "Final Message",
       "type": "string"
     },
+    "principal_notification_reason": {
+      "description": "仅在会议来源证明当前用户需要及时亲自决定、确认或处理重要事项时填写简短原因和来源依据。这是经过独立审核的本机提醒，不是钉钉私信；否则填空字符串。",
+      "maxLength": 320,
+      "title": "Principal Notification Reason",
+      "type": "string"
+    },
     "ordinary_follow_up_messages": {
       "description": "仅在发送普通业务总结时填写。会议明确指派且需要独立提醒的普通业务工作，按来源中身份唯一匹配的负责人，每人一条 direct 消息，附明确分工证据。普通跟进不得包含敏感内容；无符合项则为 []。",
       "items": {
@@ -433,6 +439,7 @@
     "target",
     "message_title",
     "final_message",
+    "principal_notification_reason",
     "ordinary_follow_up_messages",
     "sensitive_private_messages",
     "audit_summary",

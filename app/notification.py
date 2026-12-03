@@ -32,6 +32,10 @@ def attempt_notification_url(attempt_id: int) -> str:
     return f"{notification_bridge_base_url()}/open-attempt?attempt_id={int(attempt_id)}"
 
 
+def meeting_attempt_notification_url(run_id: int) -> str:
+    return f"{notification_bridge_base_url()}/open-attempt?meeting_run_id={int(run_id)}"
+
+
 _FOCUS_TAB_SCRIPTS = {
     "Google Chrome": """
 tell application "System Events" to set isRunning to (exists process "Google Chrome")

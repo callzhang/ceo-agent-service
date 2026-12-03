@@ -56,8 +56,6 @@ reverts committed work they did not author.
 
 ## Current claims
 
-| codex-meeting-target-repair-408701 | app/meeting_alignment*.py; app/store.py meeting outbound-history lookup; app/notification.py; app/audit_web.py notification click route; focused meeting tests and docs | Approved meeting target correction and local principal notification | 2026-12-03 |
-
 
 
 

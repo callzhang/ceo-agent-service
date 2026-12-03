@@ -4430,3 +4430,54 @@ def test_send_target_rejection_requeues_only_before_any_outbound_history(
         assert "校验约束优先于与它冲突的历史审核意见" in runner.prompts[0]
         assert runner.audit_run_id
         assert store.get_meeting_alignment_job(job_id).status == "ready_to_send"
+
+
+@pytest.mark.parametrize("audit_approved", [True, False])
+def test_important_meeting_item_notifies_only_after_independent_approval(tmp_path, monkeypatch, audit_approved):
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    dws = ConsumerDws()
+    job_id = seed_consumer_job(store, dws)
+    decision = MeetingAlignmentDecision.model_validate(
+        consumer_send_decision().model_dump()
+        | {"principal_notification_reason": "Restricted source evidence for an important decision."}
+    )
+    runner = FakeMeetingRunner(decision)
+    if not audit_approved:
+        monkeypatch.setattr(runner, "audit", lambda **_: MeetingAlignmentAuditResult(
+            outcome="reject", summary="Unsupported alert", feedback=None,
+        ))
+    notifications = []
+
+    def notify(**message):
+        assert store.get_meeting_alignment_job(job_id).status == "ready_to_send"
+        notifications.append(message)
+
+    monkeypatch.setattr(meeting_alignment, "send_macos_notification", notify)
+    consume_meeting_alignment_jobs(store, dws, runner, now=NOW, limit=1, deliver=False)
+
+    if audit_approved:
+        meeting_alignment._notify_principal_for_meeting(store, job_id, runner.audit_run_id, decision)
+        assert notifications == [{
+            "title": "CEO 分身 · 重要事项",
+            "message": "有一项会议事项需要你查看。",
+            "url": f"http://127.0.0.1:8765/open-attempt?meeting_run_id={runner.audit_run_id}",
+        }]
+    else:
+        assert notifications == []
+    assert dws.send_calls == []
+
+
+def test_approved_important_meeting_can_notify_without_any_outbound_message(tmp_path, monkeypatch):
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    dws = ConsumerDws()
+    job_id = seed_consumer_job(store, dws)
+    decision = MeetingAlignmentDecision.model_validate(
+        _skip_decision("skip_no_content").model_dump()
+        | {"principal_notification_reason": "The principal owns an urgent decision."}
+    )
+    notifications = []
+    monkeypatch.setattr(meeting_alignment, "send_macos_notification", lambda **data: notifications.append(data))
+    consume_meeting_alignment_jobs(store, dws, FakeMeetingRunner(decision), now=NOW, limit=1)
+    assert store.get_meeting_alignment_job(job_id).status == "no_action"
+    assert len(notifications) == 1
+    assert dws.send_calls == []

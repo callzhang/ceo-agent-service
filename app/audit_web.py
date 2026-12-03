@@ -10814,23 +10814,30 @@ def create_audit_app(
         return JSONResponse(jsonable_encoder(result.model_dump(mode="json")), status_code=status_code)
 
     @app.post("/open-attempt")
-    def open_attempt(request: Request, attempt_id: int) -> JSONResponse:
-        if attempt_id <= 0:
+    def open_attempt(
+        request: Request, attempt_id: int | None = None, meeting_run_id: int | None = None,
+    ) -> JSONResponse:
+        if (attempt_id is None) == (meeting_run_id is None):
+            return JSONResponse({"ok": False, "error": "provide one attempt identity"}, status_code=400)
+        selected_id = attempt_id if attempt_id is not None else meeting_run_id
+        if selected_id is None or selected_id <= 0:
             return JSONResponse({"ok": False, "error": "invalid attempt_id"}, status_code=400)
         origin = f"{request.url.scheme}://{request.url.netloc}"
-        detail_url = f"{origin}/attempts/{attempt_id}"
+        section = "attempts" if attempt_id is not None else "meeting-attempts"
+        detail_url = f"{origin}/{section}/{selected_id}"
+        identity = {"attempt_id": selected_id} if attempt_id is not None else {"meeting_run_id": selected_id}
         from app.notification import focus_console_tab
 
         # Reuse the console tab he already has open; a new one only if none.
         if focus_console_tab(origin, detail_url):
             return JSONResponse(
-                {"ok": True, "attempt_id": attempt_id, "detail_url": detail_url, "reused_tab": True}
+                {"ok": True, **identity, "detail_url": detail_url, "reused_tab": True}
             )
         completed = subprocess.run(["/usr/bin/open", detail_url], check=False)
         return JSONResponse(
             {
                 "ok": completed.returncode == 0,
-                "attempt_id": attempt_id,
+                **identity,
                 "detail_url": detail_url,
                 "reused_tab": False,
                 "open_returncode": completed.returncode,
