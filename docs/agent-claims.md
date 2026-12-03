@@ -56,6 +56,8 @@ reverts committed work they did not author.
 
 ## Current claims
 
+| codex-audit-canonical-message-view-18667 | app/agent_context.py Audit message projection; tests/test_agent_context.py; docs/runtime-mechanism.md | Restore existing review view for the actual DingTalk body field on Attempt 18667 | 2026-12-03 |
+
 
 
 

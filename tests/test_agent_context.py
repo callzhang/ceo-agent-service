@@ -840,7 +840,13 @@ def test_scheduled_audit_context_shows_empty_receipt_boundary():
     assert "an empty list means none was captured" in rendered
 
 
-def test_audit_gets_postfix_free_business_body_without_changing_bound_candidate(monkeypatch):
+@pytest.mark.parametrize(("operation", "payload_field", "target"), [
+    ("send_message", "text", {"conversation_id": "cid"}),
+    ("reply_to_message", "content", {"conversation_id": "cid", "message_id": "msg"}),
+])
+def test_audit_gets_postfix_free_business_body_without_changing_bound_candidate(
+    monkeypatch, operation, payload_field, target,
+):
     feedback_base = "https://feedback.example.com"
     monkeypatch.setenv("CEO_FEEDBACK_SPIKE_VERCEL_BASE_URL", feedback_base)
     business_body = "合同金额仍需核对，不能把估算当作已确认事实。"
@@ -857,9 +863,9 @@ def test_audit_gets_postfix_free_business_body_without_changing_bound_candidate(
             "description": "向群里回复合同金额状态",
             "action_identity": "reply-contract-status",
             "capability": "dingtalk-chat",
-            "operation": "send_message",
-            "target": {"conversation_id": "cid"},
-            "payload": {"text": prepared.text},
+            "operation": operation,
+            "target": target,
+            "payload": {payload_field: prepared.text},
         }],
         "sourced_facts": [],
         "authored_judgment": "说明仍需核对。",
@@ -874,7 +880,7 @@ def test_audit_gets_postfix_free_business_body_without_changing_bound_candidate(
     body_view, _ = json.JSONDecoder().raw_decode(body_view_text)
     full_candidate = rendered.split("Candidate revision\n", 1)[1]
     assert body_view == [{
-        "candidate_path": "proposal.actions[reply-contract-status].payload.text",
+        "candidate_path": f"proposal.actions[reply-contract-status].payload.{payload_field}",
         "business_body": business_body,
     }]
     assert business_body in full_candidate

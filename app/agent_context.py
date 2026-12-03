@@ -523,25 +523,23 @@ def audit_business_message_body_view(
     facts. All other body text remains visible for Audit.
     """
     from app.config import feedback_spike_vercel_base_url
+    from app.consumer_agent import structured_dingtalk_outgoing_text_key
     from app.feedback_spike import sanitize_configured_feedback_links
 
-    candidate_json = candidate.model_dump(mode="json")
-    plans = [("proposal", candidate_json.get("proposal"))]
+    plans = [("proposal", candidate.proposal)]
     plans.extend(
-        (f"decision_options[{index}].plan", option.get("plan"))
-        for index, option in enumerate(candidate_json.get("decision_options", []))
+        (f"decision_options[{index}].plan", option.plan)
+        for index, option in enumerate(candidate.decision_options)
     )
     result: list[dict[str, str]] = []
     for plan_name, plan in plans:
-        if not isinstance(plan, dict):
+        if plan is None:
             continue
-        for action in plan.get("actions", []):
-            if not isinstance(action, dict) or action.get("capability") != "dingtalk-chat":
+        for action in plan.actions:
+            text_key = structured_dingtalk_outgoing_text_key(action)
+            if text_key is None:
                 continue
-            payload = action.get("payload")
-            if not isinstance(payload, dict) or not isinstance(payload.get("text"), str):
-                continue
-            text = payload["text"]
+            text = action.payload[text_key]
             try:
                 inspected = sanitize_configured_feedback_links(
                     text,
@@ -559,7 +557,7 @@ def audit_business_message_body_view(
             if SIGNATURE and inspected.endswith(SIGNATURE):
                 inspected = inspected[:-len(SIGNATURE)].rstrip()
             result.append({
-                "candidate_path": f"{plan_name}.actions[{action.get('action_identity', '')}].payload.text",
+                "candidate_path": f"{plan_name}.actions[{action.action_identity}].payload.{text_key}",
                 "business_body": inspected,
             })
     return result
