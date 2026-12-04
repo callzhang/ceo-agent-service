@@ -56,7 +56,6 @@ reverts committed work they did not author.
 
 ## Current claims
 
-| codex-oa-link-parser-isolation-20261204 | `app/oa_approval.py`, `tests/test_oa_approval.py`, `tests/deploy_gate_cases.txt`, OA source parsing paragraphs in `docs/architecture.md` and `docs/runtime-mechanism.md`, own row | Repair the production DingTalk inbox scan failing on malformed URL candidates in unrelated chat text. | 2026-12-04 |
 
 
 

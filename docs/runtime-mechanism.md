@@ -521,6 +521,8 @@ OA 通知不等于 OA 执行任务。来自 `OA审批` 的系统通知只写入
 动作成功回执后，服务使用 `oa-reminder-result:{event_id}:{attempt_id}` 的稳定投递键，对原催办消息
 做一次原生引用回复；发送失败会释放事件等待重试，已发送事件不会重复回复。这样通知页、
 系统通知和聊天催办都能作为同一个 OA 案例的观察输入，而不会重复启动审批。
+OA 链接提取遇到括号等语法异常时，仅忽略该 URL 候选，继续提取该消息的其他链接并继续钉钉收件扫描。
+直接链接和卡片内嵌链接仍须通过相同的 AFlow 地址校验。
 
 会话 Agent 可以请 OA Agent 重新审阅一笔审批（Derek 2026-11-02）：例如申请人在单聊里回复“权限已开通”，而该审批 Derek 已评论、记录没有变化，扫描本来会一直跳过它。会话 Consumer 提议 `dingtalk-oa` `request_review`（目标 `process_instance_id`，参数 `reason`），经 Audit 批准后，执行器把请求记在 `service_state` 的`oa_review_request:v1:<processInstanceId>`，并立即为 `scan-oa-approvals` 建一次 manual 运行。扫描遇到待处理请求时不因“记录未变且已评论”“当天已重看”或“同一证据已技术失败”跳过，触发 ID 追加 `:r<请求摘要>`，正文附上原因和来源会话/消息，入队后把请求标为 queued。OA 任务仍只由扫描创建，沿用 OA 的 Skill、会话、Audit 和生命周期；扫描不再列为 Derek 待办的审批不会入队。
 
