@@ -5,7 +5,13 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.dws_client import DwsCalendarAttendee, DwsCalendarEvent, DwsClient, DwsError
+from app.dws_client import (
+    DwsCalendarAttendee,
+    DwsCalendarEvent,
+    DwsClient,
+    DwsError,
+    DwsUserProfile,
+)
 from app.meeting_alignment_models import (
     MeetingParticipant,
     MeetingSource,
@@ -163,7 +169,7 @@ class MeetingSourceDws(Protocol):
 
     def get_all_minutes_transcription(self, meeting_id: str) -> dict[str, Any]: ...
 
-    def get_current_user_id(self) -> str: ...
+    def get_current_user_profile(self) -> DwsUserProfile: ...
 
 
 def read_meeting_source(
@@ -197,17 +203,17 @@ def read_meeting_source(
                 "ASR transcript cannot establish meeting participants"
             )
         transcription = transcription_override
-    current_user_id = dws.get_current_user_id()
+    current_user = dws.get_current_user_profile()
     source = normalize_meeting_source(
         _merge_calendar_evidence(
             info,
             calendar_evidence,
-            current_user_id,
+            current_user,
             transcription,
             creator,
         ),
         transcription,
-        current_user_id=current_user_id,
+        current_user_id=current_user.user_id,
         summary=summary,
         meeting_id=meeting_id,
         creator=_select_meeting_creator(calendar_evidence, creator),
@@ -438,18 +444,27 @@ def _payload_data(payload: Any) -> dict[str, Any]:
 def _merge_calendar_evidence(
     info: dict[str, Any],
     evidence: CalendarMeetingEvidence,
-    current_user_id: str,
+    current_user: DwsUserProfile,
     transcription: dict[str, Any] | list[dict[str, Any]],
     creator: MeetingParticipant | None,
 ) -> dict[str, Any]:
     live = dict(_payload_data(info))
     _validate_metadata_aliases(live)
     _verify_calendar_evidence(
-        live, evidence, current_user_id, transcription, creator=creator
+        live, evidence, current_user.user_id, transcription, creator=creator
     )
-    live["participants"] = [
-        participant.model_dump() for participant in evidence.participants
-    ]
+    participants = [participant.model_dump() for participant in evidence.participants]
+    open_id = (current_user.open_dingtalk_id or "").strip()
+    if evidence.source == "calendar" and open_id and not any(
+        participant["open_dingtalk_id"] == open_id for participant in participants
+    ):
+        for participant in participants:
+            if (
+                participant["user_id"] == current_user.user_id
+                and not participant["open_dingtalk_id"]
+            ):
+                participant["open_dingtalk_id"] = open_id
+    live["participants"] = participants
     return {"result": live}
 
 

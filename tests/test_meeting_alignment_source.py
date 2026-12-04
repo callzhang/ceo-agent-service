@@ -3,7 +3,13 @@ from datetime import datetime, timedelta
 import pytest
 
 import app.meeting_alignment_source as meeting_alignment_source
-from app.dws_client import DwsCalendarAttendee, DwsCalendarEvent, DwsClient, DwsError
+from app.dws_client import (
+    DwsCalendarAttendee,
+    DwsCalendarEvent,
+    DwsClient,
+    DwsError,
+    DwsUserProfile,
+)
 from app.meeting_alignment_models import MeetingSource
 from app.meeting_alignment_source import (
     CalendarMeetingEvidence,
@@ -305,6 +311,33 @@ class FakeDws:
     def get_current_user_id(self) -> str:
         self.calls.append(("current_user", ""))
         return "u-derek"
+
+    def get_current_user_profile(self) -> DwsUserProfile:
+        return DwsUserProfile(user_id=self.get_current_user_id())
+
+
+@pytest.mark.parametrize(
+    ("open_id", "expected"),
+    [("open-derek", "open-derek"), ("open-a", ""), (None, "")],
+)
+def test_meeting_source_preserves_authenticated_self_open_id(open_id, expected):
+    class AuthenticatedDws(FakeDws):
+        def get_current_user_profile(self) -> DwsUserProfile:
+            return DwsUserProfile(
+                user_id=self.get_current_user_id(), open_dingtalk_id=open_id,
+            )
+
+    evidence = calendar_evidence()
+    evidence.participants[0].open_dingtalk_id = ""
+    dws = AuthenticatedDws()
+
+    source = read_meeting_source(dws, "minutes-1", calendar_evidence=evidence)
+
+    assert [participant.open_dingtalk_id for participant in source.participants] == [
+        expected, "open-a",
+    ]
+    assert evidence.participants[0].open_dingtalk_id == ""
+    assert dws.calls.count(("current_user", "")) == 1
 
 
 def test_read_meeting_source_combines_metadata_summary_transcript_and_current_user():

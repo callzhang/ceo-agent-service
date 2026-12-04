@@ -648,6 +648,9 @@ class FakeDws:
     def get_current_user_id(self) -> str:
         return "u-derek"
 
+    def get_current_user_profile(self) -> DwsUserProfile:
+        return DwsUserProfile(user_id=self.get_current_user_id())
+
     def get_all_minutes_transcription(self, meeting_id: str) -> dict:
         raise DwsError("transcript roster unavailable")
 

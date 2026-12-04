@@ -4200,11 +4200,14 @@ class DwsClient:
         return robot_code
 
     def get_current_user_id(self) -> str:
+        return self.get_current_user_profile().user_id
+
+    def get_current_user_profile(self) -> DwsUserProfile:
         payload = self.run_json(self.build_get_current_user_command())
         profiles = self.parse_user_profiles(payload)
         if len(profiles) != 1:
             raise DwsError(f"expected one current user profile, got {len(profiles)}")
-        return profiles[0].user_id
+        return profiles[0]
 
     def get_user_profiles(self, user_ids: list[str]) -> list[DwsUserProfile]:
         if not user_ids:
