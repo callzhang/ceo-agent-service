@@ -810,7 +810,7 @@ def test_prompt_directs_group_discussion_reads_to_a_bounded_dws_window():
 
     assert (
         "dws chat +chat-messages --group <会话ID> --start <开始> --end <结束>"
-        " --page-all --no-reactions --format json"
+        " --order asc --page-all --no-reactions --format json"
     ) in prompt
     assert "按会议和工作线选择明确的 RFC3339 时间范围" in prompt
     assert "`complete=true` 且 `hasMore=false`" in prompt
