@@ -56,6 +56,8 @@ reverts committed work they did not author.
 
 ## Current claims
 
+| codex-meeting-group-bounded-history-20261204 | `app/meeting_alignment_agent.py`, `tests/test_meeting_alignment_agent.py`, deployment regression manifest, scoped runtime and architecture notes, own row | Fix the reproduced group-history pagination failure by giving Meeting Consumer the existing bounded DWS read path. | 2026-12-04 |
+
 
 
 
