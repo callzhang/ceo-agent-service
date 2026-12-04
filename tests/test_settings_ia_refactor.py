@@ -118,7 +118,7 @@ def test_connectors_page_contains_wechat_without_separate_settings_tab(tmp_path:
     assert "Connectors" in page
     assert 'aria-label="Connector sections"' in page
     assert 'href="/settings?tab=connectors&connector=wechat"' in page
-    assert "微信自动回复对象" in page
+    assert "微信回复草稿对象" in page
     assert 'href="/settings?tab=wechat"' not in page
 
 
