@@ -73,7 +73,6 @@ reverts committed work they did not author.
 
 
 
-| claude-channel-drafts-20261203 | new `app/channel_drafts.py`; `app/web_api/registration.py` new channel reply-drafts route only; new `tests/test_channel_reply_drafts.py`; `docs/architecture.md` WeChat drafts paragraph only; this claim | Stage 1 of Derek's approved channel-plugin refactor (2026-12-03): add the channel-neutral `GET /api/console/channels/{channel}/reply-drafts` that the external messenger-connector Writer polls. The WeChat-specific routes stay until the removal stage. | Active 2026-12-03 |
 | codex-repair-errors-16257-ci | `tests/test_email_connection_reuse.py` fd-cleanup regression only; this claim | Fix the verified CI false failure where an unrelated baseline descriptor closes between `/dev/fd` snapshots. Compare descriptor identities while continuing to reject pool descriptors that remain after cleanup; preserve all test limits and production behavior. | Active: PR #364 CI correction. |
 
 
