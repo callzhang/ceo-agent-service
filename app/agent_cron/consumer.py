@@ -19,19 +19,22 @@ from app.agent_cron.context import (
     validate_scheduled_execution_availability,
 )
 from app.agent_cron.models import ScheduledTaskRun
-from app.agent_cron.options import scheduled_route_order
+from app.agent_cron.options import ScheduledRuntimeTemporarilyUnavailable, scheduled_route_order
 from app.agent_cron.scheduler import EXECUTION_UNAVAILABLE
+from app.agent_orchestrator import OrchestrationResult
+from app.agent_result import AgentError
 from app.dispatcher.models import ClaimGuard, ClaimLostError, DispatchEnvelope
 from app.dws_client import is_transient_dependency_error
 from app.external_retry import retry_delay_seconds
 from app.worker import MAX_REPLY_TASK_ATTEMPTS
-from app.store import AutoReplyStore, ReplyTask
+from app.store import AgentRole, AutoReplyStore, ReplyTask
 from app.manual_rerun import build_manual_rerun_instruction
 from app.notification import send_macos_notification
 from app.task_scanners import OAPendingListUnavailable
 
 
 SERVICE_COMMAND_FAILED = "scheduled_task_service_command_failed"
+EXECUTION_RUNTIME_UNAVAILABLE = "scheduled_task_runtime_unavailable"
 OA_PENDING_LIST_RETRY_DELAYS = (30, 60)
 # How long a dependency has to stay unreachable before the outage is an
 # incident rather than a blip.  Below it the trigger record is the only fact;
@@ -264,6 +267,13 @@ class ScheduledAgentConsumer:
             return
         try:
             validate_scheduled_execution_availability(self._option_service, built)
+        except ScheduledRuntimeTemporarilyUnavailable as exc:
+            result = OrchestrationResult(
+                status="failed_retryable", final_run_id=0, final_role=AgentRole.CONSUMER,
+                summary=f"{EXECUTION_UNAVAILABLE}: {exc}",
+                error=AgentError(code=EXECUTION_RUNTIME_UNAVAILABLE, retryable=True),
+                feedback_cycles=0,
+            )
         except ValueError as exc:
             reason = f"{EXECUTION_UNAVAILABLE}: {exc}"
             guard.assert_current(self._now().astimezone(UTC))
@@ -280,19 +290,22 @@ class ScheduledAgentConsumer:
             )
             guard.accept_atomic_source_completion()
             return
-        built = replace(built, context=replace(
-            built.context,
-            manual_rerun=build_manual_rerun_instruction(self._store, task),
-        ))
-        result = self._orchestrator_factory(built).process(
-            task, built.context, refresh_context=lambda: built.context,
-        )
+        else:
+            built = replace(built, context=replace(
+                built.context,
+                manual_rerun=build_manual_rerun_instruction(self._store, task),
+            ))
+            result = self._orchestrator_factory(built).process(
+                task, built.context, refresh_context=lambda: built.context,
+            )
         guard.assert_current(self._now().astimezone(UTC))
         if result.status == "failed_retryable":
             execution_retry = (
                 (result.execution_result is not None
                  and result.error.code != "execution_claim_unavailable")
-                or result.error.code == "agent_context_refresh_failed"
+                or result.error.code in {
+                    "agent_context_refresh_failed", EXECUTION_RUNTIME_UNAVAILABLE,
+                }
             ) and not result.error.authorization_required
             if execution_retry and task.attempts >= MAX_REPLY_TASK_ATTEMPTS:
                 # Leave uncertain action/receipt state intact; only automatic

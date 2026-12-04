@@ -1140,10 +1140,11 @@ Agent 执行使用 trigger 快照中的精确 managed Skill revision。该 revis
 标记 `dispatched`；`scheduled_execution` adapter 再领取该未结算 execution source，按派发时冻结的
 prompt、Skill protocol、首选 route、model、thinking 和 workdir 启动 Agent；首选线路失败时按统一
 fallback 换到其余配置线路（Derek 2026-09-24，此前定时任务固定单线路、从不 fallback）。managed Skill
-使用精确 revision；执行前若首选及其余线路都不可用、该 revision 或工作目录已经不可用，execution 以
-`skipped` 收口并产生 Attention，不把业务结果写回 trigger。Scheduler 在派发前发现全部线路不可用时
-同样记 `skipped`：配置性原因（未配置、缺能力、认证暂停）每次写 Attention，
-provider 暂时不可用造成的路由暂停只留下 run 记录和路由暂停状态，不逐次写 Attention。
+使用精确 revision。已派发的 execution 在预检发现全部候选线路因探针过期或其他暂时性 provider 状态不可用时，
+用 `scheduled_task_runtime_unavailable` 记录原因，并在同一执行代按现有任务尝试上限退避。线路恢复后从已有运行和动作回执继续；
+耗尽时保存失败 Attempt 和路由原因，按常规失败路径通知。配置性线路不可用、Skill revision 或工作目录已不可用时，
+execution 仍以 `skipped` 收口并产生 Attention。Scheduler 在派发前发现全部线路不可用时同样记 `skipped`：
+配置性原因（未配置、缺能力、认证暂停）每次写 Attention，provider 暂时不可用造成的路由暂停只留下 run 记录和路由暂停状态。
 
 创建 Audit 输入时，编排器从当前代次、当前 reply task 且已完成的 Consumer 运行中（包括此前反馈修订的运行），读取
 `agent_cli.consumer_document_write` 已完成调用的结构化返回，或 Claude 轨迹中单个文本块／字符串承载的同一 JSON 对象，并投影文档身份、provider 写入结果摘要和
