@@ -72,6 +72,10 @@ MEETING_ORDINARY_FOLLOW_UP_SCOPE = (
     "保留会议原文指定的直接联系责任，审核不得要求分身补发普通私信给当前用户。"
     "未参会的负责人仅在原文明确指派、通讯录唯一匹配且接收总结的群不覆盖本人时可列入普通提醒。"
 )
+MEETING_DIRECT_SUMMARY_FOLLOW_UP_SCOPE = (
+    "总结以单聊发送时，未参会者不列入 ordinary_follow_up_messages。"
+    "保留总结中有来源依据的普通分工，并将给未参会者的独立提醒留在发送候选之外。"
+)
 MEETING_SENSITIVE_PRIVATE_SCOPE = (
     "Ordinary meeting information goes to the appropriate business group; sensitive information "
     "goes into separate sensitive_private_messages, one independently supported message per recipient, "
@@ -536,7 +540,8 @@ def _meeting_alignment_target_repair_prompt(
         "只输出一个满足 schema 且目标可执行的 MeetingAlignmentDecision JSON 对象，"
         "不要调用工具，不要发送消息。\n\n"
         f"上一次目标错误：{problem}\n"
-        "校验约束优先于与它冲突的历史审核意见。保留会议原文指定的直接联系责任。\n\n"
+        "校验约束优先于与它冲突的历史审核意见。保留会议原文指定的直接联系责任。\n"
+        f"{MEETING_DIRECT_SUMMARY_FOLLOW_UP_SCOPE}\n\n"
         "上一次输出：\n"
         f"{decision.model_dump_json()}\n\n"
         "原始任务与完整会议来源如下：\n"
@@ -629,6 +634,7 @@ def build_meeting_alignment_prompt(
 - personal 只适用于整场会议均为个人事项，必须返回 audience_scope=personal；只有完整日历 1:1（attendee_evidence=calendar、attendee_roster_complete=true、恰好两名参会人）时，才可以使用 target.kind=direct，目标只能是另一位参会人。
 - 裁员、减员、人员优化的存在、进展和安排本身就是敏感信息，没有具体名单或人数也不得作为普通业务内容发到业务群。业务会议中出现这类组织层面信息，或人员评价、绩效、薪酬、晋升、去留、候选人结论、健康或请假等人员敏感内容时，必须从 final_message 和 message_title 中移除全部敏感详情及间接暗示，并放入独立 sensitive_private_messages；即使群是 HR 群或群成员与会人员高度匹配，也不得把敏感详情放入群消息。
 - {MEETING_ORDINARY_FOLLOW_UP_SCOPE}
+- {MEETING_DIRECT_SUMMARY_FOLLOW_UP_SCOPE}
 - 重要且有时效、需要当前用户亲自决定或处理的事项，可填写 principal_notification_reason。写清具体行动和会议依据；例行知会填空字符串。本机提醒也可以是本场会议唯一后续。
 - ordinary_follow_up_messages 只填写有必要单独发送、且会议明确分配的普通行动。参会负责人以来源名册为准。未参会负责人使用通讯录的准确姓名和稳定 user_id，在 assignment_evidence 放入明确指派的逐字稿原句，并在 audit_summary 写清别名核对和群未覆盖的依据。普通提醒不得带敏感细节或暗示，无符合项填 []。
 - sensitive_private_messages[].target 必须是 direct，稳定 user_id 必须唯一匹配来源参会人，recipient_evidence 写明具体敏感内容与收件人的参与、决定或后续工作关系。

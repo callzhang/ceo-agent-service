@@ -1715,7 +1715,12 @@ persisted source snapshot or participant evidence. Recovery refreshes failed
 unsent jobs through the explicit replay lifecycle only when no standard or
 sensitive DingTalk outbound is already prepared. A prepared outbound remains
 owned by its existing delivery recovery path and cannot be cleared by scheduled
-replay. A failed roster lookup during rediscovery must not remove
+replay. When a meeting summary uses a verified attendee as its direct target,
+the Consumer keeps supported ordinary assignments in that summary and leaves
+non-attendees out of the separate follow-up candidates. The target correction
+shows how to revise an incompatible candidate while preserving the supported
+meeting facts. Independent Audit and delivery validate the resulting candidate
+through the existing path. A failed roster lookup during rediscovery must not remove
 `calendar_evidence` from an already queued job.
 Recent-meeting replay uses the same ended-recording metadata contract as
 discovery, without requiring the provider status to equal the literal `ended`.
