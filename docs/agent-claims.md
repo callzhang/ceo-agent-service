@@ -56,7 +56,6 @@ reverts committed work they did not author.
 
 ## Current claims
 
-| codex-repair-errors-16683-meeting-ci | `tests/e2e/test_local_pipeline.py` meeting DWS fixture; own claim | Align the end-to-end fake with the current-user profile contract without changing delivery assertions. | 2026-12-04 |
 
 
 
