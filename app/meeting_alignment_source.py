@@ -455,7 +455,7 @@ def _merge_calendar_evidence(
     )
     participants = [participant.model_dump() for participant in evidence.participants]
     open_id = (current_user.open_dingtalk_id or "").strip()
-    if evidence.source == "calendar" and open_id and not any(
+    if open_id and not any(
         participant["open_dingtalk_id"] == open_id for participant in participants
     ):
         for participant in participants:

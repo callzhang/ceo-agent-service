@@ -320,22 +320,34 @@ class FakeDws:
     ("open_id", "expected"),
     [("open-derek", "open-derek"), ("open-a", ""), (None, "")],
 )
-def test_meeting_source_preserves_authenticated_self_open_id(open_id, expected):
+@pytest.mark.parametrize("roster_source", ["calendar", "transcript"])
+def test_meeting_source_preserves_authenticated_self_open_id(open_id, expected, roster_source):
     class AuthenticatedDws(FakeDws):
         def get_current_user_profile(self) -> DwsUserProfile:
             return DwsUserProfile(
                 user_id=self.get_current_user_id(), open_dingtalk_id=open_id,
             )
 
+    dws = AuthenticatedDws()
     evidence = calendar_evidence()
     evidence.participants[0].open_dingtalk_id = ""
-    dws = AuthenticatedDws()
+    if roster_source == "transcript":
+        evidence = build_transcript_roster_evidence(
+            live_minutes_info(),
+            FakeDws().get_all_minutes_transcription("minutes-1"),
+            current_user=evidence.participants[0],
+            speakers=[
+                evidence.participants[1],
+                meeting_alignment_source.MeetingParticipant(name="B", user_id="u-b"),
+            ],
+        )
 
     source = read_meeting_source(dws, "minutes-1", calendar_evidence=evidence)
 
-    assert [participant.open_dingtalk_id for participant in source.participants] == [
-        expected, "open-a",
-    ]
+    resolved_ids = {p.user_id: p.open_dingtalk_id for p in source.participants}
+    assert resolved_ids["u-derek"] == expected
+    assert resolved_ids["u-a"] == "open-a"
+    assert source.attendee_roster_complete is (roster_source == "calendar")
     assert evidence.participants[0].open_dingtalk_id == ""
     assert dws.calls.count(("current_user", "")) == 1
 
