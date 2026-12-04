@@ -854,6 +854,8 @@ Meeting planner 生成的 `audit_summary` 只是候选字段，不是 Audit。�
 
 重开未发送的 Meeting 时清除旧候选和目标，但保留此前有效 Audit `return` 的反馈和反馈轮数，让新 Consumer 能继续处理原有争议；反馈本身不代表事实已确认，也不代替新一轮独立 Audit。
 
+会议调度为每次领取创建独立的运行器和路由执行实例，分别保存该会议的分析、审核会话和轨迹坐标。全局 Agent 容量达到 3 时，会议队列最多同时推进两场，至少为其他队列留一个全局名额。容量为 1 或 2 时，会议仍逐场推进。Task Agent 的工作摘要继续串行使用共享会话。会议领取、独立审核、投递和去重仍由原链路负责。
+
 Meeting planner 与 Audit 的 RuntimeAttempt 分别使用 `meeting` 和 `meeting_audit` workload kind，并以准确 Meeting Run 十进制 ID 为 key；native `parent_id` 都指向该 Run。显式迁移转换器保留新 source 的数字 `meeting_audit` key，也只在转换中处理历史 `meeting` 加 `:audit` key。重放检查读取 TaskBusinessKey 中已保存的公开投递键，以及对应的敏感和目标派生版本，确保 Task ID 重映射后仍识别已有 prepared outbound。
 
 Meeting Codex 命令设置原生 `project_doc_max_bytes=0`，不再额外注入工作区 `AGENTS.md`。会议来源、工作人格和本轮冻结的托管 Skill 仍由服务提交；全局原生指令、Schema 和独立会话保持原样。

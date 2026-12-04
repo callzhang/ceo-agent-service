@@ -1262,15 +1262,6 @@ def run_agent_cron_dispatcher_loop(
             account=wechat_service.account_from_state(state), claim_guard=guard,
         )
 
-    meeting_dws = _create_meeting_dws(settings)
-    meeting_runner = MeetingAlignmentCodexRunner(
-        routed_execution=build_production_routed_codex_execution(
-            store=store,
-            workspace=settings.workspace,
-            total_timeout_seconds=settings.codex_timeout_seconds,
-            idle_timeout_seconds=settings.codex_idle_timeout_seconds,
-        )
-    )
     meeting_embedding = (
         EmbeddingClient(
             base_url=embedding_base_url(),
@@ -1284,10 +1275,19 @@ def run_agent_cron_dispatcher_loop(
 
     def consume_meeting(envelope, guard) -> None:
         now = datetime.now().astimezone()
+        # The runner records session and transcript coordinates for this claim.
+        runner = MeetingAlignmentCodexRunner(
+            routed_execution=build_production_routed_codex_execution(
+                store=store,
+                workspace=settings.workspace,
+                total_timeout_seconds=settings.codex_timeout_seconds,
+                idle_timeout_seconds=settings.codex_idle_timeout_seconds,
+            )
+        )
         consume_claimed_meeting_alignment_job(
             store,
-            meeting_dws,
-            meeting_runner,
+            _create_meeting_dws(settings),
+            runner,
             store.get_meeting_alignment_job(int(envelope.source_id)),
             now=now,
             embedding_client=meeting_embedding,
@@ -1335,7 +1335,7 @@ def run_agent_cron_dispatcher_loop(
             claim_guard=guard,
         )
 
-    todo_dws = None if settings.dry_run else meeting_dws
+    todo_dws = None if settings.dry_run else _create_meeting_dws(settings)
 
     def consume_business_task_todo_sync_outbox(envelope, guard) -> None:
         if todo_dws is None:
@@ -1583,19 +1583,15 @@ def consume_once(settings: WorkerSettings) -> int:
     return processed
 
 
-#: Queues whose turns all share one Codex session, so they run one at a time.
-#: Task Agent (work_summary) resumes the shared Task session on every turn;
-#: with two workers the second hit "already has an active writer" while the
-#: first held it, retried for about 70 s, and failed its work item for good --
-#: 25 items between 21:47 and 23:27 on 2026-09-24.
-SINGLE_SESSION_ADAPTERS = frozenset({"meeting", "work_summary"})
-
-
 def _adapter_worker_counts(adapter_names, agent_capacity: int) -> dict[str, int]:
-    return {
-        name: 1 if name in SINGLE_SESSION_ADAPTERS else agent_capacity
-        for name in adapter_names
-    }
+    counts = dict.fromkeys(adapter_names, agent_capacity)
+    if "work_summary" in counts:
+        # Task Agent resumes a shared session with a single active writer.
+        counts["work_summary"] = 1
+    if "meeting" in counts:
+        # Reserve capacity for other queues before admitting a second meeting.
+        counts["meeting"] = 2 if agent_capacity >= 3 else 1
+    return counts
 
 
 def process_work_items_command(settings: WorkerSettings) -> int:

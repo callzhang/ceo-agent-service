@@ -7504,10 +7504,12 @@ def test_agent_cron_dispatcher_owns_all_migrated_consumer_queues(
     assert health["latest_error_at"] == ""
 
 
-def test_agent_cron_dispatcher_dry_run_leaves_todo_outbox_unclaimed(
-    monkeypatch, tmp_path
+@pytest.mark.parametrize(("capacity", "meeting_slots"), [(2, 1), (3, 2)])
+def test_agent_cron_dispatcher_isolates_meeting_runs_in_dry_run(
+    monkeypatch, tmp_path, capacity, meeting_slots
 ):
     captured = {}
+    meeting_runs = {}
 
     class StopDispatcher(Exception):
         pass
@@ -7518,6 +7520,14 @@ def test_agent_cron_dispatcher_dry_run_leaves_todo_outbox_unclaimed(
 
         def run(self, *, stop_event):
             del stop_event
+            consume = captured["consumers"]["meeting"]
+            pool = captured["executors"]["meeting"]
+            futures = [
+                pool.submit(consume, SimpleNamespace(source_id=str(job_id)), object())
+                for job_id in (101, 102)
+            ]
+            for future in futures:
+                future.result(timeout=5)
 
         def drain(self):
             captured["drained"] = True
@@ -7530,7 +7540,13 @@ def test_agent_cron_dispatcher_dry_run_leaves_todo_outbox_unclaimed(
     monkeypatch.setattr(cli, "_scheduled_task_option_service", lambda *_: object())
     monkeypatch.setattr(cli, "_create_service_worker", lambda *_: object())
     monkeypatch.setattr(cli, "_create_meeting_dws", lambda *_: object())
-    monkeypatch.setattr(cli, "MeetingAlignmentCodexRunner", lambda **_: object())
+    monkeypatch.setattr(
+        AutoReplyStore, "get_meeting_alignment_job", lambda _, job_id: job_id
+    )
+    monkeypatch.setattr(
+        cli, "consume_claimed_meeting_alignment_job",
+        lambda _store, _dws, runner, job, **_: meeting_runs.__setitem__(job, runner),
+    )
     monkeypatch.setattr(cli, "TaskAgentCodexRunner", lambda **_: object())
     monkeypatch.setattr(cli, "TaskAgentRunner", lambda *_: object())
     monkeypatch.setattr(cli, "_build_okr_review_runner", lambda *_: object())
@@ -7545,7 +7561,10 @@ def test_agent_cron_dispatcher_dry_run_leaves_todo_outbox_unclaimed(
 
     with pytest.raises(StopDispatcher):
         cli.run_agent_cron_dispatcher_loop(
-            WorkerSettings(db_path=tmp_path / "worker.sqlite3", dry_run=True),
+            WorkerSettings(
+                db_path=tmp_path / "worker.sqlite3", dry_run=True,
+                consumer_workers=capacity,
+            ),
             object(),
             wake_event=threading.Event(),
         )
@@ -7557,8 +7576,11 @@ def test_agent_cron_dispatcher_dry_run_leaves_todo_outbox_unclaimed(
     assert captured["drained"] is True
     assert set(captured["executors"]) == set(captured["consumers"])
     assert len({id(executor) for executor in captured["executors"].values()}) == 6
-    assert captured["max_in_flight"]["meeting"] == 1
-    assert captured["shared_max_in_flight"] == 2
+    assert captured["max_in_flight"]["meeting"] == meeting_slots
+    assert captured["max_in_flight"]["work_summary"] == 1
+    assert captured["shared_max_in_flight"] == capacity
+    assert meeting_runs[101] is not meeting_runs[102]
+    assert meeting_runs[101].routed_execution is not meeting_runs[102].routed_execution
 
 
 def test_run_service_requeues_processing_reply_tasks_on_startup(tmp_path, monkeypatch):
