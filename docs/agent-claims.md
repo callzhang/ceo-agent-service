@@ -56,6 +56,8 @@ reverts committed work they did not author.
 
 ## Current claims
 
+| codex-meeting-history-order-20261204 | `app/meeting_alignment_agent.py`, `tests/test_meeting_alignment_agent.py`, runtime and architecture read notes, own row | Fix the remaining native DWS pagination failure on the default sort order. | 2026-12-04 |
+
 
 
 
