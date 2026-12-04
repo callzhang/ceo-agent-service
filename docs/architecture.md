@@ -1423,7 +1423,7 @@ Derek 的设计决定：Consumer 运行在各 CLI 的原生 auto 模式里（Cod
 
 ### 微信草稿、桌面提醒与发送核验
 
-内置微信渠道已于 2026-12-03 下线：定时任务 `wechat-message-check-v1` 退役，服务不启动微信 sender。微信将作为外部渠道 skill 重新接入（Reader 读消息，浮窗 Writer 展示已审核草稿，由本人复制发送；仓库与服务都不含解密实现）。本节以下描述下线前的行为。
+内置微信渠道已于 2026-12-03 下线：定时任务 `wechat-message-check-v1` 退役，服务不启动微信 sender。微信将作为外部渠道 skill 重新接入（Reader 读消息，浮窗 Writer 展示已审核草稿，由本人复制发送；仓库与服务都不含解密实现）。渠道 skill 的 Writer 轮询与渠道无关的 `GET /api/console/channels/{channel}/reply-drafts`（`app/channel_drafts.py`），返回 `{enabled, drafts, presentation_draft_ids}`，每条草稿含 `id`、`task_id`、`conversation_title`、`conversation_type`、`trigger_at`、`trigger_text`、`reply_text`；未登记的渠道返回 404。微信目前仍由下文的草稿队列供数。本节以下描述下线前的行为。
 
 本地草稿结果引用已审核候选，避免复制正文时重新渲染或追加后缀。任务完成后，History 独立显示「待本人发送」。工作台每个账号、会话类型和会话仅提供最新可用草稿。工作台和桌面提醒读取同一个仅本机可访问的队列；「微信前台时显示草稿」默认关闭。
 

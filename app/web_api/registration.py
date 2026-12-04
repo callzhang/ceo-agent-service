@@ -2542,6 +2542,15 @@ def register_console_routes(
                               "related_attempts": related,
                               "message": "本机执行记录不可用" if rendered.missing else ""})
 
+    @app.get("/api/console/channels/{channel}/reply-drafts")
+    def console_channel_reply_drafts(channel: str):
+        from app.channel_drafts import channel_draft_queue
+
+        queue = channel_draft_queue(store_factory(), channel)
+        if queue is None:
+            raise HTTPException(status_code=404, detail=f"unknown chat channel: {channel}")
+        return item_envelope(queue)
+
     @app.get("/api/console/wechat/reply-drafts")
     def console_wechat_reply_drafts():
         from app.wechat.reply_drafts import reply_draft_queue
