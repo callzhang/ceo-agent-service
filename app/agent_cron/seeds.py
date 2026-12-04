@@ -24,8 +24,6 @@ DINGTALK_CALENDAR_INVITE_MIGRATION_KEY = "dingtalk-calendar-invite-check-v1"
 DINGTALK_CALENDAR_INVITE_SERVICE_COMMAND = "calendar-invites-once"
 DINGTALK_MESSAGE_RECOVERY_MIGRATION_KEY = "dingtalk-message-recovery-v1"
 DINGTALK_MESSAGE_RECOVERY_SERVICE_COMMAND = "recover-recent-messages"
-WECHAT_MESSAGE_MIGRATION_KEY = "wechat-message-check-v1"
-WECHAT_MESSAGE_SERVICE_COMMAND = "wechat-produce-once"
 DINGTALK_MEETING_MIGRATION_KEY = "dingtalk-meeting-check-v1"
 DINGTALK_MEETING_SERVICE_COMMAND = "scan-meetings-once"
 DINGTALK_OA_MIGRATION_KEY = "dingtalk-oa-check-v1"
@@ -36,6 +34,14 @@ MEETING_TODO_SERVICE_COMMAND = "scan-meeting-todos-once"
 # so the scheduled 投递到期的跟进事项 task is retired. Seeding deletes a copy
 # that an earlier seed created.
 RETIRED_FOLLOW_UP_DELIVERY_MIGRATION_KEY = "follow-up-delivery-v1"
+# Derek, 2026-12-03: the built-in WeChat channel is offline. Its reader and
+# writer move out of this service into an external channel skill, so the
+# scheduled 处理已授权会话的新微信消息 task is retired the same way.
+RETIRED_WECHAT_MESSAGE_MIGRATION_KEY = "wechat-message-check-v1"
+RETIRED_MIGRATION_KEYS = (
+    RETIRED_FOLLOW_UP_DELIVERY_MIGRATION_KEY,
+    RETIRED_WECHAT_MESSAGE_MIGRATION_KEY,
+)
 EMAIL_MESSAGE_MIGRATION_KEY = "email-message-check-v1"
 EMAIL_MESSAGE_SERVICE_COMMAND = "email-message-check-once"
 
@@ -102,12 +108,6 @@ SCHEDULED_TASK_DEFAULT_COPY = {
         description="会议结束且听记可用后，由 Agent 总结关键结论、分歧和行动项，确保管理者观点被准确传达；发现未对齐时发送会后澄清。",
         old_name="检查 DingTalk 会议",
         old_description="扫描已结束的 DingTalk 会议，并创建会议处理任务。",
-    ),
-    WECHAT_MESSAGE_MIGRATION_KEY: ScheduledTaskDefaultCopy(
-        name="处理已授权会话的新微信消息",
-        description="读取已配置会话的新消息和群聊 @，为需要回复的消息生成已审核草稿，并核验本人的人工发送。",
-        old_name="检查微信消息",
-        old_description="检查已配置微信会话的新消息，并创建后续处理任务。",
     ),
     DINGTALK_OA_MIGRATION_KEY: ScheduledTaskDefaultCopy(
         name="处理新的钉钉 OA 审批",
@@ -177,14 +177,6 @@ CALENDAR_INVITE_CONSUMER_PROMPT = (
     "使用 $ceo-calendar-invite 处理 Trigger 发现的真实钉钉日历邀请；使用 "
     "$dingtalk-calendar 读取最新邀请和冲突日程，并在需要向邀请人澄清时使用 "
     "$dingtalk-chat。不要新增复盘或摘要任务。"
-)
-LEGACY_WECHAT_MESSAGE_CONSUMER_PROMPT = (
-    "使用 $ceo-wechat 处理 Trigger 发现的真实微信消息，严格保留已配置联系人、"
-    "群@、auto-confirm 和 sender 授权边界；不要新增复盘或摘要任务。"
-)
-WECHAT_MESSAGE_CONSUMER_PROMPT = (
-    "使用 $ceo-wechat 处理 Trigger 发现的新微信消息，按已配置的好友和群聊 @ 范围判断是否需要回复。"
-    "需要回复时生成待本人发送的草稿。"
 )
 MEETING_CONSUMER_PROMPT = (
     "使用 $ceo-meeting-work 处理 Trigger 发现的真实会议，并按需使用 "
@@ -412,15 +404,6 @@ SCHEDULED_TASK_DEFAULTS = (
         prompt=MEETING_CONSUMER_PROMPT,
         managed=("ceo-meeting-work",),
         operation=("dingtalk-minutes", "dingtalk-calendar"),
-    ),
-    ScheduledTaskDefault(
-        migration_key=WECHAT_MESSAGE_MIGRATION_KEY,
-        cron_expression="0 */5 * * * *",
-        command=WECHAT_MESSAGE_SERVICE_COMMAND,
-        prompt=WECHAT_MESSAGE_CONSUMER_PROMPT,
-        managed=("ceo-wechat",),
-        previous_prompt=LEGACY_WECHAT_MESSAGE_CONSUMER_PROMPT,
-        previous_refs_match_current=True,
     ),
     ScheduledTaskDefault(
         migration_key=DINGTALK_OA_MIGRATION_KEY,
@@ -653,7 +636,7 @@ def seed_scheduled_tasks(
         )
         for default in SCHEDULED_TASK_DEFAULTS
     )
-    _retire_follow_up_delivery_task(store=store, now=now)
+    _retire_seeded_tasks(store=store, now=now)
     return tasks
 
 
@@ -683,14 +666,12 @@ def _upgrade_default_schedule(
     )
 
 
-def _retire_follow_up_delivery_task(
-    *, store: AutoReplyStore, now: datetime | None
-) -> None:
-    """Delete the retired follow-up delivery task if an earlier seed made it.
+def _retire_seeded_tasks(*, store: AutoReplyStore, now: datetime | None) -> None:
+    """Delete retired repository tasks that an earlier seed made.
 
     The delete is the console's own soft delete: the row and its runs stay as
     history, the task stops being listed and never fires again.
     """
     for task in store.list_scheduled_tasks():
-        if task.migration_key == RETIRED_FOLLOW_UP_DELIVERY_MIGRATION_KEY:
+        if task.migration_key in RETIRED_MIGRATION_KEYS:
             store.delete_scheduled_task(task.id, expected_version=task.version, now=now)

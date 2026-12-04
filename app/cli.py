@@ -3750,25 +3750,14 @@ def run_oa_pending_scan_loop(
 
 
 def _wechat_service_components(settings: WorkerSettings) -> tuple:
-    """Keep only WeChat delivery internal; Cron and Dispatcher own discovery/work.
+    """Start no WeChat component: the built-in channel is offline.
 
-    The account capability is written asynchronously by the dedicated Reader
-    app, so gating component creation on a startup snapshot would lose the
-    channel permanently after a launchd race. Disabled by default; auto-send
-    remains separately gated.
+    Derek, 2026-12-03: the built-in WeChat reader and writer are taken offline
+    and move into an external channel skill. The sender loop is not started
+    whatever ``CEO_WECHAT_SENDER_ENABLED`` says, so nothing is typed into WeChat.
     """
-    from app import config as _cfg
-
-    if not _cfg.wechat_reader_enabled():
-        return ()
-
-    components = []
-    # The sender loop only auto-sends in 'auto' mode; in 'confirm' mode (default)
-    # it holds ready_to_send deliveries for explicit approval. Only start it when
-    # sending is enabled at all.
-    if _cfg.wechat_sender_enabled():
-        components.append(("wechat-sender", lambda: _run_wechat_sender_loop(settings)))
-    return tuple(components)
+    del settings
+    return ()
 
 
 def _run_wechat_sender_loop(settings: WorkerSettings) -> None:

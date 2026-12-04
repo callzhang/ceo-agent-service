@@ -1174,6 +1174,8 @@ Consumer 或 Audit，也不产生 reply task、agent run 或 reply_attempt。
 成功留在运行记录；等待重试、跳过、仍在执行及单纯派发均不弹窗。定时任务配置没有通知开关，旧偏好仅用于保持运行快照的身份。
 终态保存后，通知以尽力投递处理。所有桌面通知后端均不可用时记录错误，Task 或 run 保留其真实终态。
 
+**内置微信渠道已于 2026-12-03 下线。** 启动 seed 软删除 `wechat-message-check-v1`（运行记录保留，不再触发），`wechat-produce-once` 不再被任何种子任务调用；无论 `CEO_WECHAT_SENDER_ENABLED` / `CEO_WECHAT_SEND_MODE` 如何，服务都不启动微信 sender 循环，不会向微信输入或发送。微信将改由外部渠道 skill 接入。本节以下内容描述下线前的行为，对应代码仍在仓库中，迁移完成后删除。
+
 `wechat-produce-once` 默认每五分钟对唯一就绪的微信账号跑一次 producer。Reader 的可用性是
 `wechat.reader` 健康事实而不是 trigger 失败：没有就绪账号时命令返回跳过摘要；Reader IPC 连续
 失败 3 次时请求一次 Reader 重启、把健康标为 degraded 并只记录一条
@@ -1194,11 +1196,12 @@ Reader 会把 WeChat 共享文章的标题、摘要和 URL 解码为文本，因
 用户配置。Status 为每个实际 adapter 展示 pending、oldest、running 和 latest error；scheduler
 进程/扫描健康与 scheduled run 的业务结果分别展示，空队列不会制造 Agent run。
 
-默认业务生产任务通过稳定 migration key 幂等 seed，共 14 个（11 个服务命令；CEO 日报、CEO 管理周报和 OKR 管理周报是 Agent 任务）：邮件、钉钉消息、钉钉日历邀请、每小时
-`:30` 的“恢复近期 DingTalk 消息”、会议、微信 reader、OA、会议行动项、Chrome 登录态同步、听记权限申请、CEO 日报、CEO 管理周报、每周 OKR，以及每天
+默认业务生产任务通过稳定 migration key 幂等 seed，共 13 个（10 个服务命令；CEO 日报、CEO 管理周报和 OKR 管理周报是 Agent 任务）：邮件、钉钉消息、钉钉日历邀请、每小时
+`:30` 的“恢复近期 DingTalk 消息”、会议、OA、会议行动项、Chrome 登录态同步、听记权限申请、CEO 日报、CEO 管理周报、每周 OKR，以及每天
 `20:00`（`Asia/Shanghai`）的 AI 听记同步；清单以 `app/agent_cron/seeds.py` 为准。服务命令任务不创建 Agent run，旧的 producer timing loops
-已移除。以 Agent 形式创建的旧 `dingtalk-message-check-v1`、`wechat-message-check-v1`、会议、OA、工作来源和
+已移除。以 Agent 形式创建的旧 `dingtalk-message-check-v1`、会议、OA、工作来源和
 `ceo-minutes-sync-daily-v1` 在启动时原地转换为命令形式（保留名称、Cron、时区和启用状态，已删除的不动）。
+已退役的 `follow-up-delivery-v1` 与 `wechat-message-check-v1`（`RETIRED_MIGRATION_KEYS`）在启动时由控制台同一软删除移除：行和运行记录保留，不再列出、不再触发。
 其中“会议行动项”命令还会在同一轮只读发现管理周报、项目管理部周报和部门产研周报；报告按文档内容摘要建立带
 文档 ID、链接、统计周期和内容 digest 的 `work_summary` 输入，重复扫描同一 digest 不重复入队。较大输入的逻辑 JSON 字段使用带版本标记的无损压缩 BLOB，最终 Tasks 向量保留其 SQLite 值类型；Task Agent、语义导入、项目修复和 Attention 投影在读取边界解码。副本回放以当前投影返回的精确 TEXT/BLOB 值做 CAS、通过当前 Tasks 写入器沿用既有 codec，准确来源／状态／正文指纹及 lease 校验不变；小 payload 保持普通 JSON。`python -m app.work_summary_payload --db <database>` 只对仍需保留正文的非终态行按小批事务压缩，可续跑；done/skipped 行继续使用终态精简，不删数据或自动 VACUUM。
 新安装创建的全部默认任务都是暂停状态，用户配好连接器后自行启用；seed 从不改变已有任务的启用状态

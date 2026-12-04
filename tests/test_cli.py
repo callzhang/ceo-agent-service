@@ -7958,9 +7958,12 @@ def test_wechat_service_components_present_when_reader_ready(monkeypatch, tmp_pa
     assert [name for name, _ in comps] == []
 
 
-def test_wechat_service_components_wait_when_ready_account_has_no_self_id(
+def test_wechat_service_components_start_no_sender_while_the_channel_is_offline(
     monkeypatch, tmp_path,
 ):
+    """Derek, 2026-12-03: production ran CEO_WECHAT_SENDER_ENABLED=1 with
+    CEO_WECHAT_SEND_MODE=auto. The built-in channel is offline, so even those
+    settings and a ready account start no sender loop."""
     import types
     from app import cli
     from app.store import AutoReplyStore
@@ -7969,14 +7972,13 @@ def test_wechat_service_components_wait_when_ready_account_has_no_self_id(
     store = AutoReplyStore(db)
     store.upsert_wechat_read_state(
         account_id="a1", account_dir="/a1", db_dir="/a1/db_storage",
-        app_version="4.1.10", self_user_id="", capability_status="ready",
+        app_version="4.1.10", self_user_id="self-1", capability_status="ready",
     )
     monkeypatch.setenv("CEO_WECHAT_READER_ENABLED", "1")
     monkeypatch.setenv("CEO_WECHAT_SENDER_ENABLED", "1")
+    monkeypatch.setenv("CEO_WECHAT_SEND_MODE", "auto")
 
-    assert [name for name, _ in cli._wechat_service_components(
-        types.SimpleNamespace(db_path=db)
-    )] == ["wechat-sender"]
+    assert cli._wechat_service_components(types.SimpleNamespace(db_path=db)) == ()
 
 
 def _wechat_sender_loop_store(tmp_path, monkeypatch):

@@ -197,10 +197,6 @@ READABLE_BUILTIN_COPY = {
         "同步会议结论与管理者视角",
         "会议结束且听记可用后，由 Agent 总结关键结论、分歧和行动项，确保管理者观点被准确传达；发现未对齐时发送会后澄清。",
     ),
-    "wechat-message-check-v1": (
-        "处理已授权会话的新微信消息",
-        "读取已配置会话的新消息和群聊 @，为需要回复的消息生成已审核草稿，并核验本人的人工发送。",
-    ),
     "dingtalk-oa-check-v1": (
         "处理新的钉钉 OA 审批",
         "发现新的或有新处理记录的待审批 OA 后，由 Agent 读取完整材料与审批流水，判断同意、拒绝或评论补充要求，并在执行后核验结果。",
@@ -924,7 +920,6 @@ def test_every_fixed_discovery_check_is_a_service_command(
         "dingtalk-calendar-invite-check-v1": "calendar-invites-once",
         "dingtalk-message-recovery-v1": "recover-recent-messages",
         "dingtalk-meeting-check-v1": "scan-meetings-once",
-        "wechat-message-check-v1": "wechat-produce-once",
         "dingtalk-oa-check-v1": "scan-oa-approvals",
         "work-source-scan-daily-v1": "scan-meeting-todos-once",
     }
@@ -950,7 +945,6 @@ def test_every_fixed_discovery_check_is_a_service_command(
             "dingtalk-minutes",
             "dingtalk-calendar",
         ],
-        "wechat-message-check-v1": ["ceo-wechat"],
         "dingtalk-oa-check-v1": [
             "dingtalk-oa-approval",
             "stardust-oa-finance-review",
@@ -1023,71 +1017,43 @@ def test_every_fixed_discovery_check_is_a_service_command(
     assert okr.skill_refs[0].skill_name == "ceo-weekly-okr-report"
 
 
-def test_seed_creates_wechat_existing_producer_every_five_minutes(
-    tmp_path: Path,
-) -> None:
-    store = AutoReplyStore(tmp_path / "wechat.sqlite3")
+def test_seed_deletes_the_retired_wechat_message_task(tmp_path: Path) -> None:
+    """Derek, 2026-12-03: the built-in WeChat channel is offline.
+
+    Production held an enabled 处理已授权会话的新微信消息
+    (``wechat-message-check-v1``, command ``wechat-produce-once``, every five
+    minutes). Seeding no longer creates it and soft-deletes the existing one,
+    so it never fires again and its runs stay as history.
+    """
+    store = AutoReplyStore(tmp_path / "retired-wechat.sqlite3")
+    retired = store.create_scheduled_task(
+        migration_key="wechat-message-check-v1",
+        name="处理已授权会话的新微信消息",
+        command="wechat-produce-once",
+        cron_expression="0 */5 * * * *",
+        timezone_name="Asia/Shanghai",
+        enabled=True,
+        now=NOW,
+    )
     options = _options(tmp_path, store, healthy_routes={"codex_oauth"})
 
-    task = next(
-        item
-        for item in seed_scheduled_tasks(
-            store=store, options=options, working_directory=tmp_path, now=NOW
-        )
-        if item.migration_key == "wechat-message-check-v1"
+    tasks = seed_scheduled_tasks(
+        store=store, options=options, working_directory=tmp_path, now=NOW
     )
-
-    assert (task.name, task.description) == READABLE_BUILTIN_COPY[
-        "wechat-message-check-v1"
-    ]
-    assert task.cron_expression == "0 */5 * * * *"
-    assert task.timezone_name == "Asia/Shanghai"
-    assert task.command == "wechat-produce-once"
-    assert task.enabled is False
-    assert "$ceo-wechat" in task.prompt and task.runtime_id == ""
-    assert [ref.skill_name for ref in task.skill_refs] == ["ceo-wechat"]
-    assert task.runtime_options == {} and task.required_runtime_capabilities == ()
-
-
-def test_startup_seed_keeps_untouched_legacy_wechat_agent_task_paused_as_a_command(
-    tmp_path: Path,
-) -> None:
-    store = AutoReplyStore(tmp_path / "legacy-wechat-agent.sqlite3")
-    options = _options(
-        tmp_path,
-        store,
-        healthy_routes={"codex_oauth"},
-        operation_skills=("dingtalk-chat",),
-    )
-    untouched = _legacy_message_agent_task(
-        store, options, tmp_path, migration_key="wechat-message-check-v1", enabled=False
-    )
-    edited_seed = _legacy_message_agent_task(
-        store,
-        options,
-        tmp_path,
-        migration_key="dingtalk-message-check-v1",
-        enabled=True,
-    )
-    edited = store.set_scheduled_task_enabled(
-        edited_seed.id, enabled=False, expected_version=edited_seed.version, now=NOW
-    )
-
-    seeded = seed_scheduled_tasks(
+    seed_scheduled_tasks(
         store=store,
         options=options,
         working_directory=tmp_path,
         now=NOW + timedelta(minutes=1),
     )
 
-    wechat = _task_by_key(seeded, "wechat-message-check-v1")
-    assert wechat.id == untouched.id and untouched.version == 1
-    assert wechat.command == "wechat-produce-once"
-    assert wechat.enabled is False
-    assert wechat.cron_expression == untouched.cron_expression
-    message = _task_by_key(seeded, "dingtalk-message-check-v1")
-    assert message.id == edited.id and message.command == "produce-once"
-    assert message.enabled is False
+    assert "wechat-message-check-v1" not in {task.migration_key for task in tasks}
+    assert all(
+        task.command != "wechat-produce-once" for task in store.list_scheduled_tasks()
+    )
+    deleted = store.get_scheduled_task(retired.id, include_deleted=True)
+    assert deleted is not None
+    assert deleted.deleted_at is not None
 
 
 def test_seed_creates_hourly_oa_check_with_real_operation_skill(
@@ -1614,6 +1580,8 @@ def test_proactive_cron_triggers_create_snapshotted_business_inputs(
                         produced.append("recover-recent-messages") or "queued=0"
                     )
                 ),
+                # Still in the command catalog until the WeChat code is
+                # removed; no seeded task runs it any more.
                 "wechat-produce-once": (
                     lambda: unknown_service_result(
                         produced.append("wechat-produce-once") or "queued=0"
@@ -1673,7 +1641,6 @@ def test_proactive_cron_triggers_create_snapshotted_business_inputs(
         "scan-oa-approvals",
         "sync-chrome-cookies",
         "sync-minutes-once",
-        "wechat-produce-once",
     ]
     for task in tasks:
         runs = store.list_scheduled_task_runs(task.id)
@@ -1822,7 +1789,7 @@ def test_seeds_no_longer_depend_on_runtime_health(tmp_path: Path) -> None:
         store=store, options=options, working_directory=tmp_path, now=NOW
     )
 
-    assert len(tasks) == 14
+    assert len(tasks) == 13
     agent_tasks = {
         "ceo-weekly-report-saturday-v1",
         "ceo-daily-report-daily-v1",
