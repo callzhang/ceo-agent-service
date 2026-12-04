@@ -650,6 +650,8 @@ Codex 角色使用原生 code_mode_only 和 V8 host。Consumer 的内建 functio
 
 OA 表单附件和评论附件的 `page_number` 请求不要求同一 MCP 进程先读元数据。当前进程没有该准确流程／文件／文件名的本地原件时，先复用原有的流程限定下载与材料化路径取得原件，再执行原有分页渲染；重试后的新 MCP 进程和展示文件名变化都不再被误报为页面来源不可用。原件仅缓存到本进程退出，来源 ID、大小／解压限制、文件类型、页码范围、SHA-256 和真实 provider 错误保持原样。
 
+共享 XLSX 读取器按工作簿所在目录解析相对的工作表部件路径，按压缩包根解析以 `/` 开头的部件路径。OA 表单、评论附件和钉盘文件使用同一解析方式。
+
 `read_dingtalk_oa_process_attachment` 下载后的临时文件路径由材料层显式返回，不依赖 PDF/图片/表格抽取器是否自行附带 `path`。因此表格正文已成功抽取时，两角色都能缓存该准确来源；实例 ID、文件 ID、原字节摘要、大小上限、OCR 分页和 provider 失败语义保持原样。PPTX 使用独立的压缩/解压上限，并为嵌入图片提供按阅读顺序编号的逐页读取；`page_number` 返回来源幻灯片号、原文件摘要及有界 JPEG，由原生 OCR MCP 逐页识别，不把整份大演示文稿塞入一次工具响应。
 
 钉盘只读文件的 `preview_dingtalk_drive_file` 使用 OA 专用 Chrome profile `oa-drive-preview-profile` 的原生钉钉登录。操作者用 `python -m app.drive_preview_browser --login` 打开独立窗口登录，退出该专用 Chrome 后由两角色的无头预览工具复用。后台预览不读取常规 Chrome 的 cookie 快照；`drive_preview_login_required` 表示服务端的专用登录需要恢复。

@@ -1302,7 +1302,8 @@ def _xlsx_sheet_parts(workbook: zipfile.ZipFile) -> list[tuple[str, str]]:
         )
         target = targets.get(relationship_id, "")
         if target:
-            sheets.append((sheet.attrib.get("name", "Sheet"), f"xl/{target}"))
+            member = posixpath.normpath(posixpath.join("xl", target)).lstrip("/")
+            sheets.append((sheet.attrib.get("name", "Sheet"), member))
     if sheets:
         return sheets
     return [
