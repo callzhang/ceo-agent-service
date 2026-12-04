@@ -56,6 +56,8 @@ reverts committed work they did not author.
 
 ## Current claims
 
+| codex-meeting-direct-summary-followup | app/meeting_alignment_agent.py (Consumer prompt and target correction only); tests/test_meeting_alignment_agent.py; docs/runtime-mechanism.md; own claim | #422326 and #422219: make the existing non-attendee follow-up limit explicit for a direct summary and actionable during target correction. No validator, Audit or sender changes. | 2026-12-04 |
+
 
 
 
