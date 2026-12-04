@@ -22,7 +22,7 @@ function attempt(id: string) {
     metadata: [], trigger: { title: "Trigger", text: "任务输入" }, audit_explanation: { title: "审计说明", text: "已核验" }, generated_reply: { title: "业务结果", text: marker(id) },
     feedback: { reviewer_feedback: `反馈 ${id}`, corrected_reply: "", feedback_url: `/api/console/history/${id}/feedback`, events: [] }, decision_options: [], audit_summary: "", draft_reply: "", failure_reason: "", recovery_state: "", action_pills: [], quality_warnings: [], context_only_info: "", references: [], agent_execution_record: true, revision_count: 0,
     oa: { process_instance_id: "", task_id: "", url: "", action: "", remark: "", result: {} }, calendar: { event_id: "", response_status: "", result: {} },
-    actions: { can_rerun: false, can_recall: false, can_submit_feedback: true, rerun_url: "", rerun_label: "", rerun_confirmation: "", recall_url: "", feedback_url: `/api/console/history/${id}/feedback`, consumer_url: "", audit_url: "", agent_url: "", dingtalk_url: "", terminal: true, action_label: "无需操作", wechat_open_url: `/api/console/history/${id}/open-wechat` },
+    actions: { can_rerun: false, can_recall: false, can_submit_feedback: true, rerun_url: "", rerun_label: "", rerun_confirmation: "", recall_url: "", feedback_url: `/api/console/history/${id}/feedback`, consumer_url: "", audit_url: "", agent_url: "", dingtalk_url: "", terminal: true, action_label: "无需操作" },
     tool_uses: [], email: null, agent_sessions: [], runtime_attempts: [], created_at: "now", updated_at: "now" };
 }
 function project(id: string) {
@@ -117,12 +117,18 @@ it.each(["resolve", "reject"] as const)("project isolates CRM input and late %s 
 it.each(["action", "feedback"])("attempt isolates a pending $0 result and draft from another Attempt", async (operation) => {
   const c = cases[4];
   const pending = deferred();
-  api.attempt.mockImplementation((id: string) => Promise.resolve(response(c, id)));
+  api.attempt.mockImplementation((id: string) => {
+    const item = attempt(id);
+    return Promise.resolve({ item: { ...item, actions: { ...item.actions, can_rerun: true, rerun_url: `/api/console/history/${id}/rerun`, rerun_label: "重新处理", rerun_confirmation: "确认重新处理？" } }, meta: { snapshot_at: "now" } });
+  });
   api.command.mockReturnValue(pending.promise);
   renderCase(c);
   await screen.findByText(marker("1"));
   fireEvent.change(screen.getByLabelText("内部反馈意见"), { target: { value: "旧记录未保存草稿" } });
-  fireEvent.click(screen.getByRole("button", { name: operation === "action" ? "查看微信消息" : "保存反馈" }));
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  fireEvent.click(screen.getByRole("button", { name: operation === "action" ? "重新处理" : "保存反馈" }));
+  confirm.mockRestore();
+  expect(api.command).toHaveBeenCalledWith(`/api/console/history/1/${operation === "action" ? "rerun" : "feedback"}`, ...(operation === "feedback" ? [{ feedback: "旧记录未保存草稿", corrected_reply: "" }] : []));
   fireEvent.click(screen.getByRole("link", { name: "切换详情" }));
   await screen.findByText(marker("2"));
   expect(screen.getByLabelText("内部反馈意见")).toHaveValue("反馈 2");
