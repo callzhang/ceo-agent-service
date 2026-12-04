@@ -1476,6 +1476,20 @@ def _analyze_meeting_job(
         )
         return
     except MeetingAlignmentTargetError as exc:
+        if (
+            job.attempts < max_attempts
+            and job.send_result_json == "{}"
+            and not store.meeting_has_outbound_history(job.id)
+        ):
+            kind = "meeting_target_revision"
+            _record_agent_run(
+                store, runner, run_id, status="retry", error=_error_json(kind, str(exc)),
+            )
+            _retry_or_fail(
+                store, job, kind=kind, exc=exc, now=now,
+                retry_delay=retry_delay, max_attempts=max_attempts,
+            )
+            return
         error = _error_json("meeting_target", str(exc))
         _record_agent_run(
             store,

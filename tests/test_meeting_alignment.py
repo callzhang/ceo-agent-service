@@ -4307,7 +4307,9 @@ def test_a_rejected_target_is_kept_with_the_failure(tmp_path):
     job_id = seed_consumer_job(store, dws)
     runner = FakeMeetingRunner(rejected_direct_decision())
 
-    assert consume_meeting_alignment_jobs(store, dws, runner, now=NOW, limit=1) == 1
+    assert consume_meeting_alignment_jobs(
+        store, dws, runner, now=NOW, limit=1, max_attempts=1,
+    ) == 1
 
     job = store.get_meeting_alignment_job(job_id)
     assert job.status == "failed"
@@ -4316,6 +4318,78 @@ def test_a_rejected_target_is_kept_with_the_failure(tmp_path):
     assert job.target_id == "u-unverified"
     assert job.target_title == "Unverified"
     assert json.loads(job.decision_json)["target"]["title"] == "Unverified"
+
+
+@pytest.mark.parametrize("has_outbound_history", [False, True])
+def test_consumer_target_rejection_returns_to_revision_with_prior_audit(
+    tmp_path, has_outbound_history,
+):
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    dws = ConsumerDws()
+    job_id = seed_consumer_job(store, dws)
+    corrected = consumer_send_decision()
+    prior_audit = persist_audited_meeting_decision(
+        corrected,
+        MeetingAlignmentAuditResult(
+            outcome="return",
+            summary="One action is missing from the summary",
+            feedback=MeetingAlignmentAuditFeedback(
+                rule="Preserve the meeting's assignment",
+                observation="The summary omits the attendee's relay responsibility",
+                requested_revision="State who is responsible for passing on the action",
+            ),
+        ),
+        feedback_cycles=1,
+    )
+    store.update_meeting_alignment_job(job_id, decision_json=prior_audit)
+    payload = corrected.model_dump()
+    payload["target"] = {
+        "kind": "direct", "direct_user_id": "u-a", "title": "A",
+        "conversation_id": "", "candidates": [],
+    }
+    payload["ordinary_follow_up_messages"] = [{
+        "target": {
+            "kind": "direct", "direct_user_id": "u-other", "title": "Other",
+            "conversation_id": "", "candidates": [],
+        },
+        "message": "Please follow up on the action.",
+        "assignment_evidence": "Ask Other to follow up.",
+    }]
+    rejected = FakeMeetingRunner(MeetingAlignmentDecision.model_validate(payload))
+    if has_outbound_history:
+        store.prepare_outbound_postfix(
+            "dingtalk", store.get_meeting_delivery_key(job_id),
+            "Existing prepared message", "Existing source",
+        )
+
+    consume_meeting_alignment_jobs(store, dws, rejected, now=NOW, limit=1)
+
+    job = store.get_meeting_alignment_job(job_id)
+    run = store.list_meeting_alignment_runs(job_id)[0]
+    assert job.status == run.status == ("failed" if has_outbound_history else "retry")
+    assert not hasattr(rejected, "audit_run_id")
+    assert dws.send_calls == []
+    if has_outbound_history:
+        assert json.loads(job.error)["kind"] == "meeting_target"
+        return
+
+    reason = "non-attendee follow-up requires a verified business group and directory"
+    assert json.loads(job.error) == {
+        "kind": "meeting_target_revision",
+        "message": f"ordinary_follow_up_messages[0].target: {reason}",
+    }
+    assert job.decision_json == prior_audit
+    revised = FakeMeetingRunner(corrected)
+    consume_meeting_alignment_jobs(
+        store, dws, revised, now=NOW + timedelta(minutes=10), limit=1, deliver=False,
+    )
+    assert reason in revised.prompts[0]
+    assert "State who is responsible for passing on the action" in revised.prompts[0]
+    assert revised.audit_run_id != run.id
+    job = store.get_meeting_alignment_job(job_id)
+    assert job.status == "ready_to_send"
+    assert json.loads(job.decision_json)["_service_audit"]["feedback_cycles"] == 1
+    assert dws.send_calls == []
 
 
 @pytest.mark.parametrize("duplicate_on_later_page", [False, True])
