@@ -604,3 +604,5 @@ reverts committed work they did not author.
 
 
 
+
+| codex-pre-audit-meeting-target-revision | app/meeting_alignment.py pre-audit target validation; tests/test_meeting_alignment.py focused regression; docs/runtime-mechanism.md; own claim | Return confirmed production pre-audit recipient errors to existing bounded revisions while preserving prior audit and outbound fences. | In progress, isolated from production worktree. |
