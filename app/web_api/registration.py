@@ -2544,7 +2544,7 @@ def register_console_routes(
 
     @app.get("/api/console/channels/{channel}/reply-drafts")
     def console_channel_reply_drafts(channel: str):
-        from app.channel_drafts import channel_draft_queue
+        from app.channels import channel_draft_queue
 
         queue = channel_draft_queue(store_factory(), channel)
         if queue is None:

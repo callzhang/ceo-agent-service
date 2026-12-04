@@ -535,6 +535,20 @@ def wechat_reader_timeout_seconds() -> float:
         return 120.0
 
 
+def wechat_reader_source() -> str:
+    """``skill`` reads WeChat through the messenger-connector skill's Reader CLI;
+    anything else keeps the earlier Reader app reached over its socket."""
+    return "skill" if os.getenv("CEO_WECHAT_READER_SOURCE", "").strip().lower() == "skill" else "app"
+
+
+def wechat_skill_reader() -> Path:
+    """The messenger-connector Reader executable the ``skill`` source runs."""
+    return env_path(
+        "CEO_WECHAT_SKILL_READER",
+        "~/Applications/Messenger Connector Reader.app/Contents/MacOS/Messenger Connector Reader",
+    )
+
+
 def wechat_sender_socket() -> Path:
     return env_path(
         "CEO_WECHAT_SENDER_SOCKET",
