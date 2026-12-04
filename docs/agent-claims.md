@@ -56,7 +56,6 @@ reverts committed work they did not author.
 
 ## Current claims
 
-| codex-repair-errors-16683-ci | `frontend/src/pages/DetailIdentity.test.tsx`; own claim | Restore Attempt action identity regression after removal of the WeChat open action, preserving pending action and feedback coverage. | 2026-12-04 |
 
 
 
