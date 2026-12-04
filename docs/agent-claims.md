@@ -57,8 +57,6 @@ reverts committed work they did not author.
 ## Current claims
 
 
-| codex-meeting-dispatch-capacity-20261204 | `app/cli.py`, dispatcher coverage in `tests/test_cli.py`, meeting dispatcher behavior in `docs/architecture.md` and `docs/runtime-mechanism.md`, own row | Repair production meeting queue starvation by isolating each run and allowing a second meeting within the configured shared capacity. | 2026-12-04 |
-
 
 
 
