@@ -56,8 +56,6 @@ reverts committed work they did not author.
 
 ## Current claims
 
-| codex-scheduled-runtime-preflight-retry-20261204 | `app/agent_cron/consumer.py`, `app/agent_cron/options.py`, scheduled availability tests and smoke case, related architecture and runtime notes, own row | Recover production scheduled executions from temporarily unavailable runtime snapshots without treating them as completed. | 2026-12-04 |
-
 
 
 
