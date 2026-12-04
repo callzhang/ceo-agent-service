@@ -7690,7 +7690,7 @@ def test_run_service_requeues_processing_work_summary_inputs_on_startup(
     assert calls[-1] == ("wait",)
 
 
-def test_run_service_keeps_terminal_user_rejected_wechat_delivery(tmp_path, monkeypatch):
+def test_run_service_preserves_historical_user_rejected_wechat_delivery(tmp_path, monkeypatch):
     db_path = tmp_path / "worker.sqlite3"
     store = AutoReplyStore(db_path)
     store.enqueue_reply_task(
@@ -7740,7 +7740,7 @@ def test_run_service_keeps_terminal_user_rejected_wechat_delivery(tmp_path, monk
     )
 
     delivery = store.get_wechat_delivery_by_id(delivery_id)
-    assert delivery.status == "skipped"
+    assert delivery.status == "failed"
     assert delivery.error == "user_rejected"
     assert calls[-1] == ("wait",)
 

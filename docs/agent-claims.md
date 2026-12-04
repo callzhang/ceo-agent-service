@@ -56,6 +56,8 @@ reverts committed work they did not author.
 
 ## Current claims
 
+| codex-repair-errors-16683-startup-ci | `tests/test_cli.py` user-rejected WeChat startup regression; own claim | Align startup test with retired automatic sender while preserving terminal rejection evidence; no runtime changes. | 2026-12-04 |
+
 
 
 
