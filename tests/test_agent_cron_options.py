@@ -680,3 +680,75 @@ def test_service_command_catalog_exposes_only_editable_trigger_metadata(
         True,
     ]
     assert all(not hasattr(option, "downstream") for option in options)
+
+
+@pytest.mark.parametrize("attempts_exhausted", [False, True])
+def test_claimed_scheduled_execution_does_not_skip_during_runtime_probe_outage(
+    tmp_path, monkeypatch, attempts_exhausted,
+):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from app.agent_cron import consumer as module
+
+    options = _service(
+        tmp_path,
+        snapshots={
+            "codex_oauth": _snapshot(
+                "codex_oauth", healthy=True,
+                checked_at=NOW - timedelta(minutes=10),
+                expires_at=NOW - timedelta(minutes=5),
+            ),
+            "claude_api": _snapshot("claude_api", healthy=False),
+        },
+    )
+    task = SimpleNamespace(
+        id=42, execution_generation="current-generation", channel="scheduled",
+        status="processing", trigger_message_json="{}", conversation_id="scheduled:1",
+        conversation_title="Weekly report", trigger_message_id="trigger-1",
+        trigger_sender="schedule", trigger_text="weekly report",
+        attempts=module.MAX_REPLY_TASK_ATTEMPTS if attempts_exhausted else 1,
+    )
+    store = Mock(spec=AutoReplyStore)
+    store.get_reply_task.return_value = task
+    store.get_reply_task_for_execution.return_value = task
+    store.get_scheduled_task_run_for_reply_execution.return_value = SimpleNamespace(
+        dispatch_status="dispatched", event_id="event-1", scheduled_task_id=1,
+        snapshot=SimpleNamespace(name="Weekly report"),
+    )
+    built = SimpleNamespace(
+        context=SimpleNamespace(trigger_raw_payload={"skills": []}),
+        route=options.runtime_config.routes[0], workspace=tmp_path,
+    )
+    monkeypatch.setattr(
+        module.ScheduledAgentContext, "from_execution_json", lambda *_, **__: built
+    )
+    monkeypatch.setattr("app.task_artifacts.cleanup_terminal_task_artifacts", Mock())
+    orchestrator = Mock()
+    notify = Mock()
+    consumer = module.ScheduledAgentConsumer(
+        store=store, option_service=options, orchestrator_factory=orchestrator,
+        now=lambda: NOW, notification_sender=notify,
+    )
+    guard = Mock(spec=module.ClaimGuard, token=SimpleNamespace(owner="dispatcher", generation=1))
+
+    consumer(SimpleNamespace(source_id=str(task.id)), guard)
+
+    store.skip_scheduled_reply_task.assert_not_called()
+    orchestrator.assert_not_called()
+    if attempts_exhausted:
+        store.defer_reply_task.assert_not_called()
+        failure = store.finalize_reply_task_without_run.call_args.kwargs
+        assert failure["task_status"] == "failed"
+        assert failure["expected_execution_generation"] == task.execution_generation
+        assert "snapshot_expired" in failure["audit_summary"]
+        notify.assert_called_once()
+    else:
+        store.finalize_reply_task_without_run.assert_not_called()
+        retry = store.defer_reply_task.call_args.kwargs
+        assert retry == {
+            "expected_execution_generation": task.execution_generation,
+            "available_at": "2026-09-08 12:01:00",
+            "refund_attempt": False,
+        }
+        notify.assert_not_called()

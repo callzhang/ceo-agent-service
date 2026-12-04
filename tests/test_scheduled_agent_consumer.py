@@ -25,6 +25,7 @@ from app.agent_cron.consumer import (
 )
 from app.agent_cron.context import ScheduledAgentContextBuilder
 from app.agent_cron.models import ScheduledTaskSkillRef
+from app.agent_cron.options import ScheduledRuntimeTemporarilyUnavailable
 from app.agent_orchestrator import AgentOrchestrator, MAX_CONSECUTIVE_FAILED_TURNS
 from app.agent_result import AgentError
 from app.agent_runtime_config import load_runtime_config
@@ -1173,16 +1174,26 @@ def test_scheduled_skip_rejects_stale_execution_claim(tmp_path):
     assert store.get_reply_task(task_id).status == "processing"
 
 
-def test_retry_reclaims_same_execution_source(tmp_path):
+@pytest.mark.parametrize("preflight_outage", [False, True])
+def test_retry_reclaims_same_execution_source(tmp_path, monkeypatch, preflight_outage):
     store, run, options = fixture(tmp_path)
-    execution_id = dispatch(store, run, options).execution_id
+    execution_id = int(dispatch(store, run, options).execution_id)
+    original = store.get_reply_task(execution_id)
+    original_resolve = options.resolve_runtime_route
     calls = 0
+
+    def runtime_unavailable(*_args, **_kwargs):
+        raise ScheduledRuntimeTemporarilyUnavailable("runtime route runtime: snapshot_expired")
+
+    if preflight_outage:
+        monkeypatch.setattr(options, "resolve_runtime_route", runtime_unavailable)
+
     class Orchestrator:
         def process(self, task, _context, *, refresh_context):
             nonlocal calls
             calls += 1
             refresh_context()
-            if calls == 1:
+            if calls == 1 and not preflight_outage:
                 return SimpleNamespace(status="failed_retryable", final_run_id=0,
                     summary="retry", error=AgentError(code="temporary", retryable=True),
                     audit_result=None, consumer_result=None, execution_result=None, retry_after_seconds=0.0)
@@ -1204,12 +1215,23 @@ def test_retry_reclaims_same_execution_source(tmp_path):
     envelope, guard = claim(adapter, int(execution_id), "first")
     consumer(envelope, guard)
     guard.complete(NOW)
-    due = datetime.strptime(store.get_reply_task(int(execution_id)).available_at, "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
+    deferred = store.get_reply_task(execution_id)
+    assert deferred.status == "pending"
+    assert deferred.execution_generation == original.execution_generation
+    if preflight_outage:
+        assert calls == 0
+        assert store.list_agent_runs_for_task_generation(
+            execution_id, original.execution_generation
+        ) == []
+        monkeypatch.setattr(options, "resolve_runtime_route", original_resolve)
+    due = datetime.strptime(deferred.available_at, "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
     consumer._now = lambda: due
-    envelope, guard = claim(adapter, int(execution_id), "second", now=due)
+    envelope, guard = claim(adapter, execution_id, "second", now=due)
     consumer(envelope, guard)
-    assert store.get_reply_task(int(execution_id)).status == "done"
-    assert store.get_scheduled_task_run(run.id).execution_id == execution_id
+    final = store.get_reply_task(execution_id)
+    assert final.status == "done"
+    assert final.execution_generation == original.execution_generation
+    assert store.get_scheduled_task_run(run.id).execution_id == str(execution_id)
 
 
 def test_real_orchestrator_preserves_feedback_revision_chain(tmp_path):
