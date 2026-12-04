@@ -74,6 +74,7 @@ reverts committed work they did not author.
 
 
 
+| claude-channel-reader-20261204 | new `app/channel_reader.py`, `app/channels.py`, `app/wechat/skill_reader.py`; `app/channel_drafts.py` (moved into `app/channels.py`); `app/web_api/registration.py` channel reply-drafts route import only; `app/wechat/service.py` `build_reader` only; `app/wechat/scheduled_command.py` account refresh only; `app/config.py` WeChat reader source setting only; new `tests/test_channel_reader.py`, `tests/wechat/test_skill_reader.py`; `tests/test_channel_reply_drafts.py`; `docs/architecture.md`, `docs/runtime-mechanism.md` WeChat paragraphs only; this claim | Stage 2 of Derek's approved channel-plugin refactor: a channel registry and a generic skill Reader CLI client, plus a WeChat adapter selected by `CEO_WECHAT_READER_SOURCE=skill`. Default behaviour unchanged. | Active 2026-12-04 |
 | codex-repair-errors-16257-ci | `tests/test_email_connection_reuse.py` fd-cleanup regression only; this claim | Fix the verified CI false failure where an unrelated baseline descriptor closes between `/dev/fd` snapshots. Compare descriptor identities while continuing to reject pool descriptors that remain after cleanup; preserve all test limits and production behavior. | Active: PR #364 CI correction. |
 
 
