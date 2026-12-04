@@ -802,6 +802,20 @@ def test_prompt_decides_business_audience_by_content_even_for_one_to_one():
     assert "群不可发送时按参会人规则重新选择" in prompt
 
 
+def test_prompt_directs_group_discussion_reads_to_a_bounded_dws_window():
+    prompt = build_meeting_alignment_prompt(
+        source(), work_profile="", work_profile_source="profile",
+        group_candidates=[{"conversation_id": "cid-project"}],
+    )
+
+    assert (
+        "dws chat +chat-messages --group <会话ID> --start <开始> --end <结束>"
+        " --page-all --no-reactions --format json"
+    ) in prompt
+    assert "按会议和工作线选择明确的 RFC3339 时间范围" in prompt
+    assert "`complete=true` 且 `hasMore=false`" in prompt
+
+
 def test_prompt_requires_content_based_group_discovery_before_direct_fallback():
     prompt = build_meeting_alignment_prompt(
         source(participant_count=2), work_profile="", work_profile_source="profile",
