@@ -56,7 +56,6 @@ reverts committed work they did not author.
 
 ## Current claims
 
-| codex-meeting-calendar-openid-20261204 | `app/meeting_alignment_source.py`; `app/dws_client.py` current-user profile; `app/org_cache.py` current-user profile passthrough; focused Meeting source/runner fixtures; Meeting source paragraphs in `docs/architecture.md` and `docs/runtime-mechanism.md`; this row | Preserve the Open ID from the existing authenticated current-user read when the same stable user lacks one in a verified calendar or transcript roster. Keep group roster and independent Audit checks. Original meeting 422197 used the transcript roster. | 2026-12-04 |
 
 
 
