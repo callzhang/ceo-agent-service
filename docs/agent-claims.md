@@ -56,7 +56,6 @@ reverts committed work they did not author.
 
 ## Current claims
 
-| codex-repair-errors-16683-ci2 | `tests/test_audit_candidate_field_evidence.py`, `tests/test_settings_ia_refactor.py`, `app/schemas/consumer_agent_result.schema.json`; own claim | Align CI fixtures and schema snapshot with the existing manual-draft contract; no runtime or audit behavior changes. | 2026-12-04 |
 
 
 
