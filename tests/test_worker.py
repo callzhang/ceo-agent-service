@@ -3241,6 +3241,17 @@ def test_produce_once_continues_when_mention_recovery_fails(
     assert codex.calls == []
 
 
+def test_produce_once_enqueues_message_with_url_label_in_markdown(tmp_path: Path, monkeypatch):
+    trigger = message("[https://example.com](https://example.com)", single_chat=True)
+    dws = FakeDws([conversation(single_chat=True)], {"cid-1": [trigger]})
+    codex = FakeCodex(CodexDecision(action=CodexAction.NO_REPLY))
+    worker = make_worker(tmp_path, dws, codex, monkeypatch)
+
+    assert worker.produce_once() == 1
+    assert worker.store.count_reply_tasks(status="pending") == 1
+    assert codex.calls == []
+
+
 def test_produce_once_enqueues_candidate_without_calling_codex(
     tmp_path: Path, monkeypatch
 ):

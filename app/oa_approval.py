@@ -74,14 +74,20 @@ def _aflow_url(value: str) -> str:
         if position >= 0:
             url = url[:position]
     url = url.rstrip(URL_TRAILING_CHARS)
-    parsed = urlparse(url)
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return ""
     if parsed.netloc != AFLOW_HOST:
         return ""
     return url
 
 
 def _nested_aflow_url(value: str) -> str:
-    parsed = urlparse(value)
+    try:
+        parsed = urlparse(value)
+    except ValueError:
+        return ""
     query = parse_qs(parsed.query)
     for values in query.values():
         for item in values:

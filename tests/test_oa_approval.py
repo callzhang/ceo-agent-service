@@ -12,6 +12,25 @@ def test_oa_module_has_no_dedicated_result_parser():
     assert not hasattr(oa_approval, "parse_oa_approval_json")
 
 
+def test_extract_oa_url_continues_after_markdown_link_with_url_label():
+    text = (
+        "[https://example.com](https://example.com) "
+        "https://aflow.dingtalk.com/detail?procInstId=proc-1"
+    )
+
+    assert extract_oa_url(text) == "https://aflow.dingtalk.com/detail?procInstId=proc-1"
+
+
+def test_extract_oa_url_finds_oa_target_after_url_label():
+    text = "[https://example.com](https://aflow.dingtalk.com/detail?procInstId=proc-1)"
+
+    assert extract_oa_url(text) == "https://aflow.dingtalk.com/detail?procInstId=proc-1"
+
+
+def test_extract_oa_url_ignores_malformed_oa_authority():
+    assert extract_oa_url("https://aflow.dingtalk.com[bad/detail") == ""
+
+
 def test_extract_oa_url_decodes_encoded_aflow_url_inside_dingtalk_card():
     encoded_url = (
         "https%3A%2F%2Faflow.dingtalk.com%2Fdingtalk%2Fmobile%2Fhomepage.htm"

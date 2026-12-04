@@ -56,6 +56,8 @@ reverts committed work they did not author.
 
 ## Current claims
 
+| codex-repair-errors-16683 | `app/oa_approval.py`, `tests/test_oa_approval.py`, producer regression in `tests/test_worker.py`, OA extraction behavior in `docs/architecture.md`; own claim | Repair malformed URL candidate handling in message OA extraction; no business replay or deployment. | 2026-12-04 |
+
 | codex-meeting-dispatch-capacity-20261204 | `app/cli.py`, dispatcher coverage in `tests/test_cli.py`, meeting dispatcher behavior in `docs/architecture.md` and `docs/runtime-mechanism.md`, own row | Repair production meeting queue starvation by isolating each run and allowing a second meeting within the configured shared capacity. | 2026-12-04 |
 
 
