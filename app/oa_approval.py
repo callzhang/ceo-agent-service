@@ -1,5 +1,5 @@
 from html import unescape
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import ParseResult, parse_qs, unquote, urlparse
 
 
 AFLOW_HOST = "aflow.dingtalk.com"
@@ -63,6 +63,14 @@ def _urlish_candidates(text: str) -> list[str]:
     return candidates
 
 
+def _parse_link_candidate(value: str) -> ParseResult | None:
+    # Chat tokens can resemble links without containing a valid URL authority.
+    try:
+        return urlparse(value)
+    except ValueError:
+        return None
+
+
 def _aflow_url(value: str) -> str:
     marker = f"https://{AFLOW_HOST}"
     start = value.find(marker)
@@ -74,19 +82,15 @@ def _aflow_url(value: str) -> str:
         if position >= 0:
             url = url[:position]
     url = url.rstrip(URL_TRAILING_CHARS)
-    try:
-        parsed = urlparse(url)
-    except ValueError:
-        return ""
-    if parsed.netloc != AFLOW_HOST:
+    parsed = _parse_link_candidate(url)
+    if parsed is None or parsed.netloc != AFLOW_HOST:
         return ""
     return url
 
 
 def _nested_aflow_url(value: str) -> str:
-    try:
-        parsed = urlparse(value)
-    except ValueError:
+    parsed = _parse_link_candidate(value)
+    if parsed is None:
         return ""
     query = parse_qs(parsed.query)
     for values in query.values():

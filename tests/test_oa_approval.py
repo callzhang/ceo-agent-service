@@ -84,3 +84,15 @@ def test_extract_oa_url_decodes_html_escaped_query_delimiters():
         "corpid=ding-test&dd_share=false&procInstId=proc-1&taskId=task-1&"
         "dinghash=approval#approval"
     )
+
+
+def test_extract_oa_url_skips_invalid_chat_url_before_a_valid_approval_link():
+    approval_url = "https://aflow.dingtalk.com/detail?procInstId=proc-1&taskId=task-1"
+    chat_text = "Local service http://[::1] and malformed https://[broken/path."
+
+    assert extract_oa_url(chat_text) == ""
+    assert extract_oa_url(f"{chat_text}\n请审批 {approval_url}") == approval_url
+
+
+def test_extract_oa_url_leaves_malformed_approval_origin_unroutable():
+    assert extract_oa_url("https://aflow.dingtalk.com[?procInstId=fake") == ""
