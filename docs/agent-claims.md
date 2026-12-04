@@ -56,7 +56,6 @@ reverts committed work they did not author.
 
 ## Current claims
 
-| codex-repair-errors-16683-launchd-ci | `tests/test_hourly_dry_run_launchd.py` WeChat environment assertions; own claim | Align launchd regression with retired automatic sender while retaining Reader and explicit no-sender checks. | 2026-12-04 |
 
 
 
