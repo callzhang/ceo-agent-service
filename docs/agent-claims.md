@@ -56,7 +56,6 @@ reverts committed work they did not author.
 
 ## Current claims
 
-| codex-repair-errors-16683-python-ci | `tests/test_attempt_projection.py` closed-link call; `tests/test_skill_files.py` WeChat package regression; own claim | Align stale tests with current action-link signature and Reader-only WeChat package while retaining their behavioral assertions. | 2026-12-04 |
 
 
 
