@@ -46,8 +46,8 @@
       "source": "ci/shared-skills/ceo-message-triage/SKILL.md",
       "target": "skills/ceo-message-triage/SKILL.md",
       "old_sha256": "f0eb9cd2d0b75d4976f5c376a16c1baff368e56fc14e452f81dea16ffd5d3848",
-      "new_sha256": "853928dc6ecc53511febb845435908bcf2c144a4c12bc4e78b72f50134a3f70e",
-      "old_managed_sha256": "f0eb9cd2d0b75d4976f5c376a16c1baff368e56fc14e452f81dea16ffd5d3848"
+      "new_sha256": "82281a3cc0c44da64419b7b821509316662b4349f09c606e7164b63650419c6b",
+      "old_managed_sha256": "853928dc6ecc53511febb845435908bcf2c144a4c12bc4e78b72f50134a3f70e"
     },
     {
       "source": "ci/shared-skills/ceo-wechat/SKILL.md",

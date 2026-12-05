@@ -56,8 +56,6 @@ reverts committed work they did not author.
 
 ## Current claims
 
-| codex-oa-reminder-live-identity-20261205 | ci/shared-skills/ceo-message-triage/SKILL.md; corresponding ci/consumer-system-contract-release.json entry; tests/test_message_triage_skill.py; scoped architecture/runtime guidance; own claim row | Repair factual selection for OA reminders from chat, preserving existing review and action policy. Own scoped regression, managed Skill publication and feedback evidence. | 2026-12-05 UTC |
-
 
 
 
