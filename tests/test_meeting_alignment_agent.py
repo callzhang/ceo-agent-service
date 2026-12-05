@@ -2056,6 +2056,44 @@ def test_sensitive_private_is_required_in_planner_and_audit_instead_of_omission(
         assert 'approve only when the gap is explicitly recorded' not in prompt
 
 
+def test_direct_summary_gives_model_an_actionable_non_attendee_correction():
+    ordinary_summary = "Alex will coordinate the device maintenance assigned to Casey."
+    payload = {
+        **valid_send_decision(),
+        "target": {"kind": "direct", "conversation_id": "", "direct_user_id": "alex",
+                   "title": "Alex", "candidates": []},
+        "final_message": ordinary_summary,
+        "audit_summary": "Alex owns coordination and is the verified attendee.",
+    }
+    unsupported = {
+        "target": {"kind": "direct", "conversation_id": "", "direct_user_id": "casey",
+                   "title": "Casey", "candidates": []},
+        "message": "Please handle device maintenance.",
+        "assignment_evidence": "Casey will handle device maintenance.",
+    }
+
+    class CorrectingModel:
+        def __init__(self):
+            self.prompts = []
+
+        def decide(self, *, prompt):
+            self.prompts.append(prompt)
+            followups = [unsupported] if len(self.prompts) == 1 else []
+            return MeetingAlignmentDecision.model_validate(
+                {**payload, "ordinary_follow_up_messages": followups}
+            )
+
+    model = CorrectingModel()
+    decision = MeetingAlignmentAgent(model).decide(source())
+    planning, correction = model.prompts
+    assert decision.target.direct_user_id == "alex"
+    assert decision.final_message == ordinary_summary
+    assert decision.ordinary_follow_up_messages == []
+    assert "总结以单聊发送时，未参会者不列入 ordinary_follow_up_messages" in planning
+    assert "ordinary_follow_up_messages[0].target" in correction
+    assert "保留总结中有来源依据的普通分工" in correction.split("上一次输出：", 1)[0]
+
+
 def test_principal_followup_validation_names_the_action_and_overrides_conflicting_audit():
     class CorrectionCodex(FakeMeetingCodex):
         def __init__(self):
