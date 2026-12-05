@@ -1075,7 +1075,9 @@ def build_attempt_detail(
         reply_history_attention,
     )
 
-    sent_reply = store.get_sent_reply(attempt.conversation_id, attempt.trigger_message_id)
+    sent_reply = store.get_sent_reply(
+        attempt.conversation_id, attempt.trigger_message_id, channel=attempt.channel,
+    )
     terminal_run = None
     agent_runs: list[Any] = []
     if attempt.agent_run_id:
@@ -1283,6 +1285,7 @@ def build_attempt_detail(
              if attempt.send_status == "failed" else RerunPresentation())
     latest_attempt = store.get_latest_reply_attempt_for_trigger(
         historical_attempt.conversation_id, historical_attempt.trigger_message_id,
+        channel=historical_attempt.channel,
     )
     status_message, requires_decision = _status_message(attempt, attention, rerun_block_reason=rerun_block_reason)
     failed_unsubscribe = (

@@ -232,6 +232,7 @@ def test_attention_links_task_with_all_attempts_available_in_history(tmp_path):
 @pytest.mark.parametrize('case', [
     'authentication', 'already_sent', 'email_approval', 'email_already_sent',
     'principal_decision', 'principal_action', 'principal_already_sent', 'principal_rejected',
+    'principal_other_channel',
     'mentions_code', 'expense',
 ])
 def test_operator_handoff_only_leaves_current_unsent_request_in_attention(tmp_path, monkeypatch, case):
@@ -252,6 +253,7 @@ def test_operator_handoff_only_leaves_current_unsent_request_in_attention(tmp_pa
         'email_approval': 'handoff_email_approval', 'email_already_sent': 'handoff_email_approval',
         'principal_decision': 'handoff_principal', 'principal_action': 'handoff_principal',
         'principal_already_sent': 'handoff_principal', 'principal_rejected': 'handoff_principal',
+        'principal_other_channel': 'handoff_principal',
     }.get(case, 'reply')
     handoff = action != 'reply'
     wire = {
@@ -272,6 +274,7 @@ def test_operator_handoff_only_leaves_current_unsent_request_in_attention(tmp_pa
         'principal_action': 'Please turn in your key before the building closes.',
         'principal_already_sent': 'Please turn in your key before the building closes.',
         'principal_rejected': 'This is a routine informational note.',
+        'principal_other_channel': 'Please turn in your key before the building closes.',
         'mentions_code': 'Our training guide mentions verification codes. What is the expense procedure?',
         'expense': 'What is the expense procedure?',
     }[case]
@@ -282,6 +285,17 @@ def test_operator_handoff_only_leaves_current_unsent_request_in_attention(tmp_pa
             context=context, proposal_revision=0, source_client=None)
     if case in {'already_sent', 'email_already_sent', 'principal_already_sent'}:
         store.record_sent_reply(task.conversation_id, task.trigger_message_id, 'An earlier review declined.')
+    if case == 'principal_other_channel':
+        from app.shared_action_lifecycle import record_sent_action
+
+        with store._immediate_write_transaction() as db:
+            record_sent_action(
+                db, channel='wechat', conversation_id=task.conversation_id,
+                trigger_message_id=task.trigger_message_id, reply_text='Different channel.',
+                provider_json=None, result_digest=None, external_action_key='',
+                business_object_key=None, action_identity=None, feedback_token='',
+                agent_run_id=None, task_id=None,
+            )
 
     rejected = case == 'principal_rejected'
     consumer = ScriptedConsumer(store, result, result) if rejected else ScriptedConsumer(store, result)

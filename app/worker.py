@@ -2688,7 +2688,7 @@ class DingTalkAutoReplyWorker:
         )
         prior_attempt = (
             self.store.get_latest_reply_attempt_for_trigger(
-                task.conversation_id, task.trigger_message_id,
+                task.conversation_id, task.trigger_message_id, channel=task.channel,
             )
             if proposed_principal_handoff else None
         )
@@ -2752,7 +2752,9 @@ class DingTalkAutoReplyWorker:
             if (
                 handoff is not None and handoff.action == PRINCIPAL_HANDOFF
                 and not (handoff.reviewed_at or handoff.resolved_at)
-                and self.store.get_sent_reply(task.conversation_id, task.trigger_message_id) is None
+                and self.store.get_sent_reply(
+                    task.conversation_id, task.trigger_message_id, channel=task.channel,
+                ) is None
             ):
                 if prior_attempt is None or prior_attempt.action != PRINCIPAL_HANDOFF:
                     self._notify_problem_attempt(

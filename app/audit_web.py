@@ -3901,7 +3901,9 @@ def _operator_handoff_attention_rows(
     }
     attention_rows = []
     for row in rows:
-        if store.get_sent_reply(row["conversation_id"], row["trigger_message_id"]) is not None:
+        if store.get_sent_reply(
+            row["conversation_id"], row["trigger_message_id"], channel="dingtalk",
+        ) is not None:
             continue
         title, reason = messages[row["action"]]
         if row["action"] == PRINCIPAL_HANDOFF and str(row["audit_summary"] or "").strip():
