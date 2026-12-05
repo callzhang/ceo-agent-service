@@ -604,3 +604,4 @@ reverts committed work they did not author.
 
 
 
+| codex-meeting-notification-action-20261204 | Meeting decision model/schema/prompt, notification display, meeting detail API/frontend, focused tests and runtime docs | User requests a clear reason in the local reminder and an explicit action in Meeting Attempt. Render approved notification types using fixed safe text, retain current notification eligibility, and preserve historical Audit digests. | Active in isolated branch `codex/meeting-notification-action-20261204`. |
