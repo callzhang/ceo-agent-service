@@ -1183,6 +1183,8 @@ Consumer 或 Audit，也不产生 reply task、agent run 或 reply_attempt。
 
 **内置微信渠道已于 2026-12-03 下线。** 启动 seed 软删除 `wechat-message-check-v1`（运行记录保留，不再触发），`wechat-produce-once` 不再被任何种子任务调用；无论 `CEO_WECHAT_SENDER_ENABLED` / `CEO_WECHAT_SEND_MODE` 如何，服务都不启动微信 sender 循环，不会向微信输入或发送。微信将改由外部渠道 skill 接入。本节以下内容描述下线前的行为，对应代码仍在仓库中，迁移完成后删除。
 
+`CEO_WECHAT_READER_SOURCE=skill` 让所有微信读取改走 messenger-connector skill 的 Reader（`app/wechat/skill_reader.py`），默认仍是旧 Reader app。该模式下 `wechat-produce-once` 每轮先用 Reader 的 `status` 记录唯一就绪账号（其他就绪账号标为 blocked），再照常运行 producer。skill Reader 只返回会话最新的至多 500 条消息：按时间窗读取时，若这 500 条可能够不到窗口起点，需要窗口最旧消息或更多条数的调用会得到 `window_truncated` 错误，不会拿到看似完整的截断窗口。语音没有转写时正文为 `[语音·未转写，Reader 未提供转写]`，`save_message_audio` 报 `voice_unavailable`。
+
 `wechat-produce-once` 默认每五分钟对唯一就绪的微信账号跑一次 producer。Reader 的可用性是
 `wechat.reader` 健康事实而不是 trigger 失败：没有就绪账号时命令返回跳过摘要；Reader IPC 连续
 失败 3 次时请求一次 Reader 重启、把健康标为 degraded 并只记录一条
@@ -2193,6 +2195,8 @@ Consumer and Audit both persist a new Codex session selected by the existing run
 Attention list, summary and count readers follow a historical Attempt's original AgentRun task ID when the OA scanner has since changed the trigger message key. A current bound task in done/skipped no longer appears as an unresolved historical Attempt. Same-generation failed tasks remain visible, valid reviewed human decisions keep their independent projection, and the historical Attempt/run/receipt records are unchanged.
 
 ## Consumer purpose output 和有界权限等待
+
+提交到仓库的 Consumer schema 说明与当前模型一致：改变提供方状态的动作使用 `effect=external`，验证与本地草稿使用 `effect=none`。
 
 新 Consumer wire 用 `action`、`reason`、`target`、`payload`、`evidence_refs` 表达业务核心；`evidence_refs` 对每个结果都是必填字段，无可用引用时返回空数组，权限重试必须列出验证访问请求的引用；保留 summary、评分、阶段及长期记忆元数据。purpose 来自当前任务已选择的 OA Skill 或明确 OA 动作上下文，否则使用普通 purpose。schema 和解析器由同一 purpose 动作定义生成，拒绝未知动作、不完整参数及非法 ID 类型。新 Consumer 的任一动作、计划或人工选项均不得包含 OA 驳回；已持久化候选和回执继续按历史证据读取。`plan` 的 payload 是现有完整 ConsumerProposal；直接动作规范化为同样的提案。OA `return` 规范化为 dingtalk-oa/revert_task；它与 Audit 的 return 反馈分属不同协议。OA 请求参数 revert_action 是 REVERT_FOR_APPROVAL 或 REVERT_FOR_RESUBMIT，REDIRECT_PROCESS 是外部操作记录类型。候选追加服务绑定的 purpose_output；旧候选不重写。
 

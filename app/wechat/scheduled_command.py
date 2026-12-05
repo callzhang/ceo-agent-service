@@ -54,12 +54,20 @@ class WechatProduceOnceCommand:
     def __call__(self) -> ServiceCommandResult:
         if not wechat_reader_enabled():
             return _unknown_result("wechat produce-once skipped: reader disabled")
+        if self._reader is None:
+            self._reader = self._reader_factory()
+        # A skill Reader reports its account on every run; the Reader app's
+        # account was recorded once at setup and has no such call.
+        sync_account_state = getattr(self._reader, "sync_account_state", None)
+        if sync_account_state is not None:
+            try:
+                sync_account_state(self._store)
+            except ReaderIpcError as exc:
+                return self._reader_unavailable(exc)
         state = ready_account_state(self._store)
         if state is None:
             return _unknown_result("wechat produce-once skipped: no ready WeChat account")
         account = account_from_state(state)
-        if self._reader is None:
-            self._reader = self._reader_factory()
         try:
             queued = run_produce_once(
                 self._store, self._reader, account, self_user_id=account.self_user_id
