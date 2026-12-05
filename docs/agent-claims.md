@@ -55,6 +55,7 @@ reverts committed work they did not author.
    anything conflicts. Every other use of stash stays forbidden.
 
 ## Current claims
+| codex-release-check-baseline | frontend/src/pages/DetailIdentity.test.tsx; tests/e2e/test_local_pipeline.py; tests/test_attempt_projection.py; tests/test_hourly_dry_run_launchd.py; tests/test_settings_ia_refactor.py; tests/test_skill_files.py; tests/test_cli.py; tests/test_audit_candidate_field_evidence.py; app/schemas/consumer_agent_result.schema.json; docs/runtime-mechanism.md; this row | Restore coverage of currently supported provider interfaces and action contracts blocking meeting release. Preserve WeChat manual delivery, Audit rules and all release checks. | 2026-12-04 |
 
 
 
