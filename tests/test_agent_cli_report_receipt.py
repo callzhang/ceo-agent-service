@@ -9,17 +9,38 @@ from app.agent_cli import build_role_server
 from app.store import AutoReplyStore
 
 
+@pytest.fixture(autouse=True)
+def isolate_task_artifact_roots(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.task_artifacts.TASK_ARTIFACT_ROOT", tmp_path / "task-artifacts")
+    monkeypatch.setattr("app.config.workspace_path", lambda: tmp_path / "workspace")
+
+
+@pytest.fixture
+def scheduled_task(tmp_path):
+    store = AutoReplyStore(tmp_path / "runtime-activity.sqlite3")
+    task = store.ensure_reply_task(
+        channel="scheduled",
+        conversation_id="scheduled-task:1",
+        conversation_title="Report",
+        single_chat=True,
+        trigger_message_id="run",
+        trigger_create_time="2026-10-07 00:00:00",
+        trigger_sender="scheduler",
+        trigger_text="Read activity.",
+    )
+    return store, task.id
+
+
 @pytest.mark.parametrize("role", ["consumer", "audit"])
 def test_service_activity_tool_uses_schema_only_email_validation(
-    tmp_path, monkeypatch, role
+    monkeypatch, role, scheduled_task
 ):
     import app.email_store as email_store_module
     import app.service_activity as service_activity
 
     validations = []
     real_email_store = email_store_module.EmailStore
-    db_path = tmp_path / "runtime-activity.sqlite3"
-    store = AutoReplyStore(db_path)
+    store, task_id = scheduled_task
 
     def track_email_store(path, **kwargs):
         validations.append(kwargs.get("validate_rows", True))
@@ -43,7 +64,7 @@ def test_service_activity_tool_uses_schema_only_email_validation(
 
     monkeypatch.setattr(service_activity, "collect_service_activity", collect)
     tool = (
-        build_role_server(role, db_path=db_path)
+        build_role_server(role, db_path=store.path, task_id=task_id)
         ._tool_manager.get_tool("read_service_activity")
         .fn
     )
@@ -76,7 +97,7 @@ def test_service_activity_tool_uses_schema_only_email_validation(
     ],
 )
 def test_generic_activity_tool_rejects_invalid_interval_or_source(
-    tmp_path, monkeypatch, start, end, sources, error
+    monkeypatch, start, end, sources, error, scheduled_task
 ):
     monkeypatch.setattr(
         "app.agent_cli._bound_scheduled_run",
@@ -86,8 +107,9 @@ def test_generic_activity_tool_rejects_invalid_interval_or_source(
         ),
     )
     monkeypatch.setattr("app.email_store.EmailStore", lambda *args, **kwargs: object())
+    store, task_id = scheduled_task
     tool = (
-        build_role_server("audit", db_path=tmp_path / "activity.sqlite3")
+        build_role_server("audit", db_path=store.path, task_id=task_id)
         ._tool_manager.get_tool("read_service_activity")
         .fn
     )
@@ -96,7 +118,7 @@ def test_generic_activity_tool_rejects_invalid_interval_or_source(
 
 
 def test_scheduled_activity_rejects_window_after_trigger_before_read(
-    tmp_path, monkeypatch
+    monkeypatch, scheduled_task
 ):
     scheduled_for = datetime(2026, 10, 7, 13, tzinfo=UTC)
     monkeypatch.setattr(
@@ -107,8 +129,9 @@ def test_scheduled_activity_rejects_window_after_trigger_before_read(
         "app.email_store.EmailStore",
         lambda *args, **kwargs: pytest.fail("provider access must not begin"),
     )
+    store, task_id = scheduled_task
     tool = (
-        build_role_server("consumer", db_path=tmp_path / "activity.sqlite3")
+        build_role_server("consumer", db_path=store.path, task_id=task_id)
         ._tool_manager.get_tool("read_service_activity")
         .fn
     )
