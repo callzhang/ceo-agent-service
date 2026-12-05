@@ -139,7 +139,7 @@ def test_attention_selects_failed_ids_without_scanning_task_payloads(
     assert any(row["id"] == str(task.id) for row in rows)
     query = next(
         sql for sql in statements
-        if "select reply_tasks.id, reply_tasks.status" in sql
+        if "as current_run_error" in sql
     )
     with store._connect() as db:
         plan = [row[3] for row in db.execute("explain query plan " + query)]
