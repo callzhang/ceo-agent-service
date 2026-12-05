@@ -56,6 +56,8 @@ reverts committed work they did not author.
 
 ## Current claims
 
+| codex-scheduled-tool-catalog-20261204 | app/agent_cli.py build_role_server read-tool registration only, focused role/catalog and service activity tests, scoped runtime docs, and this row | Advertise scheduled-only read tools only to scheduled tasks. Reuse current Task channel and existing tool execution bindings. | Active 2026-12-04 |
+
 
 
 
