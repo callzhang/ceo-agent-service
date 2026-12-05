@@ -1283,12 +1283,26 @@ def _prepare_outgoing_wechat_messages(
     context: AgentTaskContext,
     proposal_revision: int,
 ) -> ConsumerAgentResult:
-    """Bind a WeChat draft to its original conversation and prepare its final text."""
+    """Bind a channel reply draft to its triggering conversation and prepare its text.
+
+    A chat channel declares its reply contract in ``required_proposal_action``:
+    a single ``<channel> / prepare_reply`` action whose target is exactly the
+    conversation that triggered the task. The capability is read from that
+    declared contract (the channel's own name) rather than hardcoded, so the same
+    binding serves any such channel. The target binding is the safety invariant:
+    the draft target must equal the task-bound target and is never relaxed to
+    another conversation. WeChat is the only such channel today, so the judgment
+    is unchanged; the channel-keyed guard below is left to a separate change that
+    introduces the reply-draft-channel registry.
+    """
     if context.channel != "wechat":
         return result
     if result.continue_after_execution:
-        raise ResultParseError("A WeChat reply draft must complete in one reviewed plan.")
-    expected = context.required_proposal_action.get("target")
+        raise ResultParseError("A reply draft must complete in one reviewed plan.")
+    channel = context.channel
+    required = context.required_proposal_action
+    expected_capability = required.get("capability")
+    expected = required.get("target")
     sender = ServiceMessageSender(store=store)
 
     def prepare_plan(proposal, option_key=""):
@@ -1296,18 +1310,18 @@ def _prepare_outgoing_wechat_messages(
             return None
         if len(proposal.actions) != 1:
             raise ResultParseError(
-                "A WeChat reply draft requires one action: "
-                "wechat / prepare_reply to the triggering conversation."
+                "A reply draft requires one action: "
+                f"{expected_capability} / prepare_reply to the triggering conversation."
             )
         action = proposal.actions[0]
-        if (action.capability, action.operation) != ("wechat", "prepare_reply"):
+        if (action.capability, action.operation) != (expected_capability, "prepare_reply"):
             raise ResultParseError(
-                "A WeChat task may only propose wechat / prepare_reply; "
+                f"A reply-draft task may only propose {expected_capability} / prepare_reply; "
                 f"{action.capability} / {action.operation} is not available here."
             )
         if dict(action.target) != expected:
             raise ResultParseError(
-                "The wechat / prepare_reply target must be exactly the task-bound "
+                "The prepare_reply target must be exactly the task-bound "
                 f"target {expected}; do not change or add target fields."
             )
         text = action.payload["text"]
@@ -1315,13 +1329,13 @@ def _prepare_outgoing_wechat_messages(
         # A regenerated text in that revision must get its own prepared body.
         text_digest = sha256(text.encode("utf-8")).hexdigest()
         action_identity = (
-            f"wechat-reply-draft:{task.execution_generation}:{proposal_revision}:{text_digest}"
+            f"{channel}-reply-draft:{task.execution_generation}:{proposal_revision}:{text_digest}"
         )
         if option_key:
             action_identity += f":{option_key}"
         try:
             prepared = sender.prepare(
-                channel="wechat",
+                channel=channel,
                 delivery_key=agent_message_delivery_key(
                     business_object_key=task.business_object_key,
                     action_identity=action_identity,
@@ -1335,8 +1349,8 @@ def _prepare_outgoing_wechat_messages(
             if str(exc) != "feedback_callback_pair_invalid":
                 raise
             raise ResultParseError(
-                "Propose the WeChat reply text alone. Omit feedback links and "
-                "the signature. The service applies the WeChat message postfix."
+                "Propose the reply text alone. Omit feedback links and the "
+                "signature. The service applies the channel message postfix."
             ) from exc
         return proposal.model_copy(update={"actions": (
             action.model_copy(update={
