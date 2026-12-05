@@ -170,7 +170,6 @@ from app.store import (
     NATIVE_REVIEW_CANDIDATE_SQL,
     NATIVE_CANDIDATE_REVIEW_SQL,
     NATIVE_CANDIDATE_SELECTION_SQL,
-    NATIVE_CANDIDATE_EXECUTION_SQL,
 )
 from app.action_error_definitions import error_projection
 from app.setup_wizard import (
@@ -187,8 +186,6 @@ from app.user_prompt_blocks import USER_PROMPT_BLOCKS, UserPromptBlock
 
 
 from app.action_storage import (
-    NATIVE_CANDIDATE_ACTION_ATTEMPT_SQL as CANDIDATE_ACTION_ATTEMPT_SQL,
-    NATIVE_EXTERNAL_ACTION_RESULT_SQL as EXTERNAL_ACTION_RESULT_SQL,
     SENT_REPLY_SQL,
     REPLY_ATTEMPT_COMMON_SQL,
     task_delivery_projection,
@@ -197,7 +194,6 @@ from app.action_storage import (
 REVIEW_CANDIDATE_SQL = NATIVE_REVIEW_CANDIDATE_SQL
 CANDIDATE_REVIEW_SQL = NATIVE_CANDIDATE_REVIEW_SQL
 CANDIDATE_SELECTION_SQL = NATIVE_CANDIDATE_SELECTION_SQL
-CANDIDATE_EXECUTION_SQL = NATIVE_CANDIDATE_EXECUTION_SQL
 
 MEETING_JOB_SQL = NATIVE_MEETING_TASK_SQL
 OKR_REQUEST_SQL = "select id,status,updated_at,error,coalesce(json_extract(parameters_json,'$.conversation_id'),'') as conversation_id, coalesce(json_extract(parameters_json,'$.conversation_title'),'') as conversation_title, coalesce(json_extract(parameters_json,'$.trigger_message_id'),'') as trigger_message_id, coalesce(json_extract(parameters_json,'$.trigger_sender'),'') as trigger_sender, coalesce(json_extract(parameters_json,'$.trigger_text'),'') as trigger_text, coalesce(json_extract(parameters_json,'$.period_label'),'') as period_label from tasks where kind='okr_review'"
@@ -3320,62 +3316,6 @@ def _reply_task_attention_diagnostics(raw: str, task_error: str) -> dict[str, st
     return {"error_code": diagnostic, "error": description}
 
 
-def _verified_oa_return_after_attempt(
-    db: sqlite3.Connection, *, process_instance_id: str, attempt_updated_at: str
-) -> bool:
-    """Whether a later, current approved execution verified this OA process return."""
-    if not process_instance_id.strip() or not attempt_updated_at.strip():
-        return False
-    row = db.execute(
-        f"""
-        select 1
-        from ({REPLY_ATTEMPT_COMMON_SQL}) attempts
-        join ({NATIVE_AGENT_RUN_SQL}) run on run.id=attempts.agent_run_id
-        join ({NATIVE_REPLY_TASK_CURRENT_SQL}) task on task.id=run.reply_task_id
-         and task.execution_generation=run.execution_generation
-        join ({REVIEW_CANDIDATE_SQL}) candidate
-          on candidate.task_id=task.id
-         and candidate.execution_generation=task.execution_generation
-         and candidate.invalidated_at=''
-        join ({CANDIDATE_REVIEW_SQL}) review
-          on review.candidate_id=candidate.id
-         and review.audit_run_id=run.id
-         and review.decision='approve'
-         and review.candidate_digest=candidate.candidate_digest
-        join ({CANDIDATE_EXECUTION_SQL}) execution
-          on execution.candidate_id=candidate.id
-         and execution.review_id=review.id
-         and execution.status='done'
-        join ({CANDIDATE_ACTION_ATTEMPT_SQL}) action_attempt
-          on action_attempt.execution_id=execution.id
-         and action_attempt.status='verified'
-        join ({EXTERNAL_ACTION_RESULT_SQL}) receipt
-          on receipt.external_action_key=action_attempt.external_action_key
-         and receipt.operation='revert_task'
-        where attempts.oa_process_instance_id=?
-          and datetime(attempts.updated_at)>datetime(?)
-          and candidate.id=(
-              select max(latest.id)
-              from ({REVIEW_CANDIDATE_SQL}) latest
-              where latest.task_id=candidate.task_id
-                and latest.execution_generation=candidate.execution_generation
-          )
-          and receipt.business_object_key=task.business_object_key
-          and json_valid(receipt.provider_result_json)
-          and json_extract(receipt.provider_result_json,'$.process_instance_id')=?
-          and json_extract(receipt.provider_result_json,'$.task_id')<>''
-          and json_extract(receipt.provider_result_json,'$.return_record.type')='REDIRECT_PROCESS'
-          and json_extract(receipt.provider_result_json,'$.return_record.user_id')<>''
-          and json_extract(receipt.provider_result_json,'$.provider_response.dingOpenErrcode')=0
-          and json_extract(receipt.provider_result_json,'$.provider_response.result')=1
-          and json_extract(receipt.provider_result_json,'$.provider_response.success')=1
-        limit 1
-        """,
-        (process_instance_id, attempt_updated_at, process_instance_id),
-    ).fetchone()
-    return row is not None
-
-
 def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) -> list[dict[str, object]]:
     from app.attempt_projection import oa_review_keeps_pending
     from app.web_api.attempts import preceding_verified_oa_decision
@@ -3428,8 +3368,6 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
         ),
     ]
     rows: list[dict[str, str]] = []
-    active_reply_task_triggers: set[tuple[str, str, str]] = set()
-    failed_unsubscribe_triggers: set[tuple[str, str, str]] = set()
     pending_oa_rows: list[dict[str, str]] = []
     with store._connect() as db:
         state = db.execute(
@@ -3506,45 +3444,8 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
             deterministic=True,
         )
         if _sqlite_table_exists(db, "tasks"):
-            failed_unsubscribe_triggers.update(
-                (
-                    str(row["channel"] or "dingtalk"),
-                    str(row["conversation_id"] or ""),
-                    str(row["trigger_message_id"] or ""),
-                )
-                for row in db.execute(
-                    f"""
-                    select reply_tasks.channel, reply_tasks.conversation_id,
-                           reply_tasks.trigger_message_id
-                    from ({NATIVE_REPLY_TASK_CURRENT_SQL}) as reply_tasks
-                    where reply_tasks.channel='email' and lower(reply_tasks.status)='failed'
-                      and reply_tasks.channel='email'
-                      and json_valid(reply_tasks.trigger_message_json)
-                      and json_extract(reply_tasks.trigger_message_json, '$.action_type')='unsubscribe'
-                    """
-                ).fetchall()
-            )
-            failed_unsubscribe_triggers.update(
-                (
-                    str(row["channel"] or ""),
-                    str(row["conversation_id"] or ""),
-                    str(row["trigger_message_id"] or ""),
-                )
-                for row in db.execute(
-                    f"""
-                    select attempts.channel, attempts.conversation_id,
-                           attempts.trigger_message_id
-                    from ({REPLY_ATTEMPT_COMMON_SQL}) as attempts
-                    where attempts.channel='email'
-                      and attempts.action='direct_unsubscribe'
-                      and lower(attempts.send_status)='failed'
-                    """
-                ).fetchall()
-            )
             reply_task_sql = f"""
-                select reply_tasks.id, reply_tasks.channel,
-                       reply_tasks.conversation_id, reply_tasks.trigger_message_id,
-                       reply_tasks.status,
+                select reply_tasks.id, reply_tasks.status,
                        coalesce(nullif(reply_tasks.conversation_title, ''), reply_tasks.conversation_id) as context,
                        coalesce(nullif(reply_tasks.trigger_text, ''), nullif(reply_tasks.conversation_title, ''), reply_tasks.trigger_message_id) as summary,
                        reply_tasks.updated_at, reply_tasks.error,
@@ -3598,14 +3499,6 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                 reply_task_params = (limit,)
             reply_task_rows = db.execute(reply_task_sql, reply_task_params).fetchall()
             for row in reply_task_rows:
-                trigger_key = (
-                    str(row["channel"] or "dingtalk"),
-                    str(row["conversation_id"] or ""),
-                    str(row["trigger_message_id"] or ""),
-                )
-                if trigger_key in failed_unsubscribe_triggers:
-                    continue
-                active_reply_task_triggers.add(trigger_key)
                 rows.append(
                     {
                         "category": "Reply task",
@@ -3897,89 +3790,6 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                     }
                 )
 
-    unresolved_attempts = store.list_current_unresolved_problem_attempt_summaries(limit=limit)
-    attempt_oa_identity: dict[str, str] = {}
-    superseded_scheduled_attempt_ids: set[str] = set()
-    if unresolved_attempts:
-        attempt_ids = [int(item["id"]) for item in unresolved_attempts if str(item["id"]).isdigit()]
-        if attempt_ids:
-            placeholders = ",".join("?" for _ in attempt_ids)
-            with store._connect() as db:
-                attempt_oa_identity = {
-                    str(row["id"]): str(row["oa_process_instance_id"] or "")
-                    for row in db.execute(
-                        f"select id,oa_process_instance_id from ({REPLY_ATTEMPT_COMMON_SQL}) "
-                        f"where id in ({placeholders})",
-                        tuple(attempt_ids),
-                    ).fetchall()
-                }
-                covered_rows = db.execute(
-                    f"""
-                    select attempts.id
-                    from ({REPLY_ATTEMPT_COMMON_SQL}) attempts
-                    join ({NATIVE_AGENT_RUN_SQL}) attempt_run on attempt_run.id=attempts.agent_run_id
-                    join schedule_occurrences old_run
-                      on old_run.execution_kind='reply_task'
-                     and cast(old_run.execution_id as integer)=attempt_run.reply_task_id
-                    where attempts.id in ({placeholders})
-                      and exists (
-                          select 1 from schedule_occurrences latest_run
-                          where latest_run.scheduled_task_id=old_run.scheduled_task_id
-                            and latest_run.id>old_run.id
-                            and latest_run.dispatch_status='dispatched'
-                      )
-                    """,
-                    tuple(attempt_ids),
-                ).fetchall()
-                superseded_scheduled_attempt_ids = {
-                    str(row["id"]) for row in covered_rows
-                }
-
-    for attempt in unresolved_attempts:
-        if attempt["id"] in superseded_scheduled_attempt_ids:
-            continue
-        send_status = str(attempt["send_status"] or "").casefold()
-        # Attention is the service-error surface. A genuine business decision
-        # stays available from its attempt/detail page, but must not inflate
-        # the error count or appear beside technical failures.
-        if send_status != "failed":
-            continue
-        if (
-            str(attempt["channel"] or "").casefold() == "email"
-            and str(attempt["action"] or "").casefold() == "direct_unsubscribe"
-        ):
-            continue
-        trigger_key = (
-            attempt["channel"],
-            attempt["conversation_id"],
-            attempt["trigger_message_id"],
-        )
-        # Failed direct unsubscribe tasks have their own History and
-        # retry/reconciliation surfaces; their linked Attempt must not re-add
-        # the same business action to manager Attention.
-        if trigger_key in failed_unsubscribe_triggers:
-            continue
-        if send_status == "failed" and trigger_key in active_reply_task_triggers:
-            continue
-        if send_status == "failed" and attempt_oa_identity.get(attempt["id"]):
-            with store._connect() as db:
-                if _verified_oa_return_after_attempt(
-                    db,
-                    process_instance_id=attempt_oa_identity[attempt["id"]],
-                    attempt_updated_at=attempt["updated_at"],
-                ):
-                    continue
-        rows.append(
-            {
-                "category": "Reply",
-                "id": attempt["id"],
-                "status": attempt["send_status"],
-                "context": attempt["conversation_title"],
-                "summary": attempt["trigger_text"],
-                "updated_at": attempt["updated_at"],
-                "error": attempt["send_error"],
-            }
-        )
     pending_oa_ids = {row["id"] for row in pending_oa_rows}
     rows = [row for row in rows
             if not (row["category"] == "Reply task" and row["id"] in pending_oa_ids)]

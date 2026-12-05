@@ -126,41 +126,37 @@ def _verified_return(store, task, context, monkeypatch):
     assert reconciliation.outcome == "executed"
 
 
-def test_older_failed_oa_attention_is_hidden_after_later_verified_return(tmp_path, monkeypatch):
+def test_verified_oa_return_preserves_historical_failures_without_attention(tmp_path, monkeypatch):
     store, task, context = setup(tmp_path)
-    old_a = _failed_oa_attempt(store, process_id="process", suffix="old-a")
-    old_b = _failed_oa_attempt(store, process_id="process", suffix="old-b")
+    original = _failed_oa_attempt(store, process_id="process", suffix="old")
+    assert _queue_attention_rows(store) == []
 
-    assert {old_a, old_b} <= {
-        int(row["id"]) for row in store.list_current_unresolved_problem_attempt_summaries()
-    }
-    before_return = {
-        int(row["id"])
-        for row in _queue_attention_rows(store)
-        if row["category"] == "Reply"
-    }
-    assert {old_a, old_b} <= before_return
     _verified_return(store, task, context, monkeypatch)
 
-    visible_ids = {int(row["id"]) for row in _queue_attention_rows(store) if row["category"] == "Reply"}
-    assert old_a not in visible_ids
-    assert old_b not in visible_ids
-    # The original failed records remain in the immutable attempt store.
-    from app.action_storage import REPLY_ATTEMPT_COMMON_SQL
-
-    with store._connect() as db:
-        retained = db.execute(
-            f"select count(*) from ({REPLY_ATTEMPT_COMMON_SQL}) "
-            "where id in (?,?) and send_status='failed'",
-            (old_a, old_b),
-        ).fetchone()[0]
-    assert retained == 2
+    assert _queue_attention_rows(store) == []
+    assert store.get_reply_attempt(original).send_status == "failed"
 
 
-def test_verified_return_for_another_process_does_not_hide_failed_attention(tmp_path, monkeypatch):
+def test_verified_return_for_another_process_does_not_hide_current_failed_task(tmp_path, monkeypatch):
     store, task, context = setup(tmp_path)
-    old = _failed_oa_attempt(store, process_id="different-process", suffix="different")
+    other = store.ensure_reply_task(
+        conversation_id="oa_pending_scan:different",
+        conversation_title="Different OA approval",
+        trigger_message_id="scan:different",
+        trigger_create_time="2000-01-01 00:00:00",
+        trigger_sender="Derek OA",
+        trigger_text="Review the other pending OA process",
+        single_chat=True,
+        business_object_key="oa:different-process:original",
+    )
+    assert store.claim_reply_task(other.id) is not None
+    store.fail_reply_task(
+        other.id, "consumer_purpose_retry_exhausted",
+        expected_execution_generation=other.execution_generation,
+    )
+
     _verified_return(store, task, context, monkeypatch)
 
-    visible_ids = {int(row["id"]) for row in _queue_attention_rows(store) if row["category"] == "Reply"}
-    assert old in visible_ids
+    assert [(row["category"], row["id"]) for row in _queue_attention_rows(store)] == [
+        ("Reply task", str(other.id)),
+    ]

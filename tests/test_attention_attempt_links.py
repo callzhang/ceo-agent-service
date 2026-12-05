@@ -1,4 +1,4 @@
-"""Failed cards link to persisted source-specific attempts, never Task IDs."""
+"""Attention links to current tasks and their dedicated approval or meeting views."""
 
 import json
 
@@ -8,6 +8,7 @@ from app.audit_web import _queue_attention_rows
 from app.action_storage import insert_action
 from app.run_entity_storage import create_run
 from app.store import AutoReplyStore
+from app.web_api.history_tasks import build_task_history
 
 
 def reply(store, key, *, generation="initial", status="failed", business_key=""):
@@ -54,7 +55,7 @@ def reply(store, key, *, generation="initial", status="failed", business_key="")
 
 
 @pytest.mark.parametrize("oa", [False, True])
-def test_failed_task_and_pending_oa_link_their_actual_attempt(tmp_path, oa):
+def test_failed_reply_links_task_and_pending_oa_links_approval(tmp_path, oa):
     store = AutoReplyStore(tmp_path / "links.db")
     store.record_reply_attempt(
         conversation_id="prior",
@@ -85,16 +86,17 @@ def test_failed_task_and_pending_oa_link_their_actual_attempt(tmp_path, oa):
         if r["id"] == str(task.id)
         and r["category"] == ("OA approval" if oa else "Reply task")
     ]
-    assert row.get("detail_url") == f"/attempts/{attempt_id}"
-    assert str(attempt_id) != str(task.id)
+    expected = f"/attempts/{attempt_id}" if oa else f"/history/tasks/{task.id}"
+    assert row.get("detail_url") == expected
+    assert attempt_id != task.id
 
 
-def test_failed_task_does_not_link_attempt_from_previous_generation(tmp_path):
+def test_failed_task_links_its_own_history_without_current_attempt(tmp_path):
     store = AutoReplyStore(tmp_path / "links.db")
     task, _ = reply(store, "old", generation="previous")
     [row] = [r for r in _queue_attention_rows(store) if r["category"] == "Reply task"]
     assert row["id"] == str(task.id)
-    assert row.get("detail_url") == ""
+    assert row.get("detail_url") == f"/history/tasks/{task.id}"
 
 
 def test_completed_oa_task_waiting_for_external_process_is_not_attention(tmp_path):
@@ -142,7 +144,7 @@ def test_meeting_links_latest_meeting_attempt_not_job_id(tmp_path):
     assert str(latest_id) != str(job)
 
 
-def test_standalone_reply_failure_links_original_attempt(tmp_path):
+def test_standalone_reply_failure_remains_in_history_only(tmp_path):
     store = AutoReplyStore(tmp_path / "links.db")
     attempt_id = store.record_reply_attempt(
         conversation_id="standalone",
@@ -154,13 +156,13 @@ def test_standalone_reply_failure_links_original_attempt(tmp_path):
         sensitivity_kind="normal",
         send_status="failed",
     )
-    [row] = [r for r in _queue_attention_rows(store) if r["category"] == "Reply"]
-    assert row.get("detail_url") == f"/attempts/{attempt_id}"
+    assert _queue_attention_rows(store) == []
+    assert store.get_reply_attempt(attempt_id).send_status == "failed"
 
 
-def test_task_link_selects_latest_current_attempt_without_mutating_facts(tmp_path):
+def test_attention_links_task_with_all_attempts_available_in_history(tmp_path):
     store = AutoReplyStore(tmp_path / "links.db")
-    task, _ = reply(store, "current")
+    task, initial_id = reply(store, "current")
     with store._connect() as db:
         run = create_run(db, values=dict(
             task_id=task.id, execution_generation="initial", role="audit", status="failed",
@@ -195,12 +197,11 @@ def test_task_link_selects_latest_current_attempt_without_mutating_facts(tmp_pat
             completed_at="2026-10-01 00:00:00", created_at="2026-10-01 00:00:00",
             updated_at="2026-10-01 00:00:00",
         ))
-        old_id = old["id"]
-        insert_action(
+        old_attempt = insert_action(
             db,
             "reply_attempts",
             dict(
-                agent_run_id=int(old_id),
+                agent_run_id=int(old["id"]),
                 conversation_id="old",
                 conversation_title="Old",
                 trigger_message_id="old",
@@ -216,7 +217,12 @@ def test_task_link_selects_latest_current_attempt_without_mutating_facts(tmp_pat
             for t in ("tasks", "runs", "actions")
         }
     [row] = [r for r in _queue_attention_rows(store) if r["category"] == "Reply task"]
-    assert row["detail_url"] == f"/attempts/{latest_id}"
+    assert row["detail_url"] == f"/history/tasks/{task.id}"
+    history = build_task_history(store, task.id)
+    assert history["task"]["status"] == "failed"
+    assert [attempt["id"] for attempt in history["attempts"]] == [
+        initial_id, latest_id, old_attempt.lastrowid,
+    ]
     with store._connect() as db:
         assert before == {
             t: db.execute(f"select * from {t}").fetchall() for t in before

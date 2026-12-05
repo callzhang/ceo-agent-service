@@ -2268,12 +2268,7 @@ retains its own30-minute timeout after the claim boundary is acquired.
 
 更新状态读取原子仓库状态及现有部署记录，不等待发布期间持有的仓库互斥锁。页面空闲每60秒读取状态、更新中每3秒读取；重启断连显示重连，只有成功回执、目标 SHA、已安装 SHA 和实际 HEAD 一致时自动刷新。失败、回滚及需人工处理展示实际原因，结束后释放本次预约。
 
-Failed / Attention cards expose persisted Attempt links before the error disclosure.
-Reply failures use their original Attempt ID; failed Reply tasks and pending OA
-resolve the latest Attempt through the task's current execution generation and
-AgentRun identity. Meetings use their latest Meeting Attempt ID. A Task ID is
-never substituted for an Attempt ID; a record without a persisted Attempt says
-so in its expanded details. Membership, terminal states and retry policy do not change.
+Failed Reply Task cards in Attention link to the task's History detail. The detail links to each recorded Attempt. Pending OA still links to its approval detail through the current execution generation, and meetings link to their latest Meeting Attempt. Task and Attempt links use their respective identifiers.
 Attempt detail HTML and the React detail API accept stable public Attempt IDs
 only (retired 2026-10-30): a request carrying an old physical `actions.id` is
 no longer resolved or redirected to that row's public `legacy_key` and returns
