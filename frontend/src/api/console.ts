@@ -1451,7 +1451,7 @@ export function listWechatTargets(params: Record<string, string | number | undef
 export function saveWechatReplyScope(accountId: string, targets: WechatScopeTarget[]) {
   return command("/api/console/wechat/reply-scope", { account_id: accountId, targets });
 }
-const wechatReplyDraftsPath = "/api/console/wechat/reply-drafts";
+const wechatReplyDraftsPath = "/api/console/channels/wechat/reply-drafts";
 
 export function getWechatReplyDrafts(signal?: AbortSignal) {
   return request<ConsoleResource<WechatReplyDrafts>>(wechatReplyDraftsPath, { signal });

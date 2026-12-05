@@ -16,7 +16,7 @@ from app.wechat.accessibility import (
 )
 
 
-REPLY_DRAFTS_PATH = "/api/console/wechat/reply-drafts"
+REPLY_DRAFTS_PATH = "/api/console/channels/wechat/reply-drafts"
 PANEL_WIDTH = 352
 PANEL_HEIGHT = 544
 PANEL_GAP = 12

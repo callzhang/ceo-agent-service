@@ -3,7 +3,12 @@ from datetime import timedelta
 
 import pytest
 
-from app.wechat.reply_drafts import matching_outbound_message
+from app.channel_reply_drafts import draft_queue
+from app.wechat.reply_drafts import WECHAT_DRAFT_SPEC, matching_outbound_message
+
+
+def _queue(store):
+    return draft_queue(store, WECHAT_DRAFT_SPEC)
 
 
 def _draft():
@@ -43,7 +48,7 @@ def test_audited_draft_is_local_until_reader_verifies_manual_send(tmp_path):
     from app.consumer_agent import _prepare_outgoing_wechat_messages
     from app.system_executor import SystemExecutor
     from app.wechat.reply_drafts import (
-        _instant, reconcile_manual_replies, reply_draft_queue, reply_drafts_for_tasks,
+        _instant, reconcile_manual_replies, reply_drafts_for_tasks,
     )
     from tests.wechat.test_standard_pipeline_adapter import _context, _proposal, _reviewed
 
@@ -52,10 +57,10 @@ def test_audited_draft_is_local_until_reader_verifies_manual_send(tmp_path):
         _proposal(context), store=store, task=task, context=context, proposal_revision=0,
     )
     candidate, review = _reviewed(store, task, prepared)
-    assert reply_draft_queue(store)["drafts"] == []
+    assert _queue(store)["drafts"] == []
     result = SystemExecutor(store, dws=object()).execute(task, candidate["id"], review["id"])
     assert result.outcome == "executed"
-    queue = reply_draft_queue(store)
+    queue = _queue(store)
     assert not queue["enabled"] and queue["presentation_draft_id"] is None
     assert queue["presentation_draft_ids"] == []
     draft, = queue["drafts"]
@@ -75,7 +80,7 @@ def test_audited_draft_is_local_until_reader_verifies_manual_send(tmp_path):
     reader = SimpleNamespace(read_messages=lambda *_a, **_kw: [message])
     assert reconcile_manual_replies(store, reader, account) == 1
     assert reconcile_manual_replies(store, reader, account) == 0
-    assert reply_draft_queue(store)["drafts"] == []
+    assert _queue(store)["drafts"] == []
     sent, = reply_drafts_for_tasks(store, [task.id])
     assert (sent["status"], sent["message_id"]) == ("sent", message.message_id)
 
@@ -85,7 +90,7 @@ def test_new_draft_replaces_the_older_one_and_preserves_historical_readback(tmp_
     from app.consumer_agent import _prepare_outgoing_wechat_messages
     from app.system_executor import SystemExecutor
     from app.web_api.history_tasks import build_task_history
-    from app.wechat.reply_drafts import reconcile_manual_replies, reply_draft_queue
+    from app.wechat.reply_drafts import reconcile_manual_replies
     from tests.wechat.test_standard_pipeline_adapter import (
         ACCOUNT, Reader, _context, _proposal, _reviewed, _task, build_wechat_task_context,
     )
@@ -121,14 +126,14 @@ def test_new_draft_replaces_the_older_one_and_preserves_historical_readback(tmp_
         context=newer_context, proposal_revision=0,
     )
     _reviewed(store, newer, declined, decision="return")
-    assert [item["task_id"] for item in reply_draft_queue(store)["drafts"]] == [task.id]
+    assert [item["task_id"] for item in _queue(store)["drafts"]] == [task.id]
 
     # A different trigger in the same conversation is approved while the earlier
     # reply is still waiting to be observed by Reader.
     newer = _task(store, trigger="m3")
     newer_context = build_wechat_task_context(newer, reader=Reader(), account=ACCOUNT)
     newer_text, _ = approve(newer, newer_context, "第二条", "2026-11-30 10:01:00")
-    draft, = reply_draft_queue(store)["drafts"]
+    draft, = _queue(store)["drafts"]
     assert (draft["task_id"], draft["reply_text"]) == (newer.id, newer_text)
     account = SimpleNamespace(account_id="acct-1", self_user_id="self")
     sent_before_replacement = _message(
@@ -144,7 +149,7 @@ def test_new_draft_replaces_the_older_one_and_preserves_historical_readback(tmp_
     older_history = build_task_history(store, task.id)
     historical_attempt = next(entry for entry in older_history["attempts"] if entry["id"] == attempt_id)
     assert historical_attempt["manual_wechat_reply"]["status"] == "sent"
-    assert reply_draft_queue(store)["drafts"] == [draft]
+    assert _queue(store)["drafts"] == [draft]
 
 
 def test_desktop_queue_exposes_all_pending_drafts_for_the_ready_account(tmp_path, monkeypatch):
@@ -170,7 +175,7 @@ def test_desktop_queue_exposes_all_pending_drafts_for_the_ready_account(tmp_path
 
     monkeypatch.setattr(channel_reply_drafts, "_drafts", lambda db, spec: records)
     store.set_service_state(reply_drafts.REMINDER_KEY, "1")
-    queue = reply_drafts.reply_draft_queue(store)
+    queue = draft_queue(store, reply_drafts.WECHAT_DRAFT_SPEC)
     assert queue["enabled"]
     assert queue["presentation_draft_ids"] == [5, 3]
     assert [item["id"] for item in queue["drafts"]] == [5, 4, 3]

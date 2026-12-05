@@ -2551,22 +2551,19 @@ def register_console_routes(
             raise HTTPException(status_code=404, detail=f"unknown chat channel: {channel}")
         return item_envelope(queue)
 
-    @app.get("/api/console/wechat/reply-drafts")
-    def console_wechat_reply_drafts():
-        from app.wechat.reply_drafts import reply_draft_queue
+    @app.put("/api/console/channels/{channel}/reply-drafts/settings")
+    async def console_channel_reply_draft_settings(channel: str, request: Request):
+        from app.channels import channel_draft_queue, channel_draft_reminder_key
 
-        return item_envelope(reply_draft_queue(store_factory()))
-
-    @app.put("/api/console/wechat/reply-drafts/settings")
-    async def console_wechat_reply_draft_settings(request: Request):
-        from app.wechat.reply_drafts import REMINDER_KEY, reply_draft_queue
-
+        reminder_key = channel_draft_reminder_key(channel)
+        if reminder_key is None:
+            raise HTTPException(status_code=404, detail=f"unknown chat channel: {channel}")
         payload = await json_object(request)
         if set(payload) != {"enabled"} or type(payload["enabled"]) is not bool:
             raise HTTPException(status_code=422, detail="enabled must be a boolean")
         store = store_factory()
-        store.set_service_state(REMINDER_KEY, "1" if payload["enabled"] else "0")
-        return item_envelope(reply_draft_queue(store))
+        store.set_service_state(reminder_key, "1" if payload["enabled"] else "0")
+        return item_envelope(channel_draft_queue(store, channel))
 
     @app.get("/api/console/wechat/review")
     def console_wechat_review():

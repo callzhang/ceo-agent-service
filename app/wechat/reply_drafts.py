@@ -10,7 +10,6 @@ WeChat Reader and so is channel-specific.
 from app.channel_reply_drafts import (
     READBACK_LIMIT,
     ChannelDraftSpec,
-    draft_queue,
     drafts_for_tasks,
     matching_outbound_message,
     public_reply_draft,
@@ -46,10 +45,6 @@ WECHAT_DRAFT_SPEC = ChannelDraftSpec(
 
 def reply_drafts_for_tasks(store, task_ids) -> list[dict]:
     return drafts_for_tasks(store, WECHAT_DRAFT_SPEC, task_ids)
-
-
-def reply_draft_queue(store) -> dict:
-    return draft_queue(store, WECHAT_DRAFT_SPEC)
 
 
 def reconcile_manual_replies(store, reader, account) -> int:
@@ -93,6 +88,5 @@ __all__ = [
     "matching_outbound_message",
     "public_reply_draft",
     "reconcile_manual_replies",
-    "reply_draft_queue",
     "reply_drafts_for_tasks",
 ]
