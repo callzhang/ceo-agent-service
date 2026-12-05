@@ -1,192 +1,63 @@
-"""Local, audited WeChat reply drafts and evidence of manual delivery."""
+"""WeChat's binding to the channel-agnostic reply-draft projection.
 
-from datetime import datetime, timezone
-from hashlib import sha256
-import json
+The projection, queue and manual-send receipt live in
+``app.channel_reply_drafts``; this module is only the WeChat *spec* (the receipt
+kind it writes, its ``service_state`` keys, and its single ready account) plus
+the manual-send reconciliation, which reads the conversation through the
+WeChat Reader and so is channel-specific.
+"""
 
-from app.model_action_schema import selected_branch
-from app.state_definitions import state_projection
-from app.state_storage import insert_state
-
+from app.channel_reply_drafts import (
+    READBACK_LIMIT,
+    ChannelDraftSpec,
+    draft_queue,
+    drafts_for_tasks,
+    matching_outbound_message,
+    public_reply_draft,
+    record_manual_send,
+)
+from app.channel_reply_drafts import _instant as _instant
 
 REMINDER_KEY = "wechat_reply_drafts:idle_reminder"
 RECEIPT_PREFIX = "wechat_reply_draft:sent:"
-READBACK_LIMIT = 200
-
-_STATE = state_projection("service_state")
-_DRAFTS = f"""
-    select run.id, run.task_id, run.execution_generation, adoption.candidate_json,
-           execution.selection_id, adoption.invalidated_at, review.audit_run_id,
-           task.execution_generation as current_generation,
-           execution.updated_at as created_at, body.provider_result_json,
-           sent.value as readback_json
-    from actions action
-    join action_receipts observation on observation.action_id=action.id
-         and observation.status='verified' and observation.action_index=0
-    join runs run on run.id=observation.execution_run_id
-    join tasks task on task.id=run.task_id and task.kind='reply'
-    join run_execution_progress execution on execution.consumer_run_id=run.id
-         and execution.status='done'
-    join run_adopted_reviews review on review.audit_run_id=execution.approved_audit_run_id
-         and review.consumer_run_id=run.id and review.decision='approve'
-    join run_adopted_results adoption on adoption.consumer_run_id=run.id
-    join action_receipts body on body.id=observation.provider_receipt_id
-         and body.action_id=action.id
-    left join ({_STATE}) sent on sent.key='{RECEIPT_PREFIX}' || run.id
-    where action.record_type='action' and action.action_operation='prepare_reply'
-      and json_extract(body.provider_result_json,'$.kind')='wechat_reply_draft'
-      and json_extract(body.provider_result_json,'$.draft_id')=run.id
-"""
 
 
-def _instant(value: str) -> datetime:
-    instant = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    return instant.replace(tzinfo=instant.tzinfo or timezone.utc).astimezone(timezone.utc)
+def _presentable_for_ready_account(store, pending: list[dict]) -> list[dict]:
+    """WeChat offers the pending drafts of its one ready account, none if none is."""
+    from app.wechat.service import ready_account_state
+
+    state = ready_account_state(store)
+    if state is None:
+        return []
+    return [draft for draft in pending if draft["account_id"] == state["account_id"]]
 
 
-def _drafts(db) -> list[dict]:
-    drafts = []
-    rows = db.execute(_DRAFTS + " order by run.id desc").fetchall()
-    for row in rows:
-        proposal = (
-            selected_branch(db, row["selection_id"]).get("plan")
-            if row["selection_id"] is not None else json.loads(row["candidate_json"]).get("proposal")
-        )
-        actions = proposal["actions"] if proposal else []
-        if len(actions) != 1:
-            continue
-        action = actions[0]
-        if (action.get("capability"), action.get("operation")) != ("wechat", "prepare_reply"):
-            continue
-        target = action["target"]
-        receipt = json.loads(row["provider_result_json"])
-        sent = json.loads(row["readback_json"]) if row["readback_json"] else {}
-        drafts.append({
-            "id": row["id"], "task_id": row["task_id"], "audit_run_id": row["audit_run_id"],
-            "current": row["execution_generation"] == row["current_generation"]
-            and not row["invalidated_at"],
-            "created_at": row["created_at"],
-            "account_id": target["account_id"],
-            "conversation_id": target["conversation_id"],
-            "conversation_type": target["target_type"],
-            "conversation_title": receipt["conversation_title"],
-            "trigger_at": receipt["trigger_at"], "trigger_text": receipt["trigger_text"],
-            "reply_text": action["payload"]["text"],
-            "message_id": sent.get("message_id", ""), "sent_at": sent.get("sent_at", ""),
-        })
-
-    conversations = {}
-    for draft in drafts:
-        if draft["current"]:
-            conversations.setdefault(_conversation(draft), []).append(draft)
-        draft["status"] = "sent" if draft["message_id"] else "superseded"
-        draft["superseded_at"] = ""
-
-    for conversation_drafts in conversations.values():
-        newest, *older = sorted(conversation_drafts, key=_draft_order, reverse=True)
-        if not newest["message_id"]:
-            newest["status"] = "pending"
-        first_successor_at = _instant(newest["created_at"])
-        for draft in older:
-            draft["superseded_at"] = first_successor_at.isoformat()
-            first_successor_at = min(first_successor_at, _instant(draft["created_at"]))
-    return drafts
-
-
-def _draft_order(draft: dict) -> tuple:
-    try:
-        return _instant(draft["trigger_at"]), draft["id"]
-    except ValueError:
-        return datetime.min.replace(tzinfo=timezone.utc), draft["id"]
-
-
-def _conversation(draft: dict) -> tuple[str, str, str]:
-    return draft["account_id"], draft["conversation_type"], draft["conversation_id"]
-
-
-def public_reply_draft(draft: dict) -> dict:
-    return {key: draft[key] for key in (
-        "id", "task_id", "conversation_title", "conversation_type", "trigger_at",
-        "trigger_text", "reply_text", "status", "message_id", "sent_at",
-    )}
+WECHAT_DRAFT_SPEC = ChannelDraftSpec(
+    channel="wechat",
+    capability="wechat",
+    operation="prepare_reply",
+    draft_kind="wechat_reply_draft",
+    receipt_prefix=RECEIPT_PREFIX,
+    message_claim_prefix="wechat_reply_draft:message:",
+    reminder_key=REMINDER_KEY,
+    presentable_drafts=_presentable_for_ready_account,
+)
 
 
 def reply_drafts_for_tasks(store, task_ids) -> list[dict]:
-    task_ids = set(task_ids)
-    if not task_ids:
-        return []
-    with store._connect() as db:
-        return [draft for draft in _drafts(db) if draft["task_id"] in task_ids]
+    return drafts_for_tasks(store, WECHAT_DRAFT_SPEC, task_ids)
 
 
 def reply_draft_queue(store) -> dict:
-    from app.wechat.service import ready_account_state
-
-    with store.read_snapshot():
-        enabled = store.get_service_state(REMINDER_KEY) == "1"
-        ready = ready_account_state(store)
-        with store._connect() as db:
-            pending = [draft for draft in _drafts(db) if draft["status"] == "pending"]
-    presentation_ids = [
-        draft["id"] for draft in pending
-        if ready and draft["account_id"] == ready["account_id"]
-    ]
-    return {
-        "enabled": enabled,
-        "presentation_draft_id": next(iter(presentation_ids), None),
-        "presentation_draft_ids": presentation_ids,
-        "drafts": [public_reply_draft(draft) for draft in pending],
-    }
-
-
-def matching_outbound_message(draft, messages, *, self_user_id):
-    """Only a complete window with one exact, scoped outbound message is evidence."""
-    if not self_user_id or len(messages) >= READBACK_LIMIT:
-        return None
-    try:
-        cutoff = _instant(draft["created_at"])
-        successor = _instant(draft["superseded_at"]) if draft.get("superseded_at") else None
-        matches = [
-            message for message in messages
-            if message.direction == "outbound"
-            and message.sender_id == self_user_id
-            and message.kind == "text" and message.message_id
-            and ":" not in message.message_id  # Reader uses "shard:row" if the native ID is absent.
-            and message.text == draft["reply_text"]
-            and (message.account_id, message.conversation_type, message.conversation_id)
-            == _conversation(draft)
-            and _instant(message.sent_at) > cutoff
-            and (successor is None or _instant(message.sent_at) < successor)
-        ]
-    except ValueError:
-        return None
-    return matches[0] if len(matches) == 1 else None
-
-
-def _record_manual_send(store, draft, message) -> bool:
-    identity = sha256(json.dumps(
-        (*_conversation(draft), message.message_id), ensure_ascii=False,
-    ).encode()).hexdigest()
-    claim_key = f"wechat_reply_draft:message:{identity}"
-    with store._immediate_write_transaction() as db:
-        if db.execute(f"select 1 from ({_STATE}) where key=?", (claim_key,)).fetchone():
-            return False
-        current = next((row for row in _drafts(db) if row["id"] == draft["id"]), None)
-        if current != draft:
-            return False
-        insert_state(db, "service_state", {"key": claim_key, "value": str(draft["id"])})
-        insert_state(db, "service_state", {
-            "key": f"{RECEIPT_PREFIX}{draft['id']}",
-            "value": json.dumps({"message_id": message.message_id, "sent_at": message.sent_at}),
-        })
-    return True
+    return draft_queue(store, WECHAT_DRAFT_SPEC)
 
 
 def reconcile_manual_replies(store, reader, account) -> int:
+    from app.channel_reply_drafts import _drafts
     from app.wechat.reader_ipc import ReaderIpcError
 
     with store._connect() as db:
-        drafts = [row for row in _drafts(db)
+        drafts = [row for row in _drafts(db, WECHAT_DRAFT_SPEC)
                   if row["current"] and not row["message_id"]
                   and row["account_id"] == account.account_id]
     first_reader_error = None
@@ -208,7 +79,20 @@ def reconcile_manual_replies(store, reader, account) -> int:
             continue
         message = matching_outbound_message(draft, messages, self_user_id=account.self_user_id)
         if message is not None:
-            count += _record_manual_send(store, draft, message)
+            count += record_manual_send(store, WECHAT_DRAFT_SPEC, draft, message)
     if first_reader_error is not None:
         raise first_reader_error
     return count
+
+
+__all__ = [
+    "REMINDER_KEY",
+    "RECEIPT_PREFIX",
+    "READBACK_LIMIT",
+    "WECHAT_DRAFT_SPEC",
+    "matching_outbound_message",
+    "public_reply_draft",
+    "reconcile_manual_replies",
+    "reply_draft_queue",
+    "reply_drafts_for_tasks",
+]

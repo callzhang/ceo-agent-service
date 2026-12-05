@@ -166,7 +166,9 @@ def test_desktop_queue_exposes_all_pending_drafts_for_the_ready_account(tmp_path
         dict(template, id=3, account_id="active"),
         dict(template, id=2, account_id="active", status="superseded"),
     ]
-    monkeypatch.setattr(reply_drafts, "_drafts", lambda db: records)
+    from app import channel_reply_drafts
+
+    monkeypatch.setattr(channel_reply_drafts, "_drafts", lambda db, spec: records)
     store.set_service_state(reply_drafts.REMINDER_KEY, "1")
     queue = reply_drafts.reply_draft_queue(store)
     assert queue["enabled"]

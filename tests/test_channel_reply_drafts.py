@@ -41,7 +41,9 @@ def test_wechat_channel_serves_the_approved_drafts_in_the_writer_shape(tmp_path,
         conversation_type="group", trigger_at="2026-12-03T10:00:00Z", trigger_text="@me ?",
         reply_text="Draft", message_id="", sent_at="", status="pending",
     )
-    monkeypatch.setattr(reply_drafts, "_drafts", lambda db: [draft])
+    from app import channel_reply_drafts
+
+    monkeypatch.setattr(channel_reply_drafts, "_drafts", lambda db, spec: [draft])
 
     response = _get(tmp_path, "/api/console/channels/wechat/reply-drafts")
 
