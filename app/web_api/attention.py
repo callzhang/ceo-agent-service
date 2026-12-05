@@ -168,9 +168,9 @@ def attention_record_detail_url(
     db: sqlite3.Connection, category: str, record_id: str
 ) -> str:
     """Resolve persisted source identities without treating a Task ID as an Attempt."""
-    if category == "Reply":
-        return f"/attempts/{record_id}"
-    if category in ("Reply task", "OA approval"):
+    if category == "Reply task":
+        return f"/history/tasks/{record_id}"
+    if category == "OA approval":
         attempt = db.execute(
             f"select a.id from ({REPLY_ATTEMPT_COMMON_SQL}) a "
             f"join ({NATIVE_AGENT_RUN_SQL}) g on g.id=a.agent_run_id "

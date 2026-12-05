@@ -7847,45 +7847,6 @@ def test_worker_attention_collapses_reply_attempt_into_matching_reply_task(
     ]
 
 
-def test_worker_attention_uses_lightweight_unresolved_attempt_projection(
-    tmp_path: Path,
-    monkeypatch,
-):
-    store = AutoReplyStore(tmp_path / "worker.sqlite3")
-    attempt_id = store.record_reply_attempt(
-        conversation_id="cid-lightweight-attention",
-        conversation_title="Operations",
-        trigger_message_id="msg-lightweight-attention",
-        trigger_sender="Avery",
-        trigger_text="Please review the incident.",
-        action="agent_run",
-        sensitivity_kind="general",
-        send_status="failed",
-    )
-    store.update_reply_attempt(attempt_id, send_error="temporary provider failure")
-
-    monkeypatch.setattr(
-        store,
-        "list_current_unresolved_problem_attempts",
-        lambda **kwargs: (_ for _ in ()).throw(AssertionError("full rows loaded")),
-    )
-
-    rows = audit_web_module._queue_attention_rows(store)
-
-    assert {
-        "category": "Reply",
-        "id": str(attempt_id),
-        "status": "failed",
-        "context": "Operations",
-        "summary": "Please review the incident.",
-        "error": "temporary provider failure",
-    }.items() <= next(
-        row.items()
-        for row in rows
-        if row["category"] == "Reply" and row["id"] == str(attempt_id)
-    )
-
-
 def test_worker_attention_excludes_healthy_follow_up_drafts(tmp_path: Path):
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     project_id = seed_legacy_work_project(store,
@@ -8081,7 +8042,8 @@ def test_worker_attention_excludes_oa_pending_key_without_task_timestamp(
     assert not any(row["category"] == "OA approval" for row in rows)
 
 
-def test_attention_includes_current_failed_attempt_waiting_for_retry(tmp_path: Path, monkeypatch):
+@pytest.mark.parametrize("status", ["pending", "processing", "done", "failed"])
+def test_attention_uses_current_task_status_after_attempt_failure(tmp_path: Path, monkeypatch, status):
     store = AutoReplyStore(tmp_path / "retry-attention.sqlite3")
     task_id = store.enqueue_reply_task(
         conversation_id="cid-retry-attention",
@@ -8116,13 +8078,13 @@ def test_attention_includes_current_failed_attempt_waiting_for_retry(tmp_path: P
                     result='{}', tmp_path=tmp_path, monkeypatch=monkeypatch,
         )
         update_action(db, "reply_attempts", attempt_id, {"agent_run_id": run.lastrowid})
-        _set_task_fields(db, "reply_tasks", task.id, {"status": "pending"})
+        _set_task_fields(db, "reply_tasks", task.id, {"status": status})
 
     rows = audit_web_module._queue_attention_rows(store)
 
-    assert [(row["category"], row["id"]) for row in rows] == [
-        ("Reply", str(attempt_id))
-    ]
+    expected = [("Reply task", str(task.id))] if status == "failed" else []
+    assert [(row["category"], row["id"]) for row in rows] == expected
+    assert store.get_reply_attempt(attempt_id).send_status == "failed"
 
 
 def test_worker_attention_uses_local_file_title_as_work_item_context(
@@ -11306,7 +11268,6 @@ def test_attention_skips_all_typed_unsubscribe_failures(tmp_path: Path):
         "ours-runtime": "email_unsubscribe_browser_failed: category=runtime_unavailable",
         "ours-unknown": "email_unsubscribe_browser_failed",
     }
-    ids = {}
     for name, error in errors.items():
         task = store.ensure_reply_task(
             conversation_id=f"email-thread:{name}",
@@ -11317,10 +11278,12 @@ def test_attention_skips_all_typed_unsubscribe_failures(tmp_path: Path):
             trigger_sender="sender@example.com",
             trigger_text="Immutable ActionPlan authorizes unsubscribe.",
             channel="email",
+            trigger_message_json=json.dumps({
+                "schema": "email_agent_action.v1", "action_type": "unsubscribe",
+            }),
         )
         with store._connect() as db:
             _set_task_fields(db, "reply_tasks", task.id, {"status": "failed", "error": error})
-        ids[name] = str(task.id)
         # The direct unsubscribe path also records a failed Attempt for the run.
         store.record_reply_attempt(
             conversation_id=f"email-thread:{name}",

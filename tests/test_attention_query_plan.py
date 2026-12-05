@@ -139,7 +139,7 @@ def test_attention_selects_failed_ids_without_scanning_task_payloads(
     assert any(row["id"] == str(task.id) for row in rows)
     query = next(
         sql for sql in statements
-        if "select reply_tasks.id, reply_tasks.channel" in sql
+        if "select reply_tasks.id, reply_tasks.status" in sql
     )
     with store._connect() as db:
         plan = [row[3] for row in db.execute("explain query plan " + query)]
@@ -533,19 +533,13 @@ def test_attention_counts_only_the_latest_dispatched_run_of_a_scheduled_task(
             )
         return task, attempt_id
 
-    old_task, old_attempt_id = dispatched_task(1, "failed")
-    newest_task, newest_attempt_id = dispatched_task(2, latest_status)
+    _, old_attempt_id = dispatched_task(1, "failed")
+    newest_task, _ = dispatched_task(2, latest_status)
     rows = _queue_attention_rows(store)
-    task_ids = {row["id"] for row in rows if row["category"] == "Reply task"}
-    attempt_ids = {row["id"] for row in rows if row["category"] == "Reply"}
 
-    assert str(old_task.id) not in task_ids
-    assert str(old_attempt_id) not in attempt_ids
-    if latest_status == "done":
-        assert str(newest_task.id) not in task_ids
-        assert str(newest_attempt_id) not in attempt_ids
-    else:
-        assert str(newest_task.id) in task_ids or str(newest_attempt_id) in attempt_ids
+    expected = [("Reply task", str(newest_task.id))] if latest_status == "failed" else []
+    assert [(row["category"], row["id"]) for row in rows] == expected
+    assert store.get_reply_attempt(old_attempt_id).send_status == "failed"
 
 
 def test_attention_ignores_orphan_scheduled_run_read_errors_but_keeps_history(
