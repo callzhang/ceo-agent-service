@@ -12574,7 +12574,7 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
         if (row is None or row["task_id"] != delivery["reply_task_id"]
                 or row["execution_generation"] != delivery["execution_generation"]):
             return False
-        action = approved_send_action(row["candidate_json"], identity)
+        action = approved_send_action(row["candidate_json"], identity, capability="wechat")
         return bool(action is not None and action_matches_delivery(
             action,
             account_id=delivery["account_id"], target_type=delivery["target_type"],
@@ -12600,7 +12600,7 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             row = self._standard_wechat_review_rows(db, candidate_id, review_id)
             if row is None:
                 raise ValueError("WeChat send is not backed by an approving standard review")
-            action = approved_send_action(row["candidate_json"], action_identity)
+            action = approved_send_action(row["candidate_json"], action_identity, capability="wechat")
             fields = send_fields(action) if action is not None else None
             if fields is None:
                 raise ValueError("reviewed candidate has no valid WeChat send action")

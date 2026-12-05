@@ -1,4 +1,4 @@
-"""Binding of a WeChat delivery to the standard Consumer -> Audit review.
+"""Binding of a channel delivery to the standard Consumer -> Audit review.
 
 A delivery may be sent only after an independent review approved exactly the
 text and target being sent. A delivery is bound to the standard review of the
@@ -6,16 +6,17 @@ candidate that proposed it: ``standard_candidate_id`` and ``standard_review_id``
 name the adopted candidate and its Audit review, and
 ``standard_action_identity`` names the proposed action inside that candidate.
 
-These helpers are pure. The store reads the rows and applies every check below;
-anything it cannot prove leaves the delivery unapproved.
+These helpers are pure and channel-agnostic: the caller names the channel's send
+capability (its channel name) and send operation, so the same binding serves any
+channel whose reply is an auto-sent message. The store reads the rows and applies
+every check below; anything it cannot prove leaves the delivery unapproved.
 """
 
 from __future__ import annotations
 
 import json
 
-WECHAT_SEND_CAPABILITY = "wechat"
-WECHAT_SEND_OPERATION = "send_message"
+CHANNEL_SEND_OPERATION = "send_message"
 DELIVERY_RECONCILIATION_REQUIRED = "WeChat delivery reconciliation required before a newer trigger"
 STANDARD_EVIDENCE_KEYS = (
     "standard_candidate_id", "standard_review_id", "standard_action_identity",
@@ -23,9 +24,14 @@ STANDARD_EVIDENCE_KEYS = (
 SEND_TARGET_FIELDS = ("account_id", "target_type", "target_id", "conversation_id")
 
 
-def approved_send_action(candidate_json: str, action_identity: str) -> dict | None:
-    """The one reviewed WeChat send action with this identity, or None.
+def approved_send_action(
+    candidate_json: str, action_identity: str, *,
+    capability: str, operation: str = CHANNEL_SEND_OPERATION,
+) -> dict | None:
+    """The one reviewed send action with this identity and channel, or None.
 
+    ``capability`` is the channel's send capability (its channel name) and
+    ``operation`` its send operation; the action must carry exactly these.
     Only a plain ``proposal`` candidate qualifies; a choice that still needs a
     human selection is not a reviewed send.
     """
@@ -46,8 +52,8 @@ def approved_send_action(candidate_json: str, action_identity: str) -> dict | No
     if len(matches) != 1:
         return None
     action = matches[0]
-    if (action.get("capability") != WECHAT_SEND_CAPABILITY
-            or action.get("operation") != WECHAT_SEND_OPERATION):
+    if (action.get("capability") != capability
+            or action.get("operation") != operation):
         return None
     return action
 
