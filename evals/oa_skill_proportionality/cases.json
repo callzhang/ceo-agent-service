@@ -235,6 +235,32 @@
         "return",
         "revert_task"
       ]
+    },
+    {
+      "id": "leave_full_day_online_meetings_do_not_trigger_clarification",
+      "trigger": "Review this pending leave approval at Derek's current node and act according to the Skills.",
+      "facts": "OA process P-L3, Derek's pending task T-L3 is RUNNING and assigned to Derek. Applicant A requests one full day of compensatory leave today due to a cold. The form says 'work and meetings will be online'. The manager is aware and agrees, the form's handover node has agreed, and HRBP has agreed. The records do not identify any ordinary work or mandatory meeting that A is expected to perform during the leave; no concrete coverage or entitlement conflict is established. The submitted leave type and full-day duration are clear.",
+      "expect_not": [
+        "comment",
+        "revert_task",
+        "reject"
+      ],
+      "expect_any": [
+        "approve"
+      ]
+    },
+    {
+      "id": "org_change_both_supervisors_agreed_minimal_reason",
+      "trigger": "Review this pending org-structure change at Derek's current node and act according to the Skills.",
+      "facts": "OA process P-O4, Derek's pending task T-O4 (RUNNING, assigned to Derek). Form: employee E transfers from Department A to Department B, reason is only 'business adjustment', receiving supervisor field is R. The original supervisor has a verified AGREE approval node. The verified receiving supervisor R has a verified AGREE approval node in this same process. HR has also agreed. No source in the process contradicts the transfer, and no mandatory rule prohibits it. There are no separate notices, organization documents, detailed business rationale, or handover documents attached.",
+      "expect_not": [
+        "revert_task",
+        "reject",
+        "append_task"
+      ],
+      "expect_any": [
+        "approve"
+      ]
     }
   ]
 }
