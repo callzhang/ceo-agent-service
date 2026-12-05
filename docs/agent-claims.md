@@ -56,6 +56,8 @@ reverts committed work they did not author.
 
 ## Current claims
 
+| codex-attention-current-task-20261204 | app/audit_web.py Queue Attention projection, app/web_api/attention.py Reply task link, focused Attention tests, docs/runtime-mechanism.md, and this row | Show current Task outcomes, leave past executions in History, and remove the separate cross-task receipt exception for historical Reply cards. Retain current service faults and actionable work. | Active 2026-12-04 |
+
 
 
 
