@@ -429,8 +429,8 @@ def meeting_ordinary_followup_recipient(
         return meeting_business_direct_recipient(source, target, participant_only=True)
     if not source.current_user_id.strip() or user_id == source.current_user_id.strip():
         raise ValueError("ordinary follow-up requires a verified recipient other than the principal")
-    if directory is None or summary_target is None or summary_target.kind != "group":
-        raise ValueError("non-attendee follow-up requires a verified business group and directory")
+    if directory is None or summary_target is None:
+        raise ValueError("non-attendee follow-up requires a verified summary target and directory")
     quote = " ".join(followup.assignment_evidence.split())
     transcript = " ".join(" ".join(line.text.split()) for line in source.transcript)
     if quote not in transcript:
@@ -455,9 +455,10 @@ def meeting_ordinary_followup_recipient(
         person.open_dingtalk_id.strip() == open_id for person in source.participants
     ):
         raise ValueError("non-attendee follow-up must identify a distinct directory recipient")
-    roster = directory.list_group_member_open_dingtalk_ids(summary_target.conversation_id)
-    if not roster or open_id in roster:
-        raise ValueError("non-attendee follow-up requires a complete group roster excluding the recipient")
+    if summary_target.kind == "group":
+        roster = directory.list_group_member_open_dingtalk_ids(summary_target.conversation_id)
+        if not roster or open_id in roster:
+            raise ValueError("non-attendee follow-up requires a complete group roster excluding the recipient")
     return MeetingParticipant(name=matches[0].name, user_id=user_id, open_dingtalk_id=open_id)
 
 

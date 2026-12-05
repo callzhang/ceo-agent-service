@@ -1685,8 +1685,12 @@ def test_unverified_ordinary_followup_blocks_every_send():
     assert not dws.sent
 
 
-@pytest.mark.parametrize("case", ["eligible", "wrapped_quote", "covered", "namesake", "wrong_id", "no_quote", "sensitive"])
-def test_non_attendee_followup_requires_verified_assignment_and_group_gap(case):
+@pytest.mark.parametrize(
+    ("summary_kind", "case"),
+    [("group", case) for case in ("eligible", "wrapped_quote", "covered", "namesake", "wrong_id", "no_quote", "sensitive")]
+    + [("direct", case) for case in ("eligible", "namesake", "wrong_id", "no_quote", "sensitive")],
+)
+def test_non_attendee_followup_requires_verified_assignment_and_uncovered_recipient(summary_kind, case):
     class DirectoryDws(FakeDws):
         def search_user_profiles(self, query):
             assert query == "C"
@@ -1696,6 +1700,7 @@ def test_non_attendee_followup_requires_verified_assignment_and_group_gap(case):
             return profiles
 
         def list_group_member_open_dingtalk_ids(self, conversation_id):
+            assert summary_kind == "group"
             assert conversation_id == "cid-first"
             return {"open-a", "open-c" if case == "covered" else "open-b"}
 
@@ -1704,6 +1709,8 @@ def test_non_attendee_followup_requires_verified_assignment_and_group_gap(case):
     quote = "C will maintain the device account after setup."
     source = meeting_source().model_copy(update={"transcript": [TranscriptLine(speaker_name="A", text=quote)]})
     payload = send_decision(mention_names=[]).model_dump(mode="json")
+    if summary_kind == "direct":
+        payload["target"] = {"kind": "direct", "direct_user_id": "u-a", "title": "A", "conversation_id": "", "candidates": []}
     followup = _ordinary_followup("C", "u-wrong" if case == "wrong_id" else "u-c")
     followup["assignment_evidence"] = "An ungrounded claim" if case == "no_quote" else quote
     if case == "wrapped_quote":
@@ -1716,7 +1723,7 @@ def test_non_attendee_followup_requires_verified_assignment_and_group_gap(case):
     dws = DirectoryDws()
     if case in {"eligible", "wrapped_quote"}:
         result = deliver_meeting_alignment(decision, source, dws)
-        assert [m.get("user_id") for m in dws.sent] == [None, "u-c"]
+        assert [m.get("user_id") for m in dws.sent] == ["u-a" if summary_kind == "direct" else None, "u-c"]
         assert result.ordinary_follow_up_deliveries[0].target_id == "u-c"
     else:
         with pytest.raises(MeetingDeliveryError):
