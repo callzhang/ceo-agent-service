@@ -43,6 +43,7 @@ from app.channel_gate import (
     start_lark_auth_login,
 )
 from app.consumer_agent import ConsumerAgentRunner
+from app.consumer_purpose import PRINCIPAL_HANDOFF
 from app.config import (
     agent_mention_aliases,
     broadcast_mention_aliases,
@@ -2680,6 +2681,17 @@ class DingTalkAutoReplyWorker:
                 task_status = "failed"
                 send_status = "failed"
                 send_error = "invalid_needs_human_result"
+        proposed_principal_handoff = (
+            task_status == "done" and send_status == "skipped"
+            and result.consumer_result is not None
+            and (result.consumer_result.purpose_output or {}).get("action") == PRINCIPAL_HANDOFF
+        )
+        prior_attempt = (
+            self.store.get_latest_reply_attempt_for_trigger(
+                task.conversation_id, task.trigger_message_id,
+            )
+            if proposed_principal_handoff else None
+        )
         decision_run_id = run.id
         attempt_id = self.store.finalize_orchestrated_reply_task(
             task_id=task.id,
@@ -2736,7 +2748,18 @@ class DingTalkAutoReplyWorker:
                 message=result.summary or send_error,
             )
         elif task_status == "done":
-            self._dismiss_problem_notification(task)
+            handoff = self.store.get_reply_attempt(attempt_id) if proposed_principal_handoff else None
+            if (
+                handoff is not None and handoff.action == PRINCIPAL_HANDOFF
+                and not (handoff.reviewed_at or handoff.resolved_at)
+                and self.store.get_sent_reply(task.conversation_id, task.trigger_message_id) is None
+            ):
+                if prior_attempt is None or prior_attempt.action != PRINCIPAL_HANDOFF:
+                    self._notify_problem_attempt(
+                        task, attempt_id=attempt_id, send_status=PRINCIPAL_HANDOFF, message="",
+                    )
+            else:
+                self._dismiss_problem_notification(task)
         self._sync_processing_reactions()
         return task_status == "done"
 
@@ -5809,6 +5832,8 @@ class DingTalkAutoReplyWorker:
         send_status: str,
         message: str,
     ) -> tuple[str, str]:
+        if send_status == PRINCIPAL_HANDOFF:
+            return "CEO 待本人处理", "打开工作台查看原消息和审核说明。"
         subject = DingTalkAutoReplyWorker._notification_excerpt(
             task.trigger_text,
             limit=72,

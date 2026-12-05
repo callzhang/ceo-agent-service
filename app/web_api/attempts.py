@@ -1546,21 +1546,33 @@ def build_attempt_detail(
     elif what_happened["reached_the_outside_world"] or what_happened.get("reused_external_actions"):
         external_effect = _external_effect_sentence(what_happened)
     oa_action = oa_decision["operation"] if oa_decision is not None else attempt.oa_action
-    from app.consumer_purpose import EMAIL_APPROVAL_HANDOFF
+    from app.consumer_purpose import (
+        AUTHENTICATION_HANDOFF, EMAIL_APPROVAL_HANDOFF, OPERATOR_HANDOFF_ACTIONS,
+        PRINCIPAL_HANDOFF,
+    )
 
-    pending_email_approval = (
+    pending_operator_handoff = (
         attempt.channel == "dingtalk"
-        and attempt.action == EMAIL_APPROVAL_HANDOFF
+        and attempt.action in OPERATOR_HANDOFF_ACTIONS
         and attempt.send_status == "skipped"
+        and reply_task is not None and reply_task.status == "done"
         and latest_attempt is not None and latest_attempt.id == attempt.id
         and not (attempt.reviewed_at or attempt.resolved_at or sent_reply or current_generation_changed)
     )
-    if pending_email_approval:
-        status_message = "待本人处理。请在原邮件中审阅并回复审批意见。"
+    if pending_operator_handoff:
+        status_message = {
+            AUTHENTICATION_HANDOFF: "待本人处理。请通过正常登录流程完成认证。",
+            EMAIL_APPROVAL_HANDOFF: "待本人处理。请在原邮件中审阅并回复审批意见。",
+            PRINCIPAL_HANDOFF: "待本人处理。请查看原消息及审核说明。",
+        }[attempt.action]
         what_happened["open_for_human"] = True
-    display_status = "pending" if oa_open_after_review or pending_email_approval else attempt.send_status
+    display_status = "pending" if oa_open_after_review or pending_operator_handoff else attempt.send_status
     action_pills = [{
-        "label": "审批待处理" if oa_open_after_review else _attempt_action_label_text(attempt),
+        "label": (
+            "审批待处理" if oa_open_after_review
+            else "待本人处理" if pending_operator_handoff
+            else _attempt_action_label_text(attempt)
+        ),
         "status": display_status,
     }]
     if oa_action.strip():

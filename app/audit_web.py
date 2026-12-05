@@ -3868,6 +3868,7 @@ def _operator_handoff_attention_rows(
 ) -> list[dict[str, str]]:
     from app.consumer_purpose import (
         AUTHENTICATION_HANDOFF, EMAIL_APPROVAL_HANDOFF, OPERATOR_HANDOFF_ACTIONS,
+        PRINCIPAL_HANDOFF,
     )
 
     # The marker is written atomically with the current, approved result. Scan
@@ -3879,7 +3880,8 @@ def _operator_handoff_attention_rows(
             where action in ({placeholders}) and channel='dingtalk' and send_status='skipped'
               and reviewed_at is null and trim(coalesce(resolved_at,''))=''
         )
-        select h.id,h.action,h.conversation_id,h.trigger_message_id,h.conversation_title,h.updated_at
+        select h.id,t.id as task_id,h.action,h.conversation_id,h.trigger_message_id,
+               h.conversation_title,h.updated_at,h.audit_summary
         from handoffs h join runs r on r.id=h.agent_run_id
         join tasks t on t.id=r.task_id and t.kind='reply' and t.status='done'
           and t.execution_generation=r.execution_generation
@@ -3895,14 +3897,17 @@ def _operator_handoff_attention_rows(
     messages = {
         AUTHENTICATION_HANDOFF: ("账户认证由本人处理", "请账户本人通过正常登录流程完成认证。"),
         EMAIL_APPROVAL_HANDOFF: ("邮件审批待本人处理", "请在原邮件中审阅并回复审批意见。"),
+        PRINCIPAL_HANDOFF: ("待本人处理", "请打开原消息查看待处理事项。"),
     }
     attention_rows = []
     for row in rows:
         if store.get_sent_reply(row["conversation_id"], row["trigger_message_id"]) is not None:
             continue
         title, reason = messages[row["action"]]
+        if row["action"] == PRINCIPAL_HANDOFF and str(row["audit_summary"] or "").strip():
+            reason = str(row["audit_summary"])
         attention_rows.append({
-            "category": "待本人处理", "id": str(row["id"]), "status": "pending",
+            "category": "待本人处理", "id": str(row["task_id"]), "status": "pending",
             "context": str(row["conversation_title"] or ""), "summary": reason,
             "updated_at": str(row["updated_at"] or ""), "error": "",
             "root_cause": title, "detail_label": "处理方式",

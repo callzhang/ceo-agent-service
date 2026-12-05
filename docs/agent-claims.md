@@ -56,8 +56,6 @@ reverts committed work they did not author.
 
 ## Current claims
 
-| codex-principal-review-handoff-20261204 | Consumer purpose and native general schema; approval-bound DingTalk worker notification and Attention/Attempt detail; ceo-message-triage Skill and release manifest; focused tests and runtime docs; this row | Implement the approved local reminder for important, open principal actions using the existing independent Audit and exact source-bound internal handoff. No group or external action; older unrelated claims untouched. | Active 2026-12-04 |
-
 
 
 

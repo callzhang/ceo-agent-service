@@ -229,21 +229,29 @@ def test_attention_links_task_with_all_attempts_available_in_history(tmp_path):
         }
 
 
-@pytest.mark.parametrize('case', ['authentication', 'already_sent', 'email_approval', 'email_already_sent', 'mentions_code', 'expense'])
-def test_operator_handoff_only_leaves_current_unsent_request_in_attention(tmp_path, case):
+@pytest.mark.parametrize('case', [
+    'authentication', 'already_sent', 'email_approval', 'email_already_sent',
+    'principal_decision', 'principal_action', 'principal_already_sent', 'principal_rejected',
+    'mentions_code', 'expense',
+])
+def test_operator_handoff_only_leaves_current_unsent_request_in_attention(tmp_path, monkeypatch, case):
     from dataclasses import replace
     from app.agent_orchestrator import AgentOrchestrator
     from app.agent_wire_contracts import consumer_wire_model
     from app.audit_web import _human_decision_attention_rows
     from app.consumer_agent import _prepare_reviewable_candidate
     from app.system_executor import SystemExecutor
-    from test_agent_orchestrator import ScriptedAudit, ScriptedConsumer, VerifiedHandler, task_and_context
+    from test_agent_orchestrator import (
+        ScriptedAudit, ScriptedConsumer, VerifiedHandler, task_and_context,
+    )
 
     store, task, context = task_and_context(tmp_path)
     target = {'conversation_id': task.conversation_id, 'message_id': task.trigger_message_id}
     action = {
         'authentication': 'handoff_authentication', 'already_sent': 'handoff_authentication',
         'email_approval': 'handoff_email_approval', 'email_already_sent': 'handoff_email_approval',
+        'principal_decision': 'handoff_principal', 'principal_action': 'handoff_principal',
+        'principal_already_sent': 'handoff_principal', 'principal_rejected': 'handoff_principal',
     }.get(case, 'reply')
     handoff = action != 'reply'
     wire = {
@@ -260,6 +268,10 @@ def test_operator_handoff_only_leaves_current_unsent_request_in_attention(tmp_pa
         'already_sent': 'Can you get the login code from the account holder’s phone?',
         'email_approval': 'Please approve the contract in the original email.',
         'email_already_sent': 'Please approve the contract in the original email.',
+        'principal_decision': 'Only you can decide whether the proposed use is allowed.',
+        'principal_action': 'Please turn in your key before the building closes.',
+        'principal_already_sent': 'Please turn in your key before the building closes.',
+        'principal_rejected': 'This is a routine informational note.',
         'mentions_code': 'Our training guide mentions verification codes. What is the expense procedure?',
         'expense': 'What is the expense procedure?',
     }[case]
@@ -268,23 +280,60 @@ def test_operator_handoff_only_leaves_current_unsent_request_in_attention(tmp_pa
     if handoff:
         result = _prepare_reviewable_candidate(result, store=store, task=task,
             context=context, proposal_revision=0, source_client=None)
-    if case in {'already_sent', 'email_already_sent'}:
+    if case in {'already_sent', 'email_already_sent', 'principal_already_sent'}:
         store.record_sent_reply(task.conversation_id, task.trigger_message_id, 'An earlier review declined.')
 
-    consumer = ScriptedConsumer(store, result)
-    audit = ScriptedAudit(store, 'approve')
+    rejected = case == 'principal_rejected'
+    consumer = ScriptedConsumer(store, result, result) if rejected else ScriptedConsumer(store, result)
+    audit = ScriptedAudit(store, 'reject' if rejected else 'approve')
     handler = VerifiedHandler()
     runtime = AgentOrchestrator(store=store, consumer=consumer, audit=audit,
         system_executor=SystemExecutor(store, {('dingtalk-chat', 'reply_to_message'): handler}))
     outcome = runtime.process(task, context, refresh_context=lambda: context)
     assert len(audit.calls) == 1
     if handoff:
-        assert outcome.status == 'no_action'
+        assert outcome.status == ('failed_terminal' if rejected else 'no_action')
         assert not handler.calls
         assert not store.list_verified_candidate_actions(task.id)
     else:
         assert outcome.status == 'executed'
         assert len(handler.calls) == 1
+    if action == 'handoff_principal':
+        from test_worker import FakeCodex, FakeDws, make_worker
+        from app.web_api.attempts import build_attempt_detail
+
+        notifications = []
+
+        def notify(title, message, **kwargs):
+            notifications.append((title, message, kwargs))
+            return True
+
+        monkeypatch.setattr('app.worker.send_browser_notification', notify)
+        dws = FakeDws([], {})
+        worker = make_worker(tmp_path, dws, FakeCodex([]), monkeypatch)
+        worker.store = store
+        assert worker._apply_orchestration_result(task, outcome) is not rejected
+        stored = store.get_latest_reply_attempt_for_trigger(
+            task.conversation_id, task.trigger_message_id,
+        )
+        assert stored.action == ('agent_run' if rejected else 'handoff_principal')
+        assert stored.send_status == ('failed' if rejected else 'skipped')
+        assert dws.sent == []
+        if rejected or case == 'principal_already_sent':
+            assert all(title != 'CEO 待本人处理' for title, _, _ in notifications)
+            assert _human_decision_attention_rows(store) == []
+        else:
+            [(title, message, info)] = notifications
+            assert title == 'CEO 待本人处理'
+            assert source_text not in message
+            assert info['detail_url'] == f'/attempts/{stored.id}'
+            [row] = _human_decision_attention_rows(store)
+            assert row['id'] == str(task.id)
+            assert row['status'] == 'pending'
+            _, detail = build_attempt_detail(store, stored.id)
+            assert detail['status']['raw'] == 'pending'
+            assert detail['delivery'] is None
+        return
     attempt = store.finalize_orchestrated_reply_task(
         task_id=task.id, expected_execution_generation=task.execution_generation,
         run_id=audit.calls[0][0], task_status='done', task_error='', available_at='',
