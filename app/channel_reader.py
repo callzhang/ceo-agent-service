@@ -18,7 +18,10 @@ are accepted.  On a version-2 Reader the two contact commands are absent and
 raise :class:`ChannelReaderError`; callers that want them fall back gracefully.
 
 The service holds no message store, key or database of its own for such a
-channel: every read is one run of the skill's Reader.
+channel: every read is one run of the skill's Reader.  The Reader is spawned as
+its own macOS privacy-responsible process (:mod:`app.responsible_spawn`): it is
+granted disk access as its own app and must not borrow or be refused by the
+identity of whatever started it.
 """
 
 from __future__ import annotations
@@ -28,6 +31,8 @@ from dataclasses import dataclass
 from datetime import datetime
 import json
 import subprocess
+
+from app import responsible_spawn
 
 
 LATEST_SCHEMA_VERSION = 3
@@ -119,7 +124,7 @@ class SkillChannelReader:
     """One channel's skill Reader executable, run once per request."""
 
     def __init__(self, command: Sequence[str], *, timeout_seconds: float = 120.0,
-                 runner: Runner = subprocess.run):
+                 runner: Runner = responsible_spawn.run):
         if not command:
             raise ValueError("a Reader command is required")
         self._command = tuple(command)
