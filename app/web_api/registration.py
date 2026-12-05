@@ -1090,8 +1090,6 @@ def register_console_routes(
             {"label": "action", "value": str(decision.get("action") or "")},
             {"label": "status", "value": run_status},
             {"label": "job status", "value": task_status},
-            *([{"label": "重要事项提醒", "value": decision["principal_notification_reason"]}]
-              if decision.get("principal_notification_reason") else []),
             {"label": "target kind", "value": job.target_kind if job is not None else ""},
             {"label": "delivery target", "value": (job.target_title or job.target_id) if job is not None else ""},
             {"label": "decision target", "value": decision_target},
@@ -1099,6 +1097,14 @@ def register_console_routes(
             {"label": "ended at", "value": job.ended_at if job is not None else ""},
             {"label": "participants", "value": participant_preview},
         ]
+        principal_notification = None
+        notification_reason = str(decision.get("principal_notification_reason") or "").strip()
+        if notification_reason and (
+            (decision.get("action") == "send" and run.status in {"ready_to_send", "sent"})
+            or (decision.get("action") == "skip_no_content" and run.status == "no_action")
+        ):
+            action = str(decision.get("principal_notification_action") or "").strip()
+            principal_notification = {"action": action or notification_reason, "reason": notification_reason if action else ""}
         conversation_id = ""
         if isinstance(target, dict):
             conversation_id = str(target.get("conversation_id") or "").strip()
@@ -1128,6 +1134,7 @@ def register_console_routes(
                 "subtitle": f"参会人：{participant_preview}" if participant_preview else "",
             },
             "metadata": fields,
+            "principal_notification": principal_notification,
             # Keep the generic resource fields for API consumers while the
             # meeting-specific presentation uses the structured sections below.
             "input": {

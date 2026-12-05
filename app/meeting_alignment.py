@@ -2689,9 +2689,14 @@ def _notify_principal_for_meeting(
         return
     if not store.claim_meeting_principal_notification(job_id, run_id):
         return
+    preview = {
+        "decision": "会议中有一项重要决定需要你拍板。点开查看要决定的事项。",
+        "confirmation": "会议中有一项重要事项等待你确认。点开查看要确认的内容。",
+        "time_sensitive_action": "会议中有一项后续工作需要你及时处理。点开查看具体待办。",
+    }.get(decision.principal_notification_kind, "会议中有一项重要事项需要你亲自处理。点开查看具体待办。")
     send_macos_notification(
         title="CEO 分身 · 重要事项",
-        message="有一项会议事项需要你查看。",
+        message=preview,
         url=meeting_attempt_notification_url(run_id),
     )
 

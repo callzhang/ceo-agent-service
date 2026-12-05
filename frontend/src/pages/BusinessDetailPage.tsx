@@ -27,6 +27,7 @@ type MeetingDetail = {
   status: string;
   conversation: { label: string; title: string; subtitle: string };
   metadata: MeetingMetadata[];
+  principal_notification?: { action: string; reason: string } | null;
   trigger: { title: string; text: string };
   audit_explanation: { title: string; text: string };
   generated_reply: { title: string; text: string };
@@ -164,6 +165,11 @@ function MeetingAttemptContent({ endpoint, runId }: { endpoint: string; runId: s
           {payload.actions.agent_url ? <Link className="agent-log-button" to={payload.actions.agent_url}>agent 执行记录</Link> : <span className="muted">No agent execution record</span>}
         </div>
       </section>
+      {payload.principal_notification && <section className="console-card meeting-principal-action" aria-labelledby="meeting-principal-action-title">
+        <h2 id="meeting-principal-action-title">需要你处理</h2>
+        <p>{payload.principal_notification.action}</p>
+        {payload.principal_notification.reason && <><h3>提醒原因</h3><p>{payload.principal_notification.reason}</p></>}
+      </section>}
       <section className="console-card meeting-metadata-card"><div className="meeting-metadata-grid">{payload.metadata.map((field) => <div className="meeting-metadata-item" key={field.label}><span>{field.label}</span><strong>{field.value || "未记录"}</strong></div>)}</div></section>
       <section className="console-card meeting-review-card"><div className="meeting-reply-meta"><StatusBadge value={payload.status} /></div><MeetingSection title={payload.trigger.title} value={payload.trigger.text} /><MeetingSection title={payload.audit_explanation.title} value={payload.native_available ? payload.audit_explanation.text : "原生 Agent 过程不可用，无法查看审计说明。"} /><MeetingSection title={payload.generated_reply.title} value={payload.generated_reply.text} /></section>
       <section className="console-card meeting-summary-card"><h2>Audit summary</h2><SummaryText value={payload.native_available ? payload.audit_summary : "原生 Agent 过程不可用，无法查看审计摘要。"} lines={4} /></section>

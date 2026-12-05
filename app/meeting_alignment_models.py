@@ -571,6 +571,17 @@ class MeetingAlignmentDecision(StrictModel):
             "这是经过独立审核的本机提醒，不是钉钉私信；否则填空字符串。"
         ),
     )
+    principal_notification_kind: Literal["", "decision", "confirmation", "time_sensitive_action"] = Field(
+        default="",
+        description="本机提醒的理由类型：decision（本人拍板）、confirmation（本人核实或确认）、"
+        "time_sensitive_action（本人及时处理）。没有提醒时填空字符串。",
+    )
+    principal_notification_action: str = Field(
+        default="",
+        max_length=600,
+        description="仅在会议详情页显示。直接写当前用户需要做什么、涉及哪件事、会议明确的时限（如有）。"
+        "按来源写出具体决定、确认项或下一步，不复述整段提醒原因。没有提醒时填空字符串。",
+    )
     ordinary_follow_up_messages: list[OrdinaryMeetingFollowUp] = Field(
         default_factory=list,
         description=(
@@ -736,8 +747,9 @@ class MeetingAlignmentAuditResult(StrictModel):
 
 def meeting_alignment_decision_digest(decision: MeetingAlignmentDecision) -> str:
     payload = decision.model_dump(mode="json")
-    if not payload["principal_notification_reason"]:
-        payload.pop("principal_notification_reason")
+    for field in ("principal_notification_reason", "principal_notification_kind", "principal_notification_action"):
+        if not payload[field]:
+            payload.pop(field)
     if not payload["ordinary_follow_up_messages"]:
         payload.pop("ordinary_follow_up_messages")
     messages = payload["sensitive_private_messages"]
