@@ -56,6 +56,8 @@ reverts committed work they did not author.
 
 ## Current claims
 
+| codex-handoff-receipt-channel-20261204 | app/store.py latest attempt lookup only; handoff receipt and detail call sites; current integration fixture; this row | Bind notification, pending Attention, and Attempt receipt readback to the known provider channel. | Active 2026-12-04 |
+
 
 
 
