@@ -4376,7 +4376,7 @@ def test_consumer_target_rejection_returns_to_revision_with_prior_audit(
         assert json.loads(job.error)["kind"] == "meeting_target"
         return
 
-    reason = "non-attendee follow-up requires an exact transcript excerpt assigning the work"
+    reason = "assignment_evidence must contain only one exact transcript excerpt assigning the work; put any explanation in audit_summary"
     assert json.loads(job.error) == {
         "kind": "meeting_target_revision",
         "message": f"ordinary_follow_up_messages[0].target: {reason}",

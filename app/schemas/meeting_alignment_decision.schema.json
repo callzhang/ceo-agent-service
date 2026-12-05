@@ -209,7 +209,7 @@
           "type": "string"
         },
         "assignment_evidence": {
-          "description": "会议来源中清楚指派这项普通业务工作的具体依据。",
+          "description": "会议来源中明确指派这项普通工作的依据。未参会负责人只填逐字稿中一段连续原文，单独保留原句；其他对话、身份核验及提醒理由写入 audit_summary。",
           "title": "Assignment Evidence",
           "type": "string"
         }

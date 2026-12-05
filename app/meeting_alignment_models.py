@@ -342,7 +342,7 @@ class OrdinaryMeetingFollowUp(StrictModel):
     target: DeliveryTarget
     message: str = Field(min_length=1)
     assignment_evidence: str = Field(
-        description="会议来源中清楚指派这项普通业务工作的具体依据。"
+        description="会议来源中明确指派这项普通工作的依据。未参会负责人只填逐字稿中一段连续原文，单独保留原句；其他对话、身份核验及提醒理由写入 audit_summary。"
     )
 
     @model_validator(mode="after")
@@ -442,7 +442,10 @@ def meeting_ordinary_followup_recipient(
                     quote = excerpt.strip()
                     break
     if not quote or quote not in transcript:
-        raise ValueError("non-attendee follow-up requires an exact transcript excerpt assigning the work")
+        raise ValueError(
+            "assignment_evidence must contain only one exact transcript excerpt assigning the work; "
+            "put any explanation in audit_summary"
+        )
     title = " ".join(target.title.split()).casefold()
     matches = [
         profile for profile in directory.search_user_profiles(target.title)
