@@ -1221,6 +1221,36 @@ def test_console_meeting_detail_uses_meeting_run_id(tmp_path: Path):
     assert "codex_session_id" not in json.dumps(item)
 
 
+@pytest.mark.parametrize(
+    ("status", "action", "expected"),
+    [
+        ("ready_to_send", "决定是否确认上线范围。", {"action": "决定是否确认上线范围。", "reason": "会议把最终决定交给本人。"}),
+        ("ready_to_send", "", {"action": "会议把最终决定交给本人。", "reason": ""}),
+        ("failed", "决定是否确认上线范围。", None),
+    ],
+)
+def test_meeting_detail_shows_approved_principal_action(tmp_path, monkeypatch, status, action, expected):
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    job_id = store.upsert_meeting_alignment_job(
+        meeting_id="principal-notification-test", title="项目评审会", source_json="{}",
+        participants_json="[]", ended_at="2026-08-29T10:00:00Z", eligible_at="2026-08-29T10:05:00Z", status="pending",
+    )
+    run_id = store.create_professional_run(job_id, status=status)
+    run = store.get_meeting_alignment_run(run_id)
+    candidate = {"action": "send", "principal_notification_reason": "会议把最终决定交给本人。"}
+    if action:
+        candidate["principal_notification_action"] = action
+    monkeypatch.setattr(
+        AutoReplyStore, "get_meeting_alignment_run",
+        lambda self, requested_id: run.model_copy(update={"decision_json": json.dumps(candidate)})
+        if requested_id == run_id else None,
+    )
+    with _client(tmp_path) as client:
+        item = client.get(f"/api/console/meeting-attempts/{run_id}").json()["item"]
+    assert item["principal_notification"] == expected
+    assert all(field["label"] != "重要事项提醒" for field in item["metadata"])
+
+
 def test_meeting_audit_recovery_rejects_nonlatest_attempt(tmp_path: Path):
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     job_id = store.upsert_meeting_alignment_job(

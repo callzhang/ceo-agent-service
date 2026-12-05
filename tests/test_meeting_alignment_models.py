@@ -1116,8 +1116,13 @@ def test_no_description_claims_the_two_direct_targets_contradict_each_other():
         assert "相反" not in description, description
 
 
-def test_meeting_audit_persistence_is_bound_to_the_exact_candidate():
-    decision = MeetingAlignmentDecision.model_validate(valid_send_decision())
+@pytest.mark.parametrize("changed_field", ["final_message", "principal_notification_action", "principal_notification_kind"])
+def test_meeting_audit_persistence_is_bound_to_the_exact_candidate(changed_field):
+    decision = MeetingAlignmentDecision.model_validate(valid_send_decision() | {
+        "principal_notification_reason": "The meeting left Derek with the final decision.",
+        "principal_notification_kind": "decision",
+        "principal_notification_action": "Decide whether to approve the release by Friday.",
+    })
     digest = meeting_alignment_decision_digest(decision)
     audit = MeetingAlignmentAuditResult(
         outcome="approve", summary="approved", feedback=None
@@ -1138,7 +1143,7 @@ def test_meeting_audit_persistence_is_bound_to_the_exact_candidate():
     assert meeting_decision_audit_is_approved(canonical)
 
     changed = json.loads(canonical)
-    changed["final_message"] = "modified after audit"
+    changed[changed_field] = "confirmation" if changed_field == "principal_notification_kind" else "modified after audit"
     assert not meeting_decision_audit_is_approved(json.dumps(changed))
 
     legacy = decision.model_dump_json()
@@ -1198,7 +1203,9 @@ def test_legacy_single_private_message_keeps_its_exact_audit_binding():
     from hashlib import sha256
 
     decision = MeetingAlignmentDecision.model_validate(private_send_decision())
-    payload = decision.model_dump(mode="json", exclude={"ordinary_follow_up_messages", "principal_notification_reason"})
+    payload = decision.model_dump(mode="json", exclude={
+        "ordinary_follow_up_messages", "principal_notification_reason", "principal_notification_kind", "principal_notification_action",
+    })
     [payload["sensitive_private_message"]] = payload.pop("sensitive_private_messages")
     digest = sha256(json.dumps(
         payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"),

@@ -342,7 +342,7 @@ class OrdinaryMeetingFollowUp(StrictModel):
     target: DeliveryTarget
     message: str = Field(min_length=1)
     assignment_evidence: str = Field(
-        description="会议来源中清楚指派这项普通业务工作的具体依据。"
+        description="会议来源中明确指派这项普通工作的依据。未参会负责人只填逐字稿中一段连续原文，单独保留原句；其他对话、身份核验及提醒理由写入 audit_summary。"
     )
 
     @model_validator(mode="after")
@@ -429,8 +429,8 @@ def meeting_ordinary_followup_recipient(
         return meeting_business_direct_recipient(source, target, participant_only=True)
     if not source.current_user_id.strip() or user_id == source.current_user_id.strip():
         raise ValueError("ordinary follow-up requires a verified recipient other than the principal")
-    if directory is None or summary_target is None or summary_target.kind != "group":
-        raise ValueError("non-attendee follow-up requires a verified business group and directory")
+    if directory is None or summary_target is None:
+        raise ValueError("non-attendee follow-up requires a verified summary target and directory")
     quote = " ".join(followup.assignment_evidence.split())
     transcript = " ".join(" ".join(line.text.split()) for line in source.transcript)
     if quote not in transcript:
@@ -442,7 +442,10 @@ def meeting_ordinary_followup_recipient(
                     quote = excerpt.strip()
                     break
     if not quote or quote not in transcript:
-        raise ValueError("non-attendee follow-up requires an exact transcript excerpt assigning the work")
+        raise ValueError(
+            "assignment_evidence must contain only one exact transcript excerpt assigning the work; "
+            "put any explanation in audit_summary"
+        )
     title = " ".join(target.title.split()).casefold()
     matches = [
         profile for profile in directory.search_user_profiles(target.title)
@@ -455,9 +458,10 @@ def meeting_ordinary_followup_recipient(
         person.open_dingtalk_id.strip() == open_id for person in source.participants
     ):
         raise ValueError("non-attendee follow-up must identify a distinct directory recipient")
-    roster = directory.list_group_member_open_dingtalk_ids(summary_target.conversation_id)
-    if not roster or open_id in roster:
-        raise ValueError("non-attendee follow-up requires a complete group roster excluding the recipient")
+    if summary_target.kind == "group":
+        roster = directory.list_group_member_open_dingtalk_ids(summary_target.conversation_id)
+        if not roster or open_id in roster:
+            raise ValueError("non-attendee follow-up requires a complete group roster excluding the recipient")
     return MeetingParticipant(name=matches[0].name, user_id=user_id, open_dingtalk_id=open_id)
 
 
@@ -566,6 +570,17 @@ class MeetingAlignmentDecision(StrictModel):
             "仅在会议来源证明当前用户需要及时亲自决定、确认或处理重要事项时填写简短原因和来源依据。"
             "这是经过独立审核的本机提醒，不是钉钉私信；否则填空字符串。"
         ),
+    )
+    principal_notification_kind: Literal["", "decision", "confirmation", "time_sensitive_action"] = Field(
+        default="",
+        description="本机提醒的理由类型：decision（本人拍板）、confirmation（本人核实或确认）、"
+        "time_sensitive_action（本人及时处理）。没有提醒时填空字符串。",
+    )
+    principal_notification_action: str = Field(
+        default="",
+        max_length=600,
+        description="仅在会议详情页显示。直接写当前用户需要做什么、涉及哪件事、会议明确的时限（如有）。"
+        "按来源写出具体决定、确认项或下一步，不复述整段提醒原因。没有提醒时填空字符串。",
     )
     ordinary_follow_up_messages: list[OrdinaryMeetingFollowUp] = Field(
         default_factory=list,
@@ -732,8 +747,9 @@ class MeetingAlignmentAuditResult(StrictModel):
 
 def meeting_alignment_decision_digest(decision: MeetingAlignmentDecision) -> str:
     payload = decision.model_dump(mode="json")
-    if not payload["principal_notification_reason"]:
-        payload.pop("principal_notification_reason")
+    for field in ("principal_notification_reason", "principal_notification_kind", "principal_notification_action"):
+        if not payload[field]:
+            payload.pop(field)
     if not payload["ordinary_follow_up_messages"]:
         payload.pop("ordinary_follow_up_messages")
     messages = payload["sensitive_private_messages"]

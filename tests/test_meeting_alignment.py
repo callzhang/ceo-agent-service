@@ -4376,7 +4376,7 @@ def test_consumer_target_rejection_returns_to_revision_with_prior_audit(
         assert json.loads(job.error)["kind"] == "meeting_target"
         return
 
-    reason = "non-attendee follow-up requires a verified business group and directory"
+    reason = "assignment_evidence must contain only one exact transcript excerpt assigning the work; put any explanation in audit_summary"
     assert json.loads(job.error) == {
         "kind": "meeting_target_revision",
         "message": f"ordinary_follow_up_messages[0].target: {reason}",
@@ -4516,7 +4516,11 @@ def test_important_meeting_item_notifies_only_after_independent_approval(tmp_pat
     job_id = seed_consumer_job(store, dws)
     decision = MeetingAlignmentDecision.model_validate(
         consumer_send_decision().model_dump()
-        | {"principal_notification_reason": "Restricted source evidence for an important decision."}
+        | {
+            "principal_notification_reason": "Restricted source evidence for an important decision.",
+            "principal_notification_kind": "decision",
+            "principal_notification_action": "Decide on the confidential personnel matter by Friday.",
+        }
     )
     runner = FakeMeetingRunner(decision)
     if not audit_approved:
@@ -4536,7 +4540,7 @@ def test_important_meeting_item_notifies_only_after_independent_approval(tmp_pat
         meeting_alignment._notify_principal_for_meeting(store, job_id, runner.audit_run_id, decision)
         assert notifications == [{
             "title": "CEO 分身 · 重要事项",
-            "message": "有一项会议事项需要你查看。",
+            "message": "会议中有一项重要决定需要你拍板。点开查看要决定的事项。",
             "url": f"http://127.0.0.1:8765/open-attempt?meeting_run_id={runner.audit_run_id}",
         }]
     else:

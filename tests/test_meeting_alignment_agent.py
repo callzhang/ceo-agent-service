@@ -1995,7 +1995,8 @@ def test_planner_and_audit_treat_group_coverage_as_sufficient_for_ordinary_actio
     assert "有重复私信时要求移除" in audit_prompt
 
 
-def test_audit_gets_verified_non_attendee_evidence_only_for_exact_candidate():
+@pytest.mark.parametrize("summary_kind", ["group", "direct"])
+def test_audit_gets_verified_non_attendee_evidence_only_for_exact_candidate(summary_kind):
     from app.dws_client import DwsUserProfile
     from app.meeting_alignment_models import MeetingAlignmentAuditResult, TranscriptLine
 
@@ -2010,11 +2011,14 @@ def test_audit_gets_verified_non_attendee_evidence_only_for_exact_candidate():
             return [DwsUserProfile(name="C", user_id="user-c", open_dingtalk_id="open-c")]
 
         def list_group_member_open_dingtalk_ids(self, group):
+            assert summary_kind == "group"
             return {"open-a"}
 
     paragraph = "C owns the device account maintenance."
     meeting = source().model_copy(update={"transcript": [TranscriptLine(speaker_name="Alex", text=paragraph)]})
     payload = valid_send_decision()
+    if summary_kind == "direct":
+        payload["target"] = {"kind": "direct", "direct_user_id": "alex", "title": "Alex", "conversation_id": "", "candidates": []}
     payload["ordinary_follow_up_messages"] = [{
         "target": {"kind": "direct", "conversation_id": "", "direct_user_id": "user-c", "title": "C", "candidates": []},
         "message": "Please take over device account maintenance.", "assignment_evidence": paragraph,
@@ -2023,10 +2027,13 @@ def test_audit_gets_verified_non_attendee_evidence_only_for_exact_candidate():
     agent = MeetingAlignmentAgent(codex)
     decision = agent.decide(meeting, assignee_directory=Directory())
     agent.audit(meeting, decision, run_id=1)
-    assert codex.audit_input["verified_ordinary_assignees"] == [{
+    expected = {
         "user_id": "user-c", "open_dingtalk_id": "open-c", "directory_name": "C", "matched_name": "C",
-        "group_conversation_id": decision.target.conversation_id, "group_roster_complete": True, "group_member": False,
-    }]
+        "summary_target_kind": summary_kind,
+    }
+    if summary_kind == "group":
+        expected.update(group_conversation_id=decision.target.conversation_id, group_roster_complete=True, group_member=False)
+    assert codex.audit_input["verified_ordinary_assignees"] == [expected]
     agent.audit(meeting, decision.model_copy(update={"final_message": "Changed"}), run_id=2)
     assert "verified_ordinary_assignees" not in codex.audit_input
 
@@ -2056,7 +2063,7 @@ def test_sensitive_private_is_required_in_planner_and_audit_instead_of_omission(
         assert 'approve only when the gap is explicitly recorded' not in prompt
 
 
-def test_direct_summary_gives_model_an_actionable_non_attendee_correction():
+def test_direct_summary_gives_model_a_correction_when_assignee_identity_is_unverified():
     ordinary_summary = "Alex will coordinate the device maintenance assigned to Casey."
     payload = {
         **valid_send_decision(),
@@ -2089,9 +2096,9 @@ def test_direct_summary_gives_model_an_actionable_non_attendee_correction():
     assert decision.target.direct_user_id == "alex"
     assert decision.final_message == ordinary_summary
     assert decision.ordinary_follow_up_messages == []
-    assert "总结以单聊发送时，未参会者不列入 ordinary_follow_up_messages" in planning
+    assert "若没有合适业务群且总结单聊发给已核验参会人" in planning
     assert "ordinary_follow_up_messages[0].target" in correction
-    assert "保留总结中有来源依据的普通分工" in correction.split("上一次输出：", 1)[0]
+    assert "通讯录唯一匹配" in correction.split("上一次输出：", 1)[0]
 
 
 def test_principal_followup_validation_names_the_action_and_overrides_conflicting_audit():

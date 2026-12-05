@@ -209,7 +209,7 @@
           "type": "string"
         },
         "assignment_evidence": {
-          "description": "会议来源中清楚指派这项普通业务工作的具体依据。",
+          "description": "会议来源中明确指派这项普通工作的依据。未参会负责人只填逐字稿中一段连续原文，单独保留原句；其他对话、身份核验及提醒理由写入 audit_summary。",
           "title": "Assignment Evidence",
           "type": "string"
         }
@@ -382,6 +382,23 @@
       "title": "Principal Notification Reason",
       "type": "string"
     },
+    "principal_notification_kind": {
+      "description": "本机提醒的理由类型：decision（本人拍板）、confirmation（本人核实或确认）、time_sensitive_action（本人及时处理）。没有提醒时填空字符串。",
+      "enum": [
+        "",
+        "decision",
+        "confirmation",
+        "time_sensitive_action"
+      ],
+      "title": "Principal Notification Kind",
+      "type": "string"
+    },
+    "principal_notification_action": {
+      "description": "仅在会议详情页显示。直接写当前用户需要做什么、涉及哪件事、会议明确的时限（如有）。按来源写出具体决定、确认项或下一步，不复述整段提醒原因。没有提醒时填空字符串。",
+      "maxLength": 600,
+      "title": "Principal Notification Action",
+      "type": "string"
+    },
     "ordinary_follow_up_messages": {
       "description": "仅在发送普通业务总结时填写。会议明确指派且需要独立提醒的普通业务工作，按来源中身份唯一匹配的负责人，每人一条 direct 消息，附明确分工证据。普通跟进不得包含敏感内容；无符合项则为 []。",
       "items": {
@@ -440,6 +457,8 @@
     "message_title",
     "final_message",
     "principal_notification_reason",
+    "principal_notification_kind",
+    "principal_notification_action",
     "ordinary_follow_up_messages",
     "sensitive_private_messages",
     "audit_summary",

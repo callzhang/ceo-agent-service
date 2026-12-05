@@ -7,6 +7,9 @@
 .meeting-banner-actions .open-dingtalk-action { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 .meeting-banner-actions .open-dingtalk-action:hover { color: white; background: var(--accent); }
 .meeting-banner-actions .agent-log-button { border-color: #a9cdbc; color: var(--accent); }
+.meeting-principal-action { border-inline-start: 3px solid var(--accent); }
+.meeting-principal-action p { margin: 8px 0 0; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.meeting-principal-action h3 { margin: 14px 0 0; font-size: .8rem; color: var(--ink-soft); }
 .meeting-metadata-card { padding: 16px; }
 .meeting-metadata-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--line); }
 .meeting-metadata-item { min-width: 0; min-height: 64px; padding: 11px 12px; background: var(--surface); }

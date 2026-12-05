@@ -21363,18 +21363,18 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             return ReplyAttempt.model_validate(dict(row))
 
     def get_latest_reply_attempt_for_trigger(
-        self, conversation_id: str, trigger_message_id: str
+        self, conversation_id: str, trigger_message_id: str, *, channel: str | None = None,
     ) -> ReplyAttempt | None:
         with self._connect() as db:
             row = db.execute(
                 f"""
                 select *
                 from ({REPLY_ATTEMPT_COMMON_SQL}) as reply_attempts
-                where conversation_id=? and trigger_message_id=?
+                where conversation_id=? and trigger_message_id=? and (? is null or channel=?)
                 order by id desc
                 limit 1
                 """,
-                (conversation_id, trigger_message_id),
+                (conversation_id, trigger_message_id, channel, channel),
             ).fetchone()
             if row is None:
                 return None

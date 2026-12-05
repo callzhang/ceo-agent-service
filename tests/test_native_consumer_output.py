@@ -188,10 +188,9 @@ def test_committed_native_schema_matches_current_wire_contract(purpose):
     )
 
 
-def test_installed_native_schema_accepts_email_approval_handoff_without_outbound_effect():
-    action = "handoff_email_approval"
+def _assert_installed_native_operator_handoff_without_outbound_effect(action, evidence_refs):
     native = _consumer(action, target={"conversation_id": "group", "message_id": "original"})
-    native["evidence_refs"] = ["message:original", "mail:owner@example.com:email-id"]
+    native["evidence_refs"] = evidence_refs
 
     schema = json.loads(native_output_schema_path().read_text())
     assert Draft202012Validator(schema).is_valid(native)
@@ -199,6 +198,18 @@ def test_installed_native_schema_accepts_email_approval_handoff_without_outbound
     assert result.outcome.value == "no_action"
     assert result.purpose_output["action"] == action
     assert result.proposal is None
+
+
+def test_installed_native_schema_accepts_email_approval_handoff_without_outbound_effect():
+    _assert_installed_native_operator_handoff_without_outbound_effect(
+        "handoff_email_approval", ["message:original", "mail:owner@example.com:email-id"],
+    )
+
+
+def test_installed_native_schema_accepts_principal_handoff_without_outbound_effect():
+    _assert_installed_native_operator_handoff_without_outbound_effect(
+        "handoff_principal", ["message:original"],
+    )
 
 
 @pytest.mark.parametrize("purpose", ["general", "oa"])

@@ -133,6 +133,16 @@ def test_message_triage_skill_reconciles_material_chat_updates_with_live_oa_stat
         assert required in text
 
 
+
+def test_oa_reminder_matches_the_specific_submission_before_reporting_status():
+    text = _skill_text()
+
+    assert "including a reminder to act" in text
+    assert "check the current OA pending list" in text
+    assert "An older completed application with a matching title does not establish the current status" in text
+    assert "If you cannot identify the specific submission" in text
+
+
 def test_canonical_prompt_delegates_message_triage_judgment_to_skill():
     text = consumer_developer_instructions(runtime_context="", work_profile="")
 
