@@ -608,6 +608,67 @@
             "action": {
               "type": "string",
               "enum": [
+                "handoff_principal"
+              ]
+            },
+            "target": {
+              "additionalProperties": false,
+              "properties": {
+                "conversation_id": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "message_id": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "conversation_id",
+                "message_id"
+              ],
+              "type": "object"
+            },
+            "payload": {
+              "additionalProperties": false,
+              "properties": {},
+              "type": "object",
+              "required": []
+            },
+            "decision_options": {
+              "items": {
+                "$ref": "#/$defs/DecisionOption"
+              },
+              "maxItems": 0,
+              "type": "array"
+            },
+            "requested_input": {
+              "type": "null"
+            },
+            "needs_human_reason": {
+              "type": "null"
+            },
+            "decision_basis": {
+              "type": "null"
+            }
+          },
+          "required": [
+            "action",
+            "target",
+            "payload",
+            "decision_options",
+            "requested_input",
+            "needs_human_reason",
+            "decision_basis"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
                 "request_access"
               ]
             },
@@ -1093,6 +1154,7 @@
             "react",
             "handoff_authentication",
             "handoff_email_approval",
+            "handoff_principal",
             "request_access",
             "request_oa_review"
           ]

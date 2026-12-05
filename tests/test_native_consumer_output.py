@@ -188,8 +188,8 @@ def test_committed_native_schema_matches_current_wire_contract(purpose):
     )
 
 
-def test_installed_native_schema_accepts_email_approval_handoff_without_outbound_effect():
-    action = "handoff_email_approval"
+@pytest.mark.parametrize("action", ["handoff_email_approval", "handoff_principal"])
+def test_installed_native_schema_accepts_operator_handoff_without_outbound_effect(action):
     native = _consumer(action, target={"conversation_id": "group", "message_id": "original"})
     native["evidence_refs"] = ["message:original", "mail:owner@example.com:email-id"]
 
