@@ -21,6 +21,64 @@ from app.channel_reader import MAX_READ_LIMIT, ChannelMessage, ChannelReaderErro
 from app.wechat.models import WechatAccount, WechatMessage
 from app.wechat.reader_ipc import ReaderIpcError, VoiceUnavailable
 
+
+class _ContactDirectory:
+    """Resolve a WeChat sender/mention ID to a name through the skill's contacts.
+
+    The local backend already names most senders; this is the fallback for the
+    few it leaves bare (a group member who is not in the address book, say). It
+    is built lazily and cached for the life of one reader, so a read that needs
+    no resolution runs no extra Reader command. A schema-2 Reader has neither
+    command: those calls raise and the directory stays empty, resolving nothing.
+    """
+
+    def __init__(self, channel: SkillChannelReader):
+        self._channel = channel
+        self._contacts: dict[str, str] | None = None
+        self._members: dict[str, dict[str, str]] = {}
+
+    def _contact_names(self) -> dict[str, str]:
+        if self._contacts is None:
+            try:
+                self._contacts = {c.id: c.display_name for c in self._channel.list_contacts()}
+            except ChannelReaderError:
+                self._contacts = {}
+        return self._contacts
+
+    def _member_names(self, conversation_id: str) -> dict[str, str]:
+        if conversation_id not in self._members:
+            try:
+                rows = self._channel.list_members(conversation_id)
+            except ChannelReaderError:
+                rows = []
+            self._members[conversation_id] = {
+                m.id: (m.display_name or m.group_nickname) for m in rows if (m.display_name or m.group_nickname)
+            }
+        return self._members[conversation_id]
+
+    def name_for(self, user_id: str, *, conversation_id: str = "", conversation_type: str = "direct") -> str:
+        """The best known name for ``user_id``, or ``""`` when none is known.
+
+        In a group the member's address-book name or in-group nickname wins;
+        otherwise the address book answers.
+        """
+        if not user_id:
+            return ""
+        if conversation_type == "group" and conversation_id:
+            name = self._member_names(conversation_id).get(user_id)
+            if name:
+                return name
+        return self._contact_names().get(user_id, "")
+
+    def names_for(self, user_ids, *, conversation_id: str = "", conversation_type: str = "direct") -> dict[str, str]:
+        """Resolve each ID that has a known name; IDs with no name are omitted."""
+        resolved = {}
+        for user_id in user_ids:
+            name = self.name_for(user_id, conversation_id=conversation_id, conversation_type=conversation_type)
+            if name:
+                resolved[user_id] = name
+        return resolved
+
 # The earlier Reader read naive bounds as Beijing time.
 _NAIVE_BOUND_ZONE = ZoneInfo("Asia/Shanghai")
 VOICE_WITHOUT_TRANSCRIPT = "[语音·未转写，Reader 未提供转写]"
@@ -39,6 +97,7 @@ def _bound(value: str) -> datetime | None:
 class WechatSkillReader:
     def __init__(self, channel: SkillChannelReader):
         self._channel = channel
+        self._directory = _ContactDirectory(channel)
 
     def _account(self):
         try:
@@ -79,12 +138,19 @@ class WechatSkillReader:
         text = message.text
         if message.kind == "voice" and not text.strip():
             text = VOICE_WITHOUT_TRANSCRIPT
+        sender_display_name = message.sender_display_name
+        if not sender_display_name.strip() and message.sender_id != account.self_user_id:
+            sender_display_name = self._directory.name_for(
+                message.sender_id,
+                conversation_id=message.conversation_id,
+                conversation_type=message.conversation_type,
+            ) or sender_display_name
         return WechatMessage(
             account_id=account.account_id,
             conversation_id=message.conversation_id,
             message_id=message.id,
             sender_id=message.sender_id,
-            sender_display_name=message.sender_display_name,
+            sender_display_name=sender_display_name,
             conversation_type=message.conversation_type,
             direction=direction,
             sent_at=message.timestamp.astimezone().isoformat(timespec="seconds"),
@@ -140,17 +206,36 @@ class WechatSkillReader:
         self, account: WechatAccount, *,
         kind: str = "direct", query: str = "", limit: int = 50, offset: int = 0,
     ) -> list[dict]:
+        """Reply targets of ``kind`` (``direct``/``group``) for the picker.
+
+        The full address book is the source (``list_contacts``: a ``friend`` is
+        a direct target, a ``group`` is a group target), so a contact with no
+        recent conversation is still selectable. Conversations are unioned in so
+        nothing that used to appear is lost, and a schema-2 Reader (no contacts)
+        falls back to conversations alone.
+        """
         del account
+        contact_type = "friend" if kind == "direct" else "group"
+        names: dict[str, str] = {}
         try:
-            conversations = self._channel.list_conversations()
+            for contact in self._channel.list_contacts():
+                if contact.type == contact_type:
+                    names[contact.id] = contact.display_name
+        except ChannelReaderError:
+            pass  # schema-2 Reader, or no address book: conversations stand in
+        try:
+            for item in self._channel.list_conversations():
+                if item.type == kind:
+                    names.setdefault(item.id, item.title)
         except ChannelReaderError as exc:
-            raise ReaderIpcError(str(exc), code=exc.code) from exc
+            if not names:
+                raise ReaderIpcError(str(exc), code=exc.code) from exc
         needle = query.casefold()
         items = [
-            {"target_type": kind, "target_id": item.id, "conversation_id": item.id,
-             "display_name": item.title}
-            for item in conversations
-            if item.type == kind and needle in item.title.casefold()
+            {"target_type": kind, "target_id": target_id, "conversation_id": target_id,
+             "display_name": title}
+            for target_id, title in names.items()
+            if needle in title.casefold()
         ]
         items.sort(key=lambda item: item["display_name"])
         return items[offset:offset + limit]

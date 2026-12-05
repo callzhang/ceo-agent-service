@@ -4,7 +4,10 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.channel_reader import MAX_READ_LIMIT, ChannelAccount, ChannelConversation, ChannelMessage, ChannelReaderError
+from app.channel_reader import (
+    MAX_READ_LIMIT, ChannelAccount, ChannelContact, ChannelConversation, ChannelMember,
+    ChannelMessage, ChannelReaderError,
+)
 from app.store import AutoReplyStore
 from app.wechat.models import WechatAccount
 from app.wechat.reader_ipc import ReaderIpcError, VoiceUnavailable
@@ -26,8 +29,12 @@ def _message(index, **change):
 
 
 class FakeChannel:
-    def __init__(self, messages=(), conversations=(), account=None, error=None):
+    def __init__(self, messages=(), conversations=(), contacts=(), members=None,
+                 account=None, error=None, contacts_error=None):
         self.messages, self.conversations = list(messages), list(conversations)
+        self.contacts = list(contacts)
+        self.members = dict(members or {})
+        self.contacts_error = contacts_error
         self._account = account or ChannelAccount("acct", "me", "0.3.0")
         self.error = error
         self.reads = []
@@ -39,6 +46,16 @@ class FakeChannel:
 
     def list_conversations(self):
         return self.conversations
+
+    def list_contacts(self):
+        if self.contacts_error:
+            raise self.contacts_error
+        return self.contacts
+
+    def list_members(self, conversation_id):
+        if self.contacts_error:
+            raise self.contacts_error
+        return self.members.get(conversation_id, [])
 
     def read_recent(self, conversation_id, conversation_type, limit):
         if self.error:
@@ -105,6 +122,41 @@ def test_targets_come_from_the_reader_conversations():
     assert [item["display_name"] for item in groups] == sorted(item["display_name"] for item in groups)
     assert reader.list_targets(ACCOUNT, kind="group", query="项目") == [
         {"target_type": "group", "target_id": "g2", "conversation_id": "g2", "display_name": "项目群"}]
+
+
+def test_targets_prefer_the_full_contact_book_over_conversations():
+    # A friend with no recent conversation is still a selectable direct target.
+    reader = WechatSkillReader(FakeChannel(
+        conversations=[ChannelConversation("u1", "张三", "direct")],
+        contacts=[
+            ChannelContact("u1", "张三", "friend"), ChannelContact("u2", "李四", "friend"),
+            ChannelContact("g1", "项目群", "group"),
+        ],
+    ))
+    directs = reader.list_targets(ACCOUNT, kind="direct", query="")
+    assert sorted(item["target_id"] for item in directs) == ["u1", "u2"]
+    # A group contact (type "group") answers a group-kind picker.
+    assert reader.list_targets(ACCOUNT, kind="group", query="") == [
+        {"target_type": "group", "target_id": "g1", "conversation_id": "g1", "display_name": "项目群"}]
+
+
+def test_targets_fall_back_to_conversations_when_contacts_are_unavailable():
+    # A schema-2 Reader raises on list-contacts; conversations still answer.
+    reader = WechatSkillReader(FakeChannel(
+        conversations=[ChannelConversation("u1", "张三", "direct")],
+        contacts_error=ChannelReaderError("no contacts", code="reader_error"),
+    ))
+    assert reader.list_targets(ACCOUNT, kind="direct", query="") == [
+        {"target_type": "direct", "target_id": "u1", "conversation_id": "u1", "display_name": "张三"}]
+
+
+def test_blank_sender_name_is_resolved_from_group_members():
+    reader = WechatSkillReader(FakeChannel(
+        messages=[_message(0, conversation_type="group", sender_id="u2", sender_display_name="")],
+        members={"c1": [ChannelMember("u2", "李四", "四弟")]},
+    ))
+    message, = reader.read_messages(ACCOUNT, conversation_id="c1", conversation_type="group")
+    assert message.sender_display_name == "李四"
 
 
 def test_reader_errors_and_voice_audio_surface_as_reader_errors():

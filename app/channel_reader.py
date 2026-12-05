@@ -8,6 +8,14 @@ messenger-connector contract, schema version 2):
   "self_user_id", "conversation_count", "error_code"?, "detail"?}``
 - ``list-conversations`` -> ``[{"id", "title", "type"}]``
 - ``read-recent --conversation-id ID --limit N`` -> messages oldest first
+- ``list-contacts`` -> ``[{"id", "display_name", "type"}]`` (schema 3+)
+- ``list-members --conversation-id ID`` -> ``[{"id", "display_name",
+  "group_nickname"}]`` (schema 3+)
+
+Schema version 3 only *adds* ``list-contacts`` and ``list-members``; the status,
+conversation and message shapes are unchanged from version 2, so both versions
+are accepted.  On a version-2 Reader the two contact commands are absent and
+raise :class:`ChannelReaderError`; callers that want them fall back gracefully.
 
 The service holds no message store, key or database of its own for such a
 channel: every read is one run of the skill's Reader.
@@ -22,9 +30,11 @@ import json
 import subprocess
 
 
-SCHEMA_VERSION = 2
+LATEST_SCHEMA_VERSION = 3
+SUPPORTED_SCHEMA_VERSIONS = frozenset({2, 3})
 MAX_READ_LIMIT = 500
 CONVERSATION_TYPES = frozenset({"direct", "group"})
+CONTACT_TYPES = frozenset({"friend", "group"})
 MESSAGE_KINDS = frozenset({"text", "voice", "image", "file", "quote", "system", "unknown"})
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -43,6 +53,7 @@ class ChannelAccount:
     account_id: str
     self_user_id: str
     reader_version: str
+    schema_version: int = LATEST_SCHEMA_VERSION
 
 
 @dataclass(frozen=True)
@@ -50,6 +61,20 @@ class ChannelConversation:
     id: str
     title: str
     type: str
+
+
+@dataclass(frozen=True)
+class ChannelContact:
+    id: str
+    display_name: str
+    type: str
+
+
+@dataclass(frozen=True)
+class ChannelMember:
+    id: str
+    display_name: str
+    group_nickname: str
 
 
 @dataclass(frozen=True)
@@ -132,15 +157,18 @@ class SkillChannelReader:
                 str(status.get("detail") or status.get("error_code") or "Reader is not ready"),
                 code=str(status.get("error_code") or "reader_not_ready"),
             )
-        if status.get("schema_version") != SCHEMA_VERSION:
+        schema_version = status.get("schema_version")
+        if schema_version not in SUPPORTED_SCHEMA_VERSIONS:
             raise ChannelReaderError(
-                f"Reader speaks schema {status.get('schema_version')!r}, expected {SCHEMA_VERSION}",
+                f"Reader speaks schema {schema_version!r}, expected one of "
+                f"{sorted(SUPPORTED_SCHEMA_VERSIONS)}",
                 code="reader_schema_mismatch",
             )
         return ChannelAccount(
             account_id=_text(status, "account_id"),
             self_user_id=_text(status, "self_user_id"),
             reader_version=str(status.get("version") or ""),
+            schema_version=int(schema_version),
         )
 
     def list_conversations(self) -> list[ChannelConversation]:
@@ -149,6 +177,36 @@ class SkillChannelReader:
             raise ChannelReaderError("Reader conversations are not a list", code="invalid_reader_output")
         return [
             ChannelConversation(_text(row, "id"), _text(row, "title"), _choice(row, "type", CONVERSATION_TYPES))
+            for row in rows
+        ]
+
+    def list_contacts(self) -> list[ChannelContact]:
+        """The full address book: friends and the groups this account belongs to.
+
+        Only a schema-3 Reader answers this; an earlier Reader raises
+        :class:`ChannelReaderError` (``reader_error``/``invalid_request``),
+        which a caller that wants the address book catches and falls back from.
+        """
+        rows = self._call("list-contacts")
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise ChannelReaderError("Reader contacts are not a list", code="invalid_reader_output")
+        return [
+            ChannelContact(_text(row, "id"), _text(row, "display_name"),
+                           _choice(row, "type", CONTACT_TYPES))
+            for row in rows
+        ]
+
+    def list_members(self, conversation_id: str) -> list[ChannelMember]:
+        """One row per member of a group; ``group_nickname`` may be empty.
+
+        Schema 3+ only, like :meth:`list_contacts`.
+        """
+        rows = self._call("list-members", "--conversation-id", conversation_id)
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise ChannelReaderError("Reader members are not a list", code="invalid_reader_output")
+        return [
+            ChannelMember(_text(row, "id"), _text(row, "display_name"),
+                          _text(row, "group_nickname", allow_empty=True))
             for row in rows
         ]
 
