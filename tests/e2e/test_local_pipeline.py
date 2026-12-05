@@ -8,7 +8,7 @@ from app.system_executor import SystemExecutor
 from app.channel_gate import ChannelGateResult, ChannelGateState
 from app.dingtalk_models import DingTalkMessage
 from app.store import AgentRole, AutoReplyStore
-from app.dws_client import DwsCalendarAttendee, DwsCalendarEvent
+from app.dws_client import DwsCalendarAttendee, DwsCalendarEvent, DwsUserProfile
 from app.audit_web import render_attempt_list
 from app.meeting_alignment import (
     consume_meeting_alignment_jobs,
@@ -73,6 +73,9 @@ class FakeMeetingDws:
 
     def get_current_user_id(self):
         return "u-derek"
+
+    def get_current_user_profile(self):
+        return DwsUserProfile(user_id=self.get_current_user_id(), name="Derek", open_dingtalk_id="open-derek")
 
     def list_calendar_events_page(self, *, start, end, limit, cursor):
         return {

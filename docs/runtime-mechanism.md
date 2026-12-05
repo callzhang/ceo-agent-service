@@ -1717,7 +1717,12 @@ persisted source snapshot or participant evidence. Recovery refreshes failed
 unsent jobs through the explicit replay lifecycle only when no standard or
 sensitive DingTalk outbound is already prepared. A prepared outbound remains
 owned by its existing delivery recovery path and cannot be cleared by scheduled
-replay. A failed roster lookup during rediscovery must not remove
+replay. When a meeting summary uses a verified attendee as its direct target,
+the Consumer keeps supported ordinary assignments in that summary and leaves
+non-attendees out of the separate follow-up candidates. The target correction
+shows how to revise an incompatible candidate while preserving the supported
+meeting facts. Independent Audit and delivery validate the resulting candidate
+through the existing path. A failed roster lookup during rediscovery must not remove
 `calendar_evidence` from an already queued job.
 Recent-meeting replay uses the same ended-recording metadata contract as
 discovery, without requiring the provider status to equal the literal `ended`.
@@ -2190,6 +2195,8 @@ Consumer and Audit both persist a new Codex session selected by the existing run
 Attention list, summary and count readers follow a historical Attempt's original AgentRun task ID when the OA scanner has since changed the trigger message key. A current bound task in done/skipped no longer appears as an unresolved historical Attempt. Same-generation failed tasks remain visible, valid reviewed human decisions keep their independent projection, and the historical Attempt/run/receipt records are unchanged.
 
 ## Consumer purpose output 和有界权限等待
+
+提交到仓库的 Consumer schema 说明与当前模型一致：改变提供方状态的动作使用 `effect=external`，验证与本地草稿使用 `effect=none`。
 
 新 Consumer wire 用 `action`、`reason`、`target`、`payload`、`evidence_refs` 表达业务核心；`evidence_refs` 对每个结果都是必填字段，无可用引用时返回空数组，权限重试必须列出验证访问请求的引用；保留 summary、评分、阶段及长期记忆元数据。purpose 来自当前任务已选择的 OA Skill 或明确 OA 动作上下文，否则使用普通 purpose。schema 和解析器由同一 purpose 动作定义生成，拒绝未知动作、不完整参数及非法 ID 类型。新 Consumer 的任一动作、计划或人工选项均不得包含 OA 驳回；已持久化候选和回执继续按历史证据读取。`plan` 的 payload 是现有完整 ConsumerProposal；直接动作规范化为同样的提案。OA `return` 规范化为 dingtalk-oa/revert_task；它与 Audit 的 return 反馈分属不同协议。OA 请求参数 revert_action 是 REVERT_FOR_APPROVAL 或 REVERT_FOR_RESUBMIT，REDIRECT_PROCESS 是外部操作记录类型。候选追加服务绑定的 purpose_output；旧候选不重写。
 

@@ -1,5 +1,6 @@
 import hashlib
 import os
+import json
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 
@@ -212,16 +213,19 @@ def test_sync_installs_the_whole_skill_package_but_not_caches_or_links(tmp_path:
 
 
 def test_sync_installs_the_real_wechat_package_with_its_scripts(tmp_path: Path):
-    """Production: ceo-wechat's SKILL.md tells the Agent to run scripts that the
-    installer never copied, so an installed package lacked its own commands."""
-    repository = SKILLS_ROOT /  "ceo-wechat"
+    """The installer must include every entrypoint the Channel Skill declares."""
+    repository = SKILLS_ROOT / "ceo-wechat"
     runtime_root = tmp_path / "runtime"
 
     sync_bundled_skill(
         "ceo-wechat", source_path=repository / "SKILL.md", target_root=runtime_root
     )
 
-    for relative in ("SKILL.md", "capability.json", "scripts/reader.py", "scripts/sender.py"):
+    capability_file = "capability.json"
+    capabilities = json.loads((repository / capability_file).read_text(encoding="utf-8"))
+    entrypoints = [contract["entrypoint"] for contract in capabilities["runtime"].values()]
+    assert entrypoints
+    for relative in ("SKILL.md", capability_file, *entrypoints):
         assert (runtime_root / "ceo-wechat" / relative).read_bytes() == (
             repository / relative
         ).read_bytes()
