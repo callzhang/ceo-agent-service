@@ -100,7 +100,6 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| claude-channel-reader-own-tcc-20261205 | app/channel_reader.py; new app/responsible_spawn.py; tests/test_channel_reader.py; docs/architecture.md and docs/runtime-mechanism.md (channel Reader lines only) | Spawn the channel skill Reader as its own TCC-responsible process (Derek 12-05) | 2026-12-05 |
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
 
