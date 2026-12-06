@@ -604,3 +604,5 @@ reverts committed work they did not author.
 
 
 
+
+| codex-feedback-result-before-plan-20261206 | app/store.py feedback resolution and readback only, tests/test_automatic_repair_gate.py replacement delivery regression, feedback lines in architecture/runtime docs | Close verified business corrections without obsolete engineering-plan evidence | 2026-12-06 active |
