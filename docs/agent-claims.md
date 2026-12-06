@@ -56,6 +56,8 @@ reverts committed work they did not author.
 
 ## Current claims
 
+| codex-feedback-linked-delivery | app/store.py business feedback resolution only; tests/test_automatic_repair_gate.py; feedback closure docs | Verify independently approved replacement delivery for the current feedback round using the original provider message reference and exact destination. | 2026-12-06 |
+
 
 
 
