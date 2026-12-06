@@ -18691,8 +18691,17 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                 resolved_round,
                 transitions_by_round[int(resolved_round["id"])],
             )
+            if evidence is not None and evidence.associations:
+                association = evidence.associations[feedback_key]
+                if any(
+                    getattr(association, field) != resolved_round[field]
+                    for field in association_fields
+                ):
+                    raise ValueError(
+                        "resolution receipt association does not match batch history"
+                    )
             if business_result is not None:
-                if evidence is not None and evidence != ResolutionEvidence():
+                if evidence is not None and evidence.has_engineering_evidence():
                     raise ValueError("resolution receipt does not match the accepted business result")
             else:
                 assert persisted_evidence is not None
@@ -18730,15 +18739,6 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                         persisted_evidence.backlog_evidence != evidence.backlog_evidence
                     ):
                         raise ValueError("resolution receipt does not match batch history")
-                    if evidence.associations:
-                        association = evidence.associations[feedback_key]
-                        if any(
-                            getattr(association, field) != resolved_round[field]
-                            for field in association_fields
-                        ):
-                            raise ValueError(
-                                "resolution receipt association does not match batch history"
-                            )
 
             reopened_at = str(resolved_round["reopened_at"] or "").strip()
             reopen_reason = str(resolved_round["reopen_reason"] or "").strip()
@@ -19258,7 +19258,9 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                     for item in rows
                 },
             )
-            use_business_result = decision_record is None and normalized_evidence == ResolutionEvidence()
+            use_business_result = (
+                decision_record is None and not normalized_evidence.has_engineering_evidence()
+            )
             requires_commit = False
             if decision_record is None and not use_business_result:
                 validate_resolution_evidence(
@@ -19294,17 +19296,12 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                     or str(current_round["status"] or "") != "processing"
                 ):
                     raise ValueError("resolution requires every item to be processing")
-                if use_business_result:
-                    business_results[round_id] = self._feedback_business_result(db, current_round)
-                    verified.append((item, current_round))
-                    continue
                 association_fields = (
                     "workbench_task_id",
                     "workbench_turn_id",
                     "attempt_id",
                     "agent_run_id",
                 )
-                self._validate_feedback_processing_execution(db, current_round)
                 feedback_key = str(item["feedback_key"])
                 if normalized_evidence.associations:
                     association = normalized_evidence.associations.get(feedback_key)
@@ -19315,6 +19312,11 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                         raise ValueError(
                             "resolution receipt association does not match current round"
                         )
+                if use_business_result:
+                    business_results[round_id] = self._feedback_business_result(db, current_round)
+                    verified.append((item, current_round))
+                    continue
+                self._validate_feedback_processing_execution(db, current_round)
                 item_commit = str(current_round["commit_sha"] or "").strip()
                 if requires_commit and (
                     item_commit.lower() != normalized_evidence.commit_sha.strip().lower()

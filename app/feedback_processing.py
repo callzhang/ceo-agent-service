@@ -279,6 +279,10 @@ class ResolutionEvidence(_StrictProcessingModel):
     # the durable per-item associations, so callers cannot bypass that check.
     associations: dict[str, FeedbackProcessingAssociation] = Field(default_factory=dict)
 
+    def has_engineering_evidence(self) -> bool:
+        """Association IDs identify the work and do not describe a code or config change."""
+        return bool(self.model_dump(exclude={"associations"}, exclude_defaults=True))
+
 
 class SkillOnlyResolutionEvidence(ResolutionEvidence):
     """Receipt for a decision repaired only through managed Skill revisions."""

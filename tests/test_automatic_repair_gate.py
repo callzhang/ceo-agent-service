@@ -431,12 +431,15 @@ def test_user_feedback_hands_off_one_business_revision(store, tmp_path, monkeypa
 
 
 
-@pytest.mark.parametrize("proof,automatic", [
-    ("verified", False), ("wrong_source", False), ("wrong_target", False), ("unknown", False),
-    ("verified", True), ("unknown", True),
+@pytest.mark.parametrize("proof,automatic,association_mode", [
+    ("verified", False, "omitted"), ("wrong_source", False, "omitted"),
+    ("wrong_target", False, "omitted"), ("unknown", False, "omitted"),
+    ("verified", True, "omitted"), ("unknown", True, "omitted"),
+    ("verified", False, "exact"), ("verified", False, "wrong"),
+    ("unknown", False, "exact"),
 ])
 def test_current_feedback_accepts_an_audited_replacement_delivery(
-    store, tmp_path, monkeypatch, proof, automatic,
+    store, tmp_path, monkeypatch, proof, automatic, association_mode,
 ):
     from app.action_storage import update_action
     from app.automatic_repair_store import save_repair
@@ -536,15 +539,30 @@ def test_current_feedback_accepts_an_audited_replacement_delivery(
         coordinator.user_feedback.advance_business(entry)
         recorded = get_repair(store, "user_feedback", item.current_round_id)
         assert recorded["status"] == ("business_delivered" if proof == "verified" else "blocked")
-    if proof == "verified":
-        assert store.resolve_feedback_processing_batch(item.batch_id, {}, commit_is_ancestor=False)
+    evidence = {}
+    if association_mode != "omitted":
+        evidence["associations"] = {
+            feedback_key: {
+                "workbench_task_id": item.workbench_task_id,
+                "workbench_turn_id": item.workbench_turn_id,
+                "attempt_id": followup if association_mode == "exact" else origin,
+                "agent_run_id": audit_run,
+            },
+        }
+    if proof == "verified" and association_mode != "wrong":
+        assert store.resolve_feedback_processing_batch(item.batch_id, evidence, commit_is_ancestor=False)
         result = store.list_feedback_processing_rounds(feedback_key)[0].scope_receipt["business_result"]
         assert result == {"task_id": task_id, "audit_run_id": audit_run, "provider_receipt_id": receipt_id}
         assert store.get_feedback_processing_item(feedback_key).status == "resolved"
-        assert store.resolve_feedback_processing_batch(item.batch_id, {}, commit_is_ancestor=False)
+        assert store.resolve_feedback_processing_batch(item.batch_id, evidence, commit_is_ancestor=False)
+        if association_mode == "exact":
+            evidence["associations"][feedback_key]["attempt_id"] = origin
+            with pytest.raises(ValueError, match="association does not match batch history"):
+                store.resolve_feedback_processing_batch(item.batch_id, evidence, commit_is_ancestor=False)
     else:
-        with pytest.raises(ValueError, match="verified business result"):
-            store.resolve_feedback_processing_batch(item.batch_id, {}, commit_is_ancestor=False)
+        expected = "association does not match" if association_mode == "wrong" else "verified business result"
+        with pytest.raises(ValueError, match=expected):
+            store.resolve_feedback_processing_batch(item.batch_id, evidence, commit_is_ancestor=False)
         assert store.get_feedback_processing_item(feedback_key).status == "processing"
 
 
