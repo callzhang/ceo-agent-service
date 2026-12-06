@@ -14,6 +14,7 @@
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-okr-ego-source-20261206 | scripts/dingteam_okr_ego_source.py; scripts/dingteam_okr_ego_reader.mjs; tests/test_dingteam_okr_ego_source.py; docs/architecture.md and docs/runtime-mechanism.md OKR source paragraphs; this row | Restore the failed live OKR weekly-report read using the existing authorized Ego Lite session and unchanged weekly report contract. No credentials are exported, no provider writes, no changes to Audit or message delivery. | Active, 2026-12-06 |
 
 Several agents (Claude Code sessions and Codex) edit this working tree at the
 same time. This file is the shared claim board: it exists so that two agents
