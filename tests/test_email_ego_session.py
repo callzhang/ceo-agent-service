@@ -1,5 +1,4 @@
 import os
-from pathlib import Path
 
 from app.email_ego_session import EgoEmailSession
 
