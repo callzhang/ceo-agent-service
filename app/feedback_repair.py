@@ -81,7 +81,7 @@ class FeedbackRepairQueue:
     def binding(self, entry):
         with self.store._connect() as db:
             return db.execute("""
-                select round.feedback_key, round.batch_id, round.workbench_turn_id
+                select round.feedback_key, round.batch_id, round.workbench_turn_id, round.attempt_id
                 from feedback_processing_rounds round
                 join feedback_processing_items item on item.current_round_id=round.id
                 join tasks task on task.id=item.task_id
@@ -123,9 +123,28 @@ class FeedbackRepairQueue:
             del entry['business_retry']
             save_repair(self.store, entry)
 
+    def _settle_linked_delivery(self, entry, row) -> bool:
+        if row is None or row['attempt_id'] in (0, entry['business_retry']['attempt_id']):
+            return False
+        try:
+            resolved = self.store.resolve_feedback_processing_batch(
+                row['batch_id'], {}, commit_is_ancestor=False,
+                feedback_keys=[row['feedback_key']],
+            )
+        except ValueError as exc:
+            _LOGGER.info("Linked feedback delivery could not be verified: %s", exc)
+            resolved = False
+        if resolved:
+            self._finish(entry, 'business_delivered', '已核验关联任务的送达回执，反馈已结案。')
+        else:
+            self._finish(entry, 'blocked', '已有后续任务关联，但还无法核实它是否交付了本条反馈要求的结果。')
+        return True
+
     def advance_business(self, entry):
         """Return content corrections to the original task and verify its new delivery."""
         retry = entry['business_retry']
+        if self._settle_linked_delivery(entry, self.binding(entry)):
+            return
         attempt = self.store.get_reply_attempt(retry['attempt_id'])
         if attempt is None:
             self._finish(entry, 'blocked', '找不到用户反馈关联的原处理记录。')
@@ -177,11 +196,13 @@ class FeedbackRepairQueue:
                     '\n\n提交通过审核的修订件。更正后的交付使用新的动作身份；已完成且无需更正的动作沿用原回执。'
                 ),
                 restored_trigger=restored_trigger,
+                feedback_round_id=entry['source_id'],
             )
         except ManualRerunConflict:
             queued = False
         if not queued:
-            self._finish(entry, 'blocked', '无法核实原任务仍是反馈绑定的当前执行，或无法从原会话恢复原始输入。')
+            if not self._settle_linked_delivery(entry, self.binding(entry)):
+                self._finish(entry, 'blocked', '无法核实原任务仍是反馈绑定的当前执行，或无法从原会话恢复原始输入。')
             return
         entry.update(summary='已交回原任务，等待独立审核和发送新修订件。', next_readback_at=time.time() + 30)
         save_repair(self.store, entry)

@@ -247,7 +247,10 @@ def test_user_feedback_delivery_check_does_not_reenqueue_the_original(store):
 
 
 @pytest.mark.parametrize(
-    "prior_delivery,delivery", [(False, "verified"), (True, "verified"), (True, "missing"), (True, "unreviewed")]
+    "prior_delivery,delivery", [
+        (False, "verified"), (True, "verified"), (True, "missing"), (True, "unreviewed"),
+        (False, "concurrent_replacement"),
+    ]
 )
 def test_user_feedback_hands_off_one_business_revision(store, tmp_path, monkeypatch, prior_delivery, delivery):
     from app.action_storage import update_action
@@ -325,9 +328,33 @@ def test_user_feedback_hands_off_one_business_revision(store, tmp_path, monkeypa
         assert len(second["turn_ids"]) == 2 and second["turn_ids"][0] == first_turn
         assert store.get_reply_task(task.id).execution_generation == task.execution_generation
         finish(store, second["turn_ids"][-1], '{"outcome":"business_revision","summary":"Use the verified title"}')
+    if delivery == "concurrent_replacement":
+        enqueue = store.requeue_reply_task_for_source_revision
+        other_attempt_id = store.record_reply_attempt(
+            conversation_id=task.conversation_id, conversation_title=task.conversation_title,
+            trigger_message_id="replacement-trigger", trigger_sender=task.trigger_sender,
+            trigger_text="Existing replacement", action="agent_run", sensitivity_kind="normal",
+            send_status="failed",
+        )
+
+        def associate_then_enqueue(*args, **kwargs):
+            store.associate_feedback_processing_turn(
+                item.feedback_key, expected_batch_id=item.batch_id,
+                workbench_task_id=item.workbench_task_id, workbench_turn_id=first_turn,
+                attempt_id=other_attempt_id, agent_run_id=run.id,
+            )
+            return enqueue(*args, **kwargs)
+
+        monkeypatch.setattr(store, "requeue_reply_task_for_source_revision", associate_then_enqueue)
     coord.run_once()
     coord.run_once()
     revised = store.get_reply_task(task.id)
+    if delivery == "concurrent_replacement":
+        assert revised.execution_generation == task.execution_generation
+        assert len(store.list_reply_task_inputs(task.id)) == 1
+        result = get_repair(store, "user_feedback", item.current_round_id)
+        assert "已有后续任务关联" in result["summary"]
+        return
     assert revised.status == "pending"
     assert revised.execution_generation != task.execution_generation
     assert revised.manual_rerun_attempt_id == attempt
@@ -404,9 +431,15 @@ def test_user_feedback_hands_off_one_business_revision(store, tmp_path, monkeypa
 
 
 
-@pytest.mark.parametrize("proof", ["verified", "wrong_source", "wrong_target", "unknown"])
-def test_current_feedback_accepts_an_audited_replacement_delivery(store, tmp_path, proof):
+@pytest.mark.parametrize("proof,automatic", [
+    ("verified", False), ("wrong_source", False), ("wrong_target", False), ("unknown", False),
+    ("verified", True), ("unknown", True),
+])
+def test_current_feedback_accepts_an_audited_replacement_delivery(
+    store, tmp_path, monkeypatch, proof, automatic,
+):
     from app.action_storage import update_action
+    from app.automatic_repair_store import save_repair
     from app.feedback_repair import FeedbackRepairQueue
     from app.store import AgentRole
 
@@ -489,6 +522,20 @@ def test_current_feedback_accepts_an_audited_replacement_delivery(store, tmp_pat
         attempt_id=followup, agent_run_id=audit_run,
     )
 
+    if automatic:
+        entry = get_repair(store, "user_feedback", item.current_round_id)
+        entry.update(status="awaiting_business", business_retry={
+            "attempt_id": origin, "outcome": "business_revision", "diagnosis": "Corrected report",
+        })
+        save_repair(store, entry)
+
+        def forbid_replay(*args, **kwargs):
+            pytest.fail("A linked replacement must be checked before any original-task replay")
+
+        monkeypatch.setattr(store, "requeue_reply_task_for_source_revision", forbid_replay)
+        coordinator.user_feedback.advance_business(entry)
+        recorded = get_repair(store, "user_feedback", item.current_round_id)
+        assert recorded["status"] == ("business_delivered" if proof == "verified" else "blocked")
     if proof == "verified":
         assert store.resolve_feedback_processing_batch(item.batch_id, {}, commit_is_ancestor=False)
         result = store.list_feedback_processing_rounds(feedback_key)[0].scope_receipt["business_result"]

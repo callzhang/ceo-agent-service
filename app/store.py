@@ -6887,6 +6887,7 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
         source_attempt_id: int = 0,
         reviewer_feedback: str = "",
         restored_trigger: DingTalkMessage | None = None,
+        feedback_round_id: int | None = None,
     ) -> bool:
         """Start a new generation for a source revision or a feedback correction.
 
@@ -6900,6 +6901,17 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             raise ValueError("generation and source revision are required")
         with self._immediate_write_transaction() as db:
             from app import task_entity_storage
+
+            if feedback_round_id is not None and db.execute(
+                """
+                select 1 from feedback_processing_rounds round
+                join feedback_processing_items item on item.current_round_id=round.id
+                join tasks task on task.id=item.task_id and task.status='processing'
+                where round.id=? and round.status='processing' and round.attempt_id in (0,?)
+                """,
+                (feedback_round_id, source_attempt_id),
+            ).fetchone() is None:
+                return False
 
             owner = task_entity_storage.get_task_with_inputs(db, task_id)
             if (owner is None or owner["kind"] != "reply"

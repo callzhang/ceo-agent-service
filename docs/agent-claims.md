@@ -56,8 +56,6 @@ reverts committed work they did not author.
 
 ## Current claims
 
-| codex-feedback-check-before-replay | app/feedback_repair.py; app/store.py source-revision enqueue guard; tests/test_automatic_repair_gate.py; feedback runtime docs | Check a linked replacement through the formal receipt resolver before retrying the original task. | 2026-12-06 |
-
 
 
 
