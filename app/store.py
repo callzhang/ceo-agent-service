@@ -233,6 +233,7 @@ from app.action_storage import (
     delete_action,
     insert_sync_action,
     NATIVE_EXTERNAL_ACTION_RESULT_SQL as EXTERNAL_ACTION_RESULT_SQL,
+    NATIVE_CANDIDATE_ACTION_ATTEMPT_SQL,
     SENT_REPLY_SQL,
     REPLY_ATTEMPT_COMMON_SQL,
     AGENT_EFFECT_INTENT_SQL,
@@ -18579,8 +18580,11 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             feedback_keys=round_keys,
             round_by_key={str(round_row["feedback_key"]): int(round_row["id"]) for round_row in rounds},
         )
+        engineering_rounds = [
+            round_row for round_row in rounds if cls._business_resolution_receipt(round_row) is None
+        ]
         persisted_scope_receipts = [
-            cls._scope_resolution_receipt(round_row) for round_row in rounds
+            cls._scope_resolution_receipt(round_row) for round_row in engineering_rounds
         ]
         if decision_record is None:
             if any(receipt is not None for receipt in persisted_scope_receipts):
@@ -18664,9 +18668,10 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
         validated_newer_batches: set[tuple[str, str]] = set()
         common_persisted_receipt: ResolutionEvidence | None = None
         for resolved_round in rounds:
+            business_result = cls._business_resolution_receipt(resolved_round)
             persisted_evidence = cls._resolved_feedback_processing_round_evidence(
                 resolved_round
-            )
+            ) if business_result is None else None
             feedback_key = str(resolved_round["feedback_key"])
             receipt_version = cls._feedback_processing_receipt_version(resolved_round)
             cls._validate_feedback_processing_transition_multiset(
@@ -18674,49 +18679,54 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                 resolved_round,
                 transitions_by_round[int(resolved_round["id"])],
             )
-            if common_persisted_receipt is None:
-                common_persisted_receipt = persisted_evidence
-            elif (
-                persisted_evidence.commit_sha
-                != common_persisted_receipt.commit_sha
-                or persisted_evidence.test_evidence
-                != common_persisted_receipt.test_evidence
-                or persisted_evidence.restart_evidence
-                != common_persisted_receipt.restart_evidence
-                or persisted_evidence.health_evidence
-                != common_persisted_receipt.health_evidence
-                or persisted_evidence.backlog_evidence
-                != common_persisted_receipt.backlog_evidence
-            ):
-                raise ValueError("resolved batch persisted receipt is inconsistent")
-            if decision_record is None:
-                if receipt_version == 1:
-                    validate_legacy_resolution_evidence(
-                        persisted_evidence, commit_is_ancestor=True
-                    )
-                else:
-                    validate_resolution_evidence(
-                        persisted_evidence, commit_is_ancestor=True
-                    )
-            if evidence is not None:
-                if (
-                    (decision_record is None or decision_record.decision.scope in {"code", "mixed"})
-                    and persisted_evidence.commit_sha != evidence.commit_sha
-                ) or persisted_evidence.test_evidence != evidence.test_evidence or (
-                    persisted_evidence.restart_evidence != evidence.restart_evidence
-                ) or persisted_evidence.health_evidence != evidence.health_evidence or (
-                    persisted_evidence.backlog_evidence != evidence.backlog_evidence
+            if business_result is not None:
+                if evidence is not None and evidence != ResolutionEvidence():
+                    raise ValueError("resolution receipt does not match the accepted business result")
+            else:
+                assert persisted_evidence is not None
+                if common_persisted_receipt is None:
+                    common_persisted_receipt = persisted_evidence
+                elif (
+                    persisted_evidence.commit_sha
+                    != common_persisted_receipt.commit_sha
+                    or persisted_evidence.test_evidence
+                    != common_persisted_receipt.test_evidence
+                    or persisted_evidence.restart_evidence
+                    != common_persisted_receipt.restart_evidence
+                    or persisted_evidence.health_evidence
+                    != common_persisted_receipt.health_evidence
+                    or persisted_evidence.backlog_evidence
+                    != common_persisted_receipt.backlog_evidence
                 ):
-                    raise ValueError("resolution receipt does not match batch history")
-                if evidence.associations:
-                    association = evidence.associations[feedback_key]
-                    if any(
-                        getattr(association, field) != resolved_round[field]
-                        for field in association_fields
-                    ):
-                        raise ValueError(
-                            "resolution receipt association does not match batch history"
+                    raise ValueError("resolved batch persisted receipt is inconsistent")
+                if decision_record is None:
+                    if receipt_version == 1:
+                        validate_legacy_resolution_evidence(
+                            persisted_evidence, commit_is_ancestor=True
                         )
+                    else:
+                        validate_resolution_evidence(
+                            persisted_evidence, commit_is_ancestor=True
+                        )
+                if evidence is not None:
+                    if (
+                        (decision_record is None or decision_record.decision.scope in {"code", "mixed"})
+                        and persisted_evidence.commit_sha != evidence.commit_sha
+                    ) or persisted_evidence.test_evidence != evidence.test_evidence or (
+                        persisted_evidence.restart_evidence != evidence.restart_evidence
+                    ) or persisted_evidence.health_evidence != evidence.health_evidence or (
+                        persisted_evidence.backlog_evidence != evidence.backlog_evidence
+                    ):
+                        raise ValueError("resolution receipt does not match batch history")
+                    if evidence.associations:
+                        association = evidence.associations[feedback_key]
+                        if any(
+                            getattr(association, field) != resolved_round[field]
+                            for field in association_fields
+                        ):
+                            raise ValueError(
+                                "resolution receipt association does not match batch history"
+                            )
 
             reopened_at = str(resolved_round["reopened_at"] or "").strip()
             reopen_reason = str(resolved_round["reopen_reason"] or "").strip()
@@ -18962,6 +18972,79 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                     raise ValueError("resolution managed Skill revision is not loaded")
 
     @staticmethod
+    def _feedback_business_result(
+        db: sqlite3.Connection, current_round: sqlite3.Row,
+    ) -> dict[str, int]:
+        """Read the result of the exact operation requested by this feedback."""
+        from app.automatic_repair_store import repair_key
+        from app.feedback_processing import feedback_business_revision_key
+
+        round_id = current_round["id"]
+        state = db.execute(
+            f"select value from ({state_projection('service_state')}) where key=?",
+            (repair_key("user_feedback", round_id),),
+        ).fetchone()
+        repair = json.loads(state["value"]) if state else {}
+        retry = repair.get("business_retry") or {}
+        attempt_id = retry.get("attempt_id")
+        outcome = retry.get("outcome")
+        if (
+            outcome not in {"business_revision", "delivery_check"}
+            or type(attempt_id) is not int or attempt_id <= 0
+            or attempt_id != repair.get("feedback_attempt_id")
+        ):
+            raise ValueError("resolution requires a verified business result for this feedback")
+
+        result = db.execute(
+            f"""
+            select t.id as task_id, audit.id as audit_run_id, sent.provider_receipt_id
+            from ({FEEDBACK_EVENT_SQL}) feedback
+            join ({REPLY_ATTEMPT_COMMON_SQL}) original on original.id=?
+            join ({REPLY_TASK_SQL}) t
+              on t.channel=original.channel and t.conversation_id=original.conversation_id
+             and t.trigger_message_id=original.trigger_message_id
+            join runs audit on audit.task_id=t.id
+              and audit.execution_generation=t.execution_generation and audit.status='completed'
+            join run_adopted_reviews review on review.audit_run_id=audit.id
+              and review.decision='approve'
+            join run_execution_progress execution
+              on execution.consumer_run_id=review.consumer_run_id
+             and execution.approved_audit_run_id=audit.id and execution.status='done'
+            join ({SENT_REPLY_SQL}) sent on sent.agent_run_id=audit.id
+              and sent.channel=t.channel and sent.conversation_id=t.conversation_id
+              and sent.trigger_message_id=t.trigger_message_id and sent.recalled_at is null
+            join ({NATIVE_CANDIDATE_ACTION_ATTEMPT_SQL}) step
+              on step.execution_id=execution.consumer_run_id and step.action_owner_id=sent.id
+             and step.status='verified' and step.provider_receipt_id=sent.provider_receipt_id
+            where feedback.key=? and t.status='done' and (
+                (?='business_revision' and t.manual_rerun_revision_key=?
+                 and t.manual_rerun_attempt_id=original.id)
+                or (?='delivery_check' and julianday(sent.sent_at)>julianday(feedback.received_at))
+            )
+            order by sent.id desc limit 1
+            """,
+            (attempt_id, current_round["feedback_key"], outcome,
+             feedback_business_revision_key(round_id), outcome),
+        ).fetchone()
+        if result is None:
+            raise ValueError("resolution requires a verified business result for this feedback")
+        return dict(result)
+
+    @staticmethod
+    def _business_resolution_receipt(current_round: sqlite3.Row) -> dict[str, int] | None:
+        raw = json.loads(current_round["scope_receipt_json"] or "{}")
+        if not isinstance(raw, dict):
+            raise ValueError("resolved feedback scope receipt is invalid")
+        result = raw.get("business_result")
+        if result is not None and (
+            not isinstance(result, dict)
+            or any(type(result.get(key)) is not int or result[key] <= 0
+                   for key in ("task_id", "audit_run_id", "provider_receipt_id"))
+        ):
+            raise ValueError("resolved feedback business result is invalid")
+        return result
+
+    @staticmethod
     def _scope_resolution_receipt(
         current_round: sqlite3.Row,
     ) -> tuple[int, str, ResolutionEvidence] | None:
@@ -19095,13 +19178,15 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                     for item in rows
                 },
             )
-            if decision_record is None:
+            use_business_result = decision_record is None and normalized_evidence == ResolutionEvidence()
+            requires_commit = False
+            if decision_record is None and not use_business_result:
                 validate_resolution_evidence(
                     normalized_evidence,
                     commit_is_ancestor=commit_is_ancestor,
                 )
                 requires_commit = True
-            else:
+            elif decision_record is not None:
                 validate_resolution_receipt(
                     decision_record.decision,
                     normalized_evidence,
@@ -19114,6 +19199,7 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                 )
                 requires_commit = decision_record.decision.scope in {"code", "mixed"}
             verified: list[tuple[sqlite3.Row, sqlite3.Row]] = []
+            business_results = {}
             for item in selected_rows:
                 round_id = self._feedback_processing_round_pointer(
                     item,
@@ -19128,6 +19214,10 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                     or str(current_round["status"] or "") != "processing"
                 ):
                     raise ValueError("resolution requires every item to be processing")
+                if use_business_result:
+                    business_results[round_id] = self._feedback_business_result(db, current_round)
+                    verified.append((item, current_round))
+                    continue
                 association_fields = (
                     "workbench_task_id",
                     "workbench_turn_id",
@@ -19241,7 +19331,8 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                     (
                         resolution_timestamp,
                         backlog_json,
-                        scope_receipt_json,
+                        json.dumps({"business_result": business_results[current_round["id"]]})
+                        if use_business_result else scope_receipt_json,
                         resolution_timestamp,
                         int(current_round["id"]),
                         str(item["feedback_key"]),

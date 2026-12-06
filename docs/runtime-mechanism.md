@@ -710,7 +710,7 @@ pending -> processing -> resolved -> pending
 之后的 claim 才会创建新批次和下一个处理轮次。每个轮次的 Workbench 任务/
 turn、可选业务 attempt/run、commit 和测试/重启/健康证据都归属该轮次。新轮次以空关联和
 空证据开始；旧批次、旧轮次和旧回执始终不可变，也不参与新轮次的结案。
-结案按真实 Workbench 处理身份核验：turn 属于关联 task 且已完成，其最新 `workload_kind=workbench` / `workload_key=turn ID` 原生 RuntimeAttempt 已完成且完成时间不早于当前反馈轮次开始。Workbench 本身没有业务 ReplyAttempt/AgentRun，二者可同时省略或为 0；附带业务重跑引用时必须成对、精确绑定，且业务 Run 已在当前轮次完成。错 task/turn、旧运行、未完成运行或伪造业务 ID 均拒绝，原项目保持 processing；决策、测试、重启、健康和业务结果仍按原合同核验。
+工程结案按真实 Workbench 处理身份核验：turn 属于关联 task 且已完成，其最新 `workload_kind=workbench` / `workload_key=turn ID` 原生 RuntimeAttempt 已完成且完成时间不早于当前反馈轮次开始。Workbench 本身没有业务 ReplyAttempt/AgentRun，二者可同时省略或为 0；附带业务重跑引用时必须成对、精确绑定，且业务 Run 已在当前轮次完成。错 task/turn、旧运行、未完成运行或伪造业务 ID 均拒绝，原项目保持 processing；决策、测试、重启、健康和业务结果仍按原合同核验。
 
 Workbench 领取反馈批次后，使用响应中的 `start_message` 创建处理回合，再保存回合关联。
 领取响应、批次详情和关联响应统一返回 `requested_count`，批次项目只在回执已生成时返回
@@ -724,7 +724,7 @@ feedback-iteration decision scope 校验，而不是对所有修复一律要求 
 code 与 Skill/config 条件。`needs_human` 不接受 resolution receipt，项目保持 open。任一适用
 条件不满足时，未满足条件的项目保持 `processing`。`POST /api/console/feedback/batches/{id}/resolve`
 可用 `feedback_ids` 结案批内指定项目；没有该字段时仍要求并结案整个批次。指定项目必须通过
-同一套关联、决策范围、证据、提交祖先、测试、重启和 health 校验；服务级队列积压由独立的
+所选结案路径所需的校验；服务级队列积压由独立的
 健康与队列投影报告，不作为反馈项目的结案条件。未指定项目保持原状态。只有所有项目都结案后，
 批次才变为 `resolved`。后续处理应只选择仍处于 `processing`
 的项目，不重复结案或重放已结案项目的任务或外部动作。所有关联、证据和结果仍须通过
@@ -734,7 +734,7 @@ Feedback API 持久化并回读一致。
 结案 HTTP 入口与原生 `ResolutionEvidence` 使用同一字段合同，完整传入配置 ID、前一配置 ID、
 load receipt 和 Skill revision 证据；是否需要代码提交由原有 Store scope 校验决定。
 若请求提供提交 SHA，HTTP 仍先核实提交存在且为本地 `main` 祖先；未提供时，`code`/`mixed`
-及无 scope 的代码结案仍由 Store 拒绝。客户端 `backlog_evidence` 和未知字段仍不可提交。
+及未提供对应工程证据的代码结案仍由 Store 拒绝。客户端 `backlog_evidence` 和未知字段仍不可提交。
 
 Feedback API 是现有本地后端边界内的操作接口，供 Workbench 和仓库 Agent 共用；它不对
 公网暴露，也不增加 feedback 专用鉴权或第二套 Agent 流程。
@@ -752,7 +752,7 @@ corrected reply 的原条件。
 
 反馈迭代启用时，Workbench 后台维护循环每分钟使用原有反馈同步器查询一页投递 token；游标持久化，扫完从头开始。同一 token 的后续提交也会导入，已导入的事件按来源键去重。尚无活动诊断时原子领取一条待处理反馈；重复领取或重启复用当前批次、轮次和确定性的 Workbench 回合。Agent 读取本地反馈详情、原 Attempt、Consumer/Audit 轨迹和回执，按固定结果返回代码 PR、可交回原任务的业务修订、仅核验漏送反馈的既有回执、无需变更或阻塞。用户反馈的结果、修复对话和 PR 以当前反馈轮次关联，反馈列表和详情读出同一份持久状态。
 
-代码缺陷进入原有 PR 读回和 CI/review 流程。业务修订复用原有来源修订重跑。普通钉钉回复已完成，或审核修订耗尽且未发生外部动作时，可用同一反馈轮次启动一次新的执行代次。压缩过的原输入从原会话精确读回，并验证身份和原文摘要。保留以前的审核和回执，只有本次修订的提供方回执才证明新内容送达。仅核验漏送时只读取反馈之后已有的发送记录。反馈批次的正式结案回执仍由既有证据路径核验，自动处理结果单独回写并显示。
+代码缺陷进入原有 PR 读回和 CI/review 流程。业务修订复用原有来源修订重跑。普通钉钉回复已完成，或审核修订耗尽且未发生外部动作时，可用同一反馈轮次启动一次新的执行代次。压缩过的原输入从原会话精确读回，并验证身份和原文摘要。保留以前的审核和回执，只有本次修订的提供方回执才证明新内容送达。仅核验漏送时只读取反馈之后已有的发送记录。业务完成后，服务从当前反馈轮次识别原 Attempt 和触发消息，只接受同一任务当前执行代次独立审核批准且已验证的发送。修订必须精确绑定本轮反馈，漏送核对只接受反馈之后的送达。服务自动结案，也可通过现有 resolve 接口提交空对象来结案已有结果。结案记录引用业务任务、Audit Run 和提供方回执，不要求额外工程证据，也不会调用投递；身份不符、没有对应审核或动作结果未验证时保留未结案。
 
 ### Email task 的运行边界
 

@@ -9,7 +9,11 @@ from app.consumer_purpose_retry import utc_time
 from app.dingtalk_models import DingTalkConversation
 from app.dws_client import DwsClient, DwsError
 from app.feedback_events import sync_feedback_events_for_sent_replies
-from app.feedback_processing import FeedbackIterationDisabledError, FeedbackProcessingClaimError
+from app.feedback_processing import (
+    FeedbackIterationDisabledError,
+    FeedbackProcessingClaimError,
+    feedback_business_revision_key,
+)
 from app.store import ManualRerunConflict
 
 SOURCE = 'user_feedback'
@@ -136,7 +140,7 @@ class FeedbackRepairQueue:
             entry.update(next_readback_at=time.time() + 30)
             save_repair(self.store, entry)
             return
-        revision_key = f"{BATCH_PREFIX}revision:{entry['source_id']}"
+        revision_key = feedback_business_revision_key(entry["source_id"])
         if retry['outcome'] == 'delivery_check' or task.manual_rerun_revision_key == revision_key:
             sent = self.store.get_sent_reply(
                 attempt.conversation_id, attempt.trigger_message_id, channel=attempt.channel,
@@ -192,3 +196,10 @@ class FeedbackRepairQueue:
     def _finish(self, entry, status, summary):
         entry.update(status=status, summary=summary)
         save_repair(self.store, entry)
+        if status == 'business_delivered' and (row := self.binding(entry)) is not None:
+            try:
+                self.store.resolve_feedback_processing_batch(
+                    row['batch_id'], {}, commit_is_ancestor=False
+                )
+            except ValueError as exc:
+                _LOGGER.warning("Delivered feedback remains open: %s", exc)

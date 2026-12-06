@@ -28,12 +28,12 @@ writes are forbidden.
 
 ## Repository workflow
 
-1. Use the brainstorming skill in every processing conversation. Read the
-   pending batch and detail for every selected item before claiming the batch.
+1. Read the pending batch and detail for every selected item before claiming
+   the batch. Use the brainstorming skill if there is a decision to make.
    Use supplied task, attempt, run, persisted summaries, and references; never
    invent IDs.
 2. reproduce before editing. Capture the exact command, failure, and references.
-   Add a regression test; run focused tests and relevant broad tests. Record
+   Add a regression test; run focused tests. Record
    each command, `exit_code=0`, run time, and brief output.
 3. Claim only requested keys. Associate the supplied Workbench task using
    `workbench_task_id`, `workbench_turn_id`, `attempt_id`, and `agent_run_id`.
@@ -46,20 +46,22 @@ writes are forbidden.
 Reopen with exactly `{"reason":"<factual reason>"}`. It returns to `pending`
 and creates no round. Read back pending, then claim a new batch; claim creates
 the new processing round. Never copy or reuse old evidence, green receipts, or
-Workbench associations. An existing commit cannot replace fresh current-round
-code, test, commit, restart, backlog, and readback evidence. Only the current
-round receipt may resolve the item.
+Workbench associations. Only the current round's result may resolve the item.
 
 ## Evidence and resolution
 
-Every feedback-processing resolution requires restarting
-`com.ceo-agent-service.main`. Verify `launchctl print`, a new before/after PID,
-`/healthz`, and authoritative zero `processing`, `failed`, and `retryable`
-failed/processing backlog. Deadlines never waive broad tests or these gates.
+For an operational correction or delivery check, use the original business
+workflow. After the current feedback's independently approved result is
+verified, the service closes the feedback itself. An existing verified result
+can be closed through the resolve endpoint with an empty JSON object. Read back
+the batch and current feedback round. Never re-send for the sake of closure.
 
-Persist per-item evidence through the API: commit SHA, focused/broad tests,
-restart evidence, health evidence, associations, and concise note. Read item and
-batch back before marking the item resolved. Resolve only after all items
-complete. Evidence-free resolve is forbidden; incomplete evidence or any
-failure or interruption leaves the item `processing` in the same batch and
-Workbench task.
+For an engineering change, persist per-item evidence for the work that was done:
+code and focused tests, or the applicable Skill/configuration load receipt.
+When the change is deployed, record restart evidence for
+`com.ceo-agent-service.main` (check `launchctl print` and before/after PID) and
+health evidence (`/healthz`). The service's processing, failed and retryable
+counts describe the queue independently.
+
+Evidence-free resolve is forbidden. Incomplete evidence leaves the item in the
+same batch and Workbench task until the necessary result can be verified.

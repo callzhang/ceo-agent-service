@@ -56,8 +56,6 @@ reverts committed work they did not author.
 
 ## Current claims
 
-| codex-feedback-business-result-20261206 | app/store.py feedback resolution only; app/feedback_processing.py revision key; app/feedback_repair.py; tests/test_automatic_repair_gate.py; tests/test_feedback_skill_contract.py; feedback Skills and behavior docs | Close feedback based on verified business delivery through the existing workflow without requiring unrelated repository or release artifacts. | 2026-12-06 |
-
 
 
 
