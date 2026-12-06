@@ -403,6 +403,104 @@ def test_user_feedback_hands_off_one_business_revision(store, tmp_path, monkeypa
             store.resolve_feedback_processing_batch(item.batch_id, {}, commit_is_ancestor=False)
 
 
+
+@pytest.mark.parametrize("proof", ["verified", "wrong_source", "wrong_target", "unknown"])
+def test_current_feedback_accepts_an_audited_replacement_delivery(store, tmp_path, proof):
+    from app.action_storage import update_action
+    from app.feedback_repair import FeedbackRepairQueue
+    from app.store import AgentRole
+
+    def complete_group_delivery(trigger, destination, message_id, evidence_refs, *, verify=True):
+        task = store.ensure_reply_task(
+            channel="scheduled", conversation_id=f"schedule:{trigger}", conversation_title="Reports",
+            single_chat=False, trigger_message_id=trigger, trigger_create_time="2026-11-29 10:00:00",
+            trigger_sender="schedule", trigger_text="Deliver the report",
+        )
+        task = store.claim_reply_task(task.id)
+        consumer = store.claim_agent_run(
+            task.id, task.execution_generation, role=AgentRole.CONSUMER,
+            proposal_revision=0, turn_attempt=0, parent_agent_run_id=None,
+            operation_id="", owner="consumer",
+        ).run
+        target = {"conversation_id": destination}
+        operation = "send_group_message"
+        plan = {"outcome": "proposal", "proposal": {"actions": [{
+            "action_identity": trigger, "operation": operation, "target": target,
+        }]}}
+        store.complete_agent_run(consumer.id, plan, owner="consumer")
+        candidate = store.persist_review_candidate(task, consumer, plan)
+        auditor = store.claim_agent_run(
+            task.id, task.execution_generation, role=AgentRole.AUDIT,
+            proposal_revision=0, turn_attempt=0, parent_agent_run_id=consumer.id,
+            operation_id="approval", owner="audit",
+        ).run
+        approval = {"outcome": "approve", "candidate_digest": candidate["candidate_digest"],
+                    "evidence_refs": evidence_refs}
+        store.complete_agent_run(auditor.id, approval, owner="audit")
+        review = store.record_candidate_review(candidate["id"], auditor.id, approval)
+        execution = store.claim_candidate_execution(candidate["id"], review["id"], "system", 60)
+        store.begin_candidate_action(execution["id"], "system", 0, trigger)
+        if verify:
+            result = {"verification": {"state": "sent", "status_result": {
+                "messageRef": {"openConversationId": destination, "openMessageId": message_id},
+            }}}
+            receipt = store.record_candidate_external_action(
+                execution["id"], "system", 0, trigger, operation, target, result,
+            )
+            provider_receipt_id = receipt["provider_receipt_id"]
+            store.record_candidate_action_outcome(execution["id"], "system", 0, "verified", result)
+            store.finish_candidate_execution(execution["id"], "system", "done", {})
+        else:
+            provider_receipt_id = None
+            store.record_candidate_action_outcome(execution["id"], "system", 0, "uncertain", {})
+            store.finish_candidate_execution(execution["id"], "system", "uncertain", {})
+        attempt_id = store.record_reply_attempt(
+            channel=task.channel, conversation_id=task.conversation_id, conversation_title=task.conversation_title,
+            trigger_message_id=trigger, trigger_sender=task.trigger_sender, trigger_text=task.trigger_text,
+            action="agent_run", sensitivity_kind="normal", send_status="completed" if verify else "failed",
+        )
+        with store._connect() as db:
+            update_action(db, "reply_attempts", attempt_id, {"agent_run_id": auditor.id})
+        store.complete_reply_task(task.id, expected_execution_generation=task.execution_generation)
+        return attempt_id, auditor.id, task.id, provider_receipt_id
+
+    origin, _, _, _ = complete_group_delivery("scheduled", "operations", "original-message", [])
+    feedback_key = f"manual:{origin}"
+    store.set_feedback_iteration_enabled(True)
+    store.upsert_feedback_event(key=feedback_key, feedback_token="token", comment="Send the revised report")
+
+    coordinator = AutomaticRepairCoordinator(
+        store, repository=tmp_path / "dev", interval_seconds=0,
+        user_feedback=FeedbackRepairQueue(store, sync=lambda *_args, **_kwargs: 0),
+    )
+    coordinator.run_once()
+    item = store.get_feedback_processing_item(feedback_key)
+    finish(store, item.workbench_turn_id, '{"outcome":"no_code_change","summary":"Verify revised delivery"}')
+
+    destination = "different-group" if proof == "wrong_target" else "operations"
+    original_message = "unrelated-message" if proof == "wrong_source" else "original-message"
+    followup, audit_run, task_id, receipt_id = complete_group_delivery(
+        "replacement", destination, "revised-message",
+        [f"dingtalk:conversation:operations:message:{original_message}"], verify=proof != "unknown",
+    )
+    store.associate_feedback_processing_turn(
+        feedback_key, expected_batch_id=item.batch_id,
+        workbench_task_id=item.workbench_task_id, workbench_turn_id=item.workbench_turn_id,
+        attempt_id=followup, agent_run_id=audit_run,
+    )
+
+    if proof == "verified":
+        assert store.resolve_feedback_processing_batch(item.batch_id, {}, commit_is_ancestor=False)
+        result = store.list_feedback_processing_rounds(feedback_key)[0].scope_receipt["business_result"]
+        assert result == {"task_id": task_id, "audit_run_id": audit_run, "provider_receipt_id": receipt_id}
+        assert store.get_feedback_processing_item(feedback_key).status == "resolved"
+        assert store.resolve_feedback_processing_batch(item.batch_id, {}, commit_is_ancestor=False)
+    else:
+        with pytest.raises(ValueError, match="verified business result"):
+            store.resolve_feedback_processing_batch(item.batch_id, {}, commit_is_ancestor=False)
+        assert store.get_feedback_processing_item(feedback_key).status == "processing"
+
+
 def test_user_feedback_code_defect_reuses_the_existing_pr_readback(store, tmp_path):
     from app.feedback_repair import FeedbackRepairQueue
 

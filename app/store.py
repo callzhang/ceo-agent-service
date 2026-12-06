@@ -18993,7 +18993,7 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             or type(attempt_id) is not int or attempt_id <= 0
             or attempt_id != repair.get("feedback_attempt_id")
         ):
-            raise ValueError("resolution requires a verified business result for this feedback")
+            return AutoReplyStore._feedback_replacement_delivery(db, current_round)
 
         result = db.execute(
             f"""
@@ -19027,8 +19027,76 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
              feedback_business_revision_key(round_id), outcome),
         ).fetchone()
         if result is None:
-            raise ValueError("resolution requires a verified business result for this feedback")
+            return AutoReplyStore._feedback_replacement_delivery(db, current_round)
         return dict(result)
+
+    @staticmethod
+    def _feedback_replacement_delivery(
+        db: sqlite3.Connection, current_round: sqlite3.Row,
+    ) -> dict[str, int]:
+        """Verify a replacement delivery already associated with the feedback round."""
+        matches = db.execute(
+            f"""
+            with delivered as (
+                select review.audit_run_id, audit.task_id, audit.execution_generation,
+                       review.result_json, provider.id as receipt_id, provider.operation,
+                       provider.target, provider.observed_at, owner.action_feedback_token,
+                       json_extract(provider.provider_result_json,
+                           '$.verification.status_result.messageRef.openConversationId') as conversation_id,
+                       json_extract(provider.provider_result_json,
+                           '$.verification.status_result.messageRef.openMessageId') as message_id
+                from run_adopted_reviews review
+                join runs audit on audit.id=review.audit_run_id and audit.status='completed'
+                join run_execution_progress execution
+                  on execution.consumer_run_id=review.consumer_run_id
+                 and execution.approved_audit_run_id=audit.id and execution.status='done'
+                join ({NATIVE_CANDIDATE_ACTION_ATTEMPT_SQL}) action
+                  on action.execution_id=execution.consumer_run_id and action.status='verified'
+                join actions owner on owner.id=action.action_owner_id and owner.action_recalled_at is null
+                join action_receipts provider on provider.id=action.provider_receipt_id
+                  and provider.action_id=owner.id and provider.status='verified'
+                where review.decision='approve'
+                  and json_extract(provider.provider_result_json, '$.verification.state')='sent'
+            )
+            select replacement.task_id, replacement.audit_run_id,
+                   replacement.receipt_id as provider_receipt_id
+            from ({FEEDBACK_EVENT_SQL}) feedback
+            join delivered replacement on replacement.audit_run_id=?
+            join ({REPLY_ATTEMPT_COMMON_SQL}) associated on associated.id=?
+              and associated.agent_run_id=replacement.audit_run_id
+            join ({REPLY_TASK_SQL}) task
+              on task.id=replacement.task_id and task.execution_generation=replacement.execution_generation
+             and task.status='done' and task.channel=associated.channel
+             and task.conversation_id=associated.conversation_id
+             and task.trigger_message_id=associated.trigger_message_id
+            join delivered original on original.task_id<>replacement.task_id
+              and original.operation=replacement.operation and original.target=replacement.target
+              and original.conversation_id=replacement.conversation_id
+              and original.message_id<>replacement.message_id and replacement.receipt_id>original.receipt_id
+            join ({REPLY_ATTEMPT_COMMON_SQL}) source
+              on source.agent_run_id=original.audit_run_id
+            where feedback.key=? and (
+                feedback.key='manual:' || source.id
+                or (feedback.key not like 'manual:%' and trim(feedback.feedback_token)<>''
+                    and original.action_feedback_token=feedback.feedback_token)
+            )
+              and julianday(replacement.observed_at)>=julianday(?)
+              and julianday(replacement.observed_at)>=julianday(
+                  coalesce(nullif(feedback.received_at,''),feedback.created_at))
+              and exists (
+                  select 1 from json_each(replacement.result_json,'$.evidence_refs') ref
+                  where ref.value='dingtalk:conversation:' || original.conversation_id
+                                   || ':message:' || original.message_id
+              )
+            group by replacement.receipt_id, original.receipt_id
+            limit 2
+            """,
+            (current_round["agent_run_id"], current_round["attempt_id"],
+             current_round["feedback_key"], current_round["started_at"]),
+        ).fetchall()
+        if len(matches) != 1:
+            raise ValueError("resolution requires a verified business result for this feedback")
+        return dict(matches[0])
 
     @staticmethod
     def _business_resolution_receipt(current_round: sqlite3.Row) -> dict[str, int] | None:
