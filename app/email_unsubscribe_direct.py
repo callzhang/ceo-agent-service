@@ -364,6 +364,7 @@ def run_unsubscribe_in_dedicated_profile(
     before_open: Callable[[], None] | None = None,
     persist_result: Callable[[UnsubscribeExecutionResult], None] | None = None,
     start_execution: Callable[[], None] | None = None,
+    ego_space_id: int | None = None,
 ) -> UnsubscribeExecutionResult:
     """Run one whole unsubscribe inside the locked headless profile.
 
@@ -380,6 +381,15 @@ def run_unsubscribe_in_dedicated_profile(
     def open_session() -> tuple[object, object, object, object]:
         if before_open is not None:
             before_open()
+        if ego_space_id is not None:
+            from app.email_ego_page import open_ego_unsubscribe_session
+
+            return open_ego_unsubscribe_session(
+                ego_space_id, entry.private_url, timeout_ms=timeout_ms,
+                connected_recipient=connected_recipient,
+                unsubscribe_recipient=unsubscribe_recipient,
+                email_otp_resolver=email_otp_resolver, page_judge=page_judge,
+            )
         return open_live_unsubscribe_session(
             profile,
             timeout_ms=timeout_ms,

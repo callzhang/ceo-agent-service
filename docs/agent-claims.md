@@ -605,4 +605,4 @@ reverts committed work they did not author.
 
 
 
-| codex-ego-unsubscribe-guard-20261206 | scripts/ego_unsubscribe_guard.mjs, scripts/ego_unsubscribe_session.mjs, app/email_ego_session.py, tests/browser/ego_unsubscribe_guard.test.mjs, tests/test_email_ego_session.py; owned browser transport and tests only | Prove pre-dispatch same-origin and popup enforcement for the existing Ego Lite application before switching email actions | Active 2026-12-06 |
+| codex-ego-unsubscribe-guard-20261206 | scripts/ego_unsubscribe_guard.mjs, scripts/ego_unsubscribe_session.mjs, app/email_ego_session.py, app/email_ego_page.py, app/email_unsubscribe.py browser hooks only, app/email_unsubscribe_direct.py session selection only, app/email_worker.py direct browser configuration only, focused browser/worker tests and matching docs | Prove pre-dispatch same-origin and popup enforcement for the existing Ego Lite application before switching email actions | Active 2026-12-06 |

@@ -55,7 +55,7 @@ test("guards the fresh page before allowing same-origin requests", async () => {
     { requestId: "same-document", interceptResponse: true });
     assert.deepEqual((await waitForCall(page, ([method, params]) =>
       method === "Fetch.continueRequest" && params?.requestId === "same-fetch"))[1],
-    { requestId: "same-fetch" });
+    { requestId: "same-fetch", interceptResponse: true });
   } finally {
     await guard.close();
   }
@@ -125,6 +125,30 @@ test("dispatches navigation without waiting on the session that services Fetch e
     assert.equal(params.awaitPromise, false);
     assert.match(params.functionDeclaration, /setTimeout/);
     assert.ok(!page.calls.some(([method]) => method === "Page.navigate"));
+  } finally {
+    await guard.close();
+  }
+});
+
+test("releases only the observed document and publishes exact native form status", async () => {
+  const page = fakePage();
+  const guard = await installEgoUnsubscribeGuard(page, entry);
+  try {
+    page.queue.push(
+      { method: "Page.frameNavigated", params: { frame: { id: "root", url: entry } } },
+      { method: "Page.domContentEventFired", params: {} },
+      paused("submit-response", entry, "Document", {
+        request: { url: entry, method: "POST" }, responseStatusCode: 204, responseHeaders: [],
+      }),
+    );
+    await waitForCall(page, ([method, params]) =>
+      method === "Fetch.continueRequest" && params?.requestId === "submit-response");
+    const state = guard.readSignals();
+    assert.equal(state.url, entry);
+    assert.equal(state.navigation, 1);
+    assert.equal(state.ready, true);
+    assert.deepEqual(state.receipts, [{ url: entry, method: "POST", status: 204 }]);
+    assert.deepEqual(guard.readSignals().receipts, []);
   } finally {
     await guard.close();
   }

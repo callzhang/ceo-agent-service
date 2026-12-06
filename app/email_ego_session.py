@@ -85,6 +85,12 @@ class EgoEmailSession:
             raise RuntimeError(f"Ego Lite session could not complete {operation}")
         return response.get("value")
 
+    def read_signals(self) -> dict:
+        response = self._call("readSignals")
+        if not isinstance(response, dict):
+            raise RuntimeError("Ego Lite session returned no navigation state")
+        return response
+
     def dispatch_navigation(self, url: str) -> object:
         return self._call("dispatchNavigation", url=url)
 

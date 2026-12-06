@@ -1577,14 +1577,21 @@ class PlaywrightUnsubscribeBrowser:
         self._blocked_popup = False
         self._blocked_download = False
         self._document_url = ""
+        self._configure_page()
+        if restored_document_url:
+            if str(getattr(self.page, "url")) != "about:blank":
+                raise ValueError("restored browser page must start isolated")
+            self._document_url = self._validate_navigation_target(restored_document_url)
+
+    def _configure_page(self) -> None:
         self._context = self.page.context
         try:
             cdp_session = self._context.new_cdp_session(self.page)
         except Exception:
             cdp_session = None
         self._trusted_world = _ChromiumIsolatedWorld(cdp_session)
-        self._context.set_default_timeout(timeout_ms)
-        self._context.set_default_navigation_timeout(timeout_ms)
+        self._context.set_default_timeout(self.timeout_ms)
+        self._context.set_default_navigation_timeout(self.timeout_ms)
         self._context.on("page", self._reject_new_page)
         self.page.on("download", self._reject_download)
         self.page.add_init_script(
@@ -1616,10 +1623,6 @@ class PlaywrightUnsubscribeBrowser:
             })();
             """
         )
-        if restored_document_url:
-            if str(getattr(self.page, "url")) != "about:blank":
-                raise ValueError("restored browser page must start isolated")
-            self._document_url = self._validate_navigation_target(restored_document_url)
 
     def _reject_new_page(self, page: object) -> None:
         if page is self.page:
@@ -3206,18 +3209,18 @@ class PlaywrightUnsubscribeBrowser:
                     no_wait_after=binding.control.kind != "form",
                     force=True,
                 )
+                self._raise_if_blocked()
+                self._document_url = self._validate_navigation_target(
+                    str(getattr(self.page, "url"))
+                )
+                if binding.control.kind == "form" and not receipts:
+                    self._await_form_transition(binding, previous_text, lambda: bool(receipts))
             except Exception:
                 self._raise_if_blocked()
                 raise
             finally:
                 if binding.control.kind == "form":
                     self.page.remove_listener("response", observe_submission)
-            self._raise_if_blocked()
-            self._document_url = self._validate_navigation_target(
-                str(getattr(self.page, "url"))
-            )
-            if binding.control.kind == "form" and not receipts:
-                self._await_form_transition(binding, previous_text)
             return receipts[-1] if receipts else None
         raise UnsubscribeBrowserError(
             UnsubscribeBrowserFailure.CONTROL_UNAVAILABLE,
@@ -3225,12 +3228,15 @@ class PlaywrightUnsubscribeBrowser:
         )
 
     def _await_form_transition(
-        self, binding: _AuditedControlBinding, previous_text: str
+        self, binding: _AuditedControlBinding, previous_text: str,
+        has_receipt: Callable[[], bool] | None = None,
     ) -> None:
         waited_ms = 0
         budget_ms = self.timeout_ms
         while True:
             self._raise_if_blocked()
+            if has_receipt is not None and has_receipt():
+                return
             controls = self._ordinary_controls()
             if self._visible_text() != previous_text or all(
                 control.control.reference != binding.control.reference
@@ -3403,6 +3409,31 @@ class PlaywrightUnsubscribeBrowser:
         self.page.wait_for_timeout(min(self.timeout_ms, 1_000))
         self._raise_if_blocked()
 
+    def _post_one_click(self, private_url: str) -> str:
+        isolated = self._context.browser.new_context(accept_downloads=False)
+        try:
+            response = isolated.request.post(
+                private_url,
+                data="List-Unsubscribe=One-Click",
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                max_redirects=0,
+                timeout=self.timeout_ms,
+            )
+            self._validate_navigation_target(response.url)
+            if response.status < 200 or response.status >= 300:
+                raise UnsubscribeBrowserError(
+                    UnsubscribeBrowserFailure.ONE_CLICK_RESPONSE_REJECTED,
+                    "one-click provider response rejected",
+                )
+            visible = response.text()
+            if not visible.strip():
+                visible = (
+                    f"List-Unsubscribe POST returned HTTP {response.status}"
+                )
+        finally:
+            isolated.close()
+        return visible
+
     def execute_operation(
         self,
         effect: EmailUnsubscribeEffect,
@@ -3413,28 +3444,7 @@ class PlaywrightUnsubscribeBrowser:
             submission_receipt: str | None = None
             if operation.kind is UnsubscribeOperationKind.POST_ONE_CLICK:
                 self._validate_navigation_target(private_url)
-                isolated = self._context.browser.new_context(accept_downloads=False)
-                try:
-                    response = isolated.request.post(
-                        private_url,
-                        data="List-Unsubscribe=One-Click",
-                        headers={"Content-Type": "application/x-www-form-urlencoded"},
-                        max_redirects=0,
-                        timeout=self.timeout_ms,
-                    )
-                    self._validate_navigation_target(response.url)
-                    if response.status < 200 or response.status >= 300:
-                        raise UnsubscribeBrowserError(
-                            UnsubscribeBrowserFailure.ONE_CLICK_RESPONSE_REJECTED,
-                            "one-click provider response rejected",
-                        )
-                    visible = response.text()
-                    if not visible.strip():
-                        visible = (
-                            f"List-Unsubscribe POST returned HTTP {response.status}"
-                        )
-                finally:
-                    isolated.close()
+                visible = self._post_one_click(private_url)
                 state = self._state_from_text(visible)
                 if state not in {
                     UnsubscribePageState.DONE,

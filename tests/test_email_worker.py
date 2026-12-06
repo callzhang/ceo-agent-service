@@ -10487,3 +10487,34 @@ def test_classification_worker_shows_the_agent_the_owners_similar_labels(tmp_pat
     assert [item["category"] for item in seen["similar_examples"]] == ["work"]
     assert seen["similar_examples"][0]["subject"] == "Launch decision earlier"
     clear_cache()
+
+
+def test_direct_unsubscribe_selects_the_configured_ego_space(monkeypatch, tmp_path):
+    from app import agent_runtime_production, email_unsubscribe_direct, email_worker
+
+    context = SimpleNamespace(
+        email_store=SimpleNamespace(
+            get_account=lambda _id: {"email_address": "mailbox@example.com"},
+            get_classification=lambda _id: {
+                "account_id": "account", "stable_message_identity": "message",
+                "recipients": ["recipient@example.com"],
+            },
+        ),
+        task_store=object(), browser_profile=object(), source_factory=object(),
+        browser_session_manager=object(), resolve_entries=lambda _effect: (),
+    )
+    monkeypatch.setenv("CEO_EMAIL_EGO_SPACE_ID", "7")
+    monkeypatch.setattr(email_worker, "_build_email_unsubscribe_context", lambda _settings: context)
+    monkeypatch.setattr(email_worker, "_build_connected_mailbox_otp_resolver", lambda *_args: None)
+    monkeypatch.setattr(agent_runtime_production, "build_production_routed_codex_execution", lambda **_kwargs: object())
+    monkeypatch.setattr(email_unsubscribe_direct, "run_unsubscribe_in_dedicated_profile",
+                        lambda *args, **kwargs: kwargs)
+    worker = email_worker.build_direct_email_unsubscribe_operation(SimpleNamespace(workspace=tmp_path))
+    result = worker.run_effect(
+        SimpleNamespace(account_id="account", classification_id=7, stable_message_identity="message",
+                        action_identity="unsubscribe"),
+        object(), one_click_verified=False,
+    )
+    assert result["ego_space_id"] == 7
+    assert result["session_manager"] is context.browser_session_manager
+    assert result["unsubscribe_recipient"] == "recipient@example.com"

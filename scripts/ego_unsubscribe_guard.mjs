@@ -34,7 +34,7 @@ async function releaseRequest(page, event, origin) {
     return;
   }
   if (responseStatusCode !== undefined) {
-    if ([204, 205, 301, 302, 303, 304, 307, 308].includes(responseStatusCode)) {
+    if (resourceType !== "Document" || [204, 205, 301, 302, 303, 304, 307, 308].includes(responseStatusCode)) {
       await page.cdp("Fetch.continueRequest", { requestId });
       return;
     }
@@ -57,7 +57,7 @@ async function releaseRequest(page, event, origin) {
   }
   await page.cdp("Fetch.continueRequest", {
     requestId,
-    ...(resourceType === "Document" ? { interceptResponse: true } : {}),
+    ...(["Document", "Fetch", "XHR"].includes(resourceType) ? { interceptResponse: true } : {}),
   });
 }
 
@@ -66,11 +66,18 @@ export async function installEgoUnsubscribeGuard(page, entry) {
   if (!origin) throw new Error("Ego unsubscribe entry has no web origin");
   if (await page.url() !== "about:blank") throw new Error("Ego unsubscribe requires an owned blank page");
 
+  await page.cdp("Page.enable");
   await page.cdp("Network.setBypassServiceWorker", { bypass: true });
   await page.cdp("Network.setCacheDisabled", { cacheDisabled: true });
   await page.cdp("Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Request" }] });
 
   let active = true;
+  let url = "about:blank";
+  let navigation = 0;
+  let ready = true;
+  let blockedNavigation = false;
+  const receipts = [];
+
   let pageClosed;
   const closePage = () => {
     active = false;
@@ -81,7 +88,22 @@ export async function installEgoUnsubscribeGuard(page, entry) {
     try {
       while (active) {
         for (const { method, params } of await page.events()) {
-          if (active && method === "Fetch.requestPaused") await releaseRequest(page, params, origin);
+          if (!active) break;
+          if (method === "Page.frameNavigated" && !params.frame.parentId) {
+            url = params.frame.url;
+            navigation += 1;
+            ready = false;
+          } else if (method === "Page.domContentEventFired") {
+            ready = true;
+          } else if (method === "Fetch.requestPaused") {
+            const { request, resourceType, responseStatusCode } = params;
+            const sameOrigin = originOf(request.url) === origin;
+            if (resourceType === "Document" && !sameOrigin) blockedNavigation = true;
+            await releaseRequest(page, params, origin);
+            if (sameOrigin && responseStatusCode === 204 && receipts.length < 32) {
+              receipts.push({ url: request.url, method: request.method, status: responseStatusCode });
+            }
+          }
         }
         if (active) await new Promise((resolve) => setTimeout(resolve, 20));
       }
@@ -98,6 +120,10 @@ export async function installEgoUnsubscribeGuard(page, entry) {
 
   return {
     assertActive,
+    readSignals() {
+      assertActive();
+      return { url, navigation, ready, blockedNavigation, receipts: receipts.splice(0) };
+    },
     async dispatchNavigation(target) {
       assertActive();
       if (originOf(target) !== origin) throw new Error("Ego unsubscribe navigation changed origin");

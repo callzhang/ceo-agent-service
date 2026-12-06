@@ -5,7 +5,7 @@ const { installEgoUnsubscribeGuard } = await import(sessionConfig.guardModule);
 const channel = createConnection({ path: sessionConfig.socketPath });
 const frames = createInterface({ input: channel, crlfDelay: Infinity });
 const methods = new Set([
-  "Page.getFrameTree", "Page.createIsolatedWorld", "Page.stopLoading",
+  "Page.getFrameTree", "Page.createIsolatedWorld", "Page.setDocumentContent", "Page.stopLoading",
   "Runtime.callFunctionOn", "DOM.getDocument", "DOM.querySelector", "DOM.getContentQuads",
   "Input.dispatchMouseEvent", "Input.dispatchKeyEvent", "Input.insertText",
 ]);
@@ -33,6 +33,7 @@ async function execute(request) {
     return;
   }
   guard?.assertActive();
+  if (guard && request.op === "readSignals") return guard.readSignals();
   if (guard && request.op === "dispatchNavigation") {
     await guard.dispatchNavigation(request.url);
     return;
