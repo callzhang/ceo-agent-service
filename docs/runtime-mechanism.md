@@ -716,12 +716,11 @@ Workbench 领取反馈批次后，使用响应中的 `start_message` 创建处�
 领取响应、批次详情和关联响应统一返回 `requested_count`，批次项目只在回执已生成时返回
 `scope_receipt`。使用原批次和相同项目重试领取时，复用现有处理轮次。
 
-只有当前 `processing` 轮次可以接收关联或证据 PATCH。resolution receipt 按已持久化的
-feedback-iteration decision scope 校验，而不是对所有修复一律要求 commit：`skill_only` 要求
+只有当前 `processing` 轮次可以接收关联或证据 PATCH。没有提交工程证据时，结案入口查找与当前反馈对应的已审核业务结果和送达回执；已登记的工程方案不参与业务结案校验。工程结案按已持久化的 feedback-iteration decision scope 校验：`skill_only` 要求
 精确 revision/SHA、active config、匹配的启动 load receipt、场景验证和 health；
 `runtime_config` 要求前后 config、目标 receipt、场景验证和 health；`code` 要求
 本地 `main` 祖先 commit、测试、不同 PID 的重启和 health；`mixed` 同时满足相应
-code 与 Skill/config 条件。`needs_human` 不接受 resolution receipt，项目保持 open。任一适用
+code 与 Skill/config 条件。工程方案为 `needs_human` 时不接受工程结案回执。任一适用
 条件不满足时，未满足条件的项目保持 `processing`。`POST /api/console/feedback/batches/{id}/resolve`
 可用 `feedback_ids` 结案批内指定项目；没有该字段时仍要求并结案整个批次。指定项目必须通过
 所选结案路径所需的校验；服务级队列积压由独立的
@@ -733,8 +732,7 @@ Feedback API 持久化并回读一致。
 
 结案 HTTP 入口与原生 `ResolutionEvidence` 使用同一字段合同，完整传入配置 ID、前一配置 ID、
 load receipt 和 Skill revision 证据；是否需要代码提交由原有 Store scope 校验决定。
-若请求提供提交 SHA，HTTP 仍先核实提交存在且为本地 `main` 祖先；未提供时，`code`/`mixed`
-及未提供对应工程证据的代码结案仍由 Store 拒绝。客户端 `backlog_evidence` 和未知字段仍不可提交。
+若请求提供提交 SHA，HTTP 先核实提交存在且为本地 `main` 祖先；`code`/`mixed` 的工程结案需要该提交。请求未提交工程证据且找不到对应业务结果时，项目保持待处理。客户端 `backlog_evidence` 和未知字段仍不可提交。
 
 Feedback API 是现有本地后端边界内的操作接口，供 Workbench 和仓库 Agent 共用；它不对
 公网暴露，也不增加 feedback 专用鉴权或第二套 Agent 流程。

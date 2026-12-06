@@ -436,7 +436,8 @@ def test_user_feedback_hands_off_one_business_revision(store, tmp_path, monkeypa
     ("wrong_target", False, "omitted"), ("unknown", False, "omitted"),
     ("verified", True, "omitted"), ("unknown", True, "omitted"),
     ("verified", False, "exact"), ("verified", False, "wrong"),
-    ("unknown", False, "exact"),
+    ("unknown", False, "exact"), ("verified", False, "planned"),
+    ("unknown", False, "planned"),
 ])
 def test_current_feedback_accepts_an_audited_replacement_delivery(
     store, tmp_path, monkeypatch, proof, automatic, association_mode,
@@ -525,6 +526,27 @@ def test_current_feedback_accepts_an_audited_replacement_delivery(
         attempt_id=followup, agent_run_id=audit_run,
     )
 
+    if association_mode == "planned":
+        from app.feedback_processing import FeedbackIterationDecision
+
+        store.record_feedback_iteration_decision(
+            item.batch_id,
+            FeedbackIterationDecision.model_validate({
+                "scope": "code",
+                "root_cause": "Initial diagnosis proposed a code change",
+                "feedback_keys": [feedback_key],
+                "source_references": [f"attempt:{origin}"],
+                "why_not_code": "Initially suspected a recurring report issue",
+                "acceptance": {
+                    "scenario": "A corrected report is requested",
+                    "expected_behavior": "The corrected report reaches the original group",
+                    "verification": ["Independent review and verified delivery"],
+                },
+            }),
+            workbench_task_id=item.workbench_task_id,
+            workbench_turn_id=item.workbench_turn_id,
+        )
+
     if automatic:
         entry = get_repair(store, "user_feedback", item.current_round_id)
         entry.update(status="awaiting_business", business_retry={
@@ -540,7 +562,7 @@ def test_current_feedback_accepts_an_audited_replacement_delivery(
         recorded = get_repair(store, "user_feedback", item.current_round_id)
         assert recorded["status"] == ("business_delivered" if proof == "verified" else "blocked")
     evidence = {}
-    if association_mode != "omitted":
+    if association_mode in {"exact", "wrong"}:
         evidence["associations"] = {
             feedback_key: {
                 "workbench_task_id": item.workbench_task_id,

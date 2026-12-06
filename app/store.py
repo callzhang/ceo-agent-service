@@ -18492,24 +18492,15 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                     )
                     continue
 
-                member_receipt = cls._resolved_feedback_processing_round_evidence(
-                    current_round
-                )
                 cls._validate_resolved_feedback_processing_round(item, current_round)
-                if common_resolved_receipt is None:
-                    common_resolved_receipt = member_receipt
-                elif (
-                    member_receipt.commit_sha != common_resolved_receipt.commit_sha
-                    or member_receipt.test_evidence
-                    != common_resolved_receipt.test_evidence
-                    or member_receipt.restart_evidence
-                    != common_resolved_receipt.restart_evidence
-                    or member_receipt.health_evidence
-                    != common_resolved_receipt.health_evidence
-                    or member_receipt.backlog_evidence
-                    != common_resolved_receipt.backlog_evidence
-                ):
-                    raise ValueError(stable_error)
+                if cls._business_resolution_receipt(current_round) is None:
+                    member_receipt = cls._resolved_feedback_processing_round_evidence(
+                        current_round
+                    )
+                    if common_resolved_receipt is None:
+                        common_resolved_receipt = member_receipt
+                    elif member_receipt != common_resolved_receipt:
+                        raise ValueError(stable_error)
                 if str(source["resolved_at"] or "") != str(
                     current_round["resolved_at"] or ""
                 ):
@@ -18598,10 +18589,13 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
         persisted_scope_receipts = [
             cls._scope_resolution_receipt(round_row) for round_row in engineering_rounds
         ]
+        compare_engineering_receipt = evidence is not None and (
+            len(engineering_rounds) == len(rounds) or evidence.has_engineering_evidence()
+        )
         if decision_record is None:
             if any(receipt is not None for receipt in persisted_scope_receipts):
                 raise ValueError("resolved feedback scope receipt has no matching decision")
-        else:
+        elif engineering_rounds:
             if any(receipt is None for receipt in persisted_scope_receipts):
                 raise ValueError("resolved feedback scope receipt is missing")
             first_scope_receipt = persisted_scope_receipts[0]
@@ -18619,7 +18613,7 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             cls._validate_decision_resolution_receipt(
                 db, decision_record.decision, persisted_scope_evidence
             )
-            if evidence is not None and persisted_scope_evidence != evidence:
+            if compare_engineering_receipt and persisted_scope_evidence != evidence:
                 raise ValueError("resolution scope receipt does not match batch history")
         transitions_by_round = (
             cls._validate_feedback_processing_batch_transition_ownership(
@@ -18701,7 +18695,10 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                         "resolution receipt association does not match batch history"
                     )
             if business_result is not None:
-                if evidence is not None and evidence.has_engineering_evidence():
+                if (
+                    evidence is not None and not engineering_rounds
+                    and evidence.has_engineering_evidence()
+                ):
                     raise ValueError("resolution receipt does not match the accepted business result")
             else:
                 assert persisted_evidence is not None
@@ -18729,7 +18726,8 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                         validate_resolution_evidence(
                             persisted_evidence, commit_is_ancestor=True
                         )
-                if evidence is not None:
+                if compare_engineering_receipt:
+                    assert evidence is not None
                     if (
                         (decision_record is None or decision_record.decision.scope in {"code", "mixed"})
                         and persisted_evidence.commit_sha != evidence.commit_sha
@@ -19258,17 +19256,15 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                     for item in rows
                 },
             )
-            use_business_result = (
-                decision_record is None and not normalized_evidence.has_engineering_evidence()
-            )
+            use_business_result = not normalized_evidence.has_engineering_evidence()
             requires_commit = False
-            if decision_record is None and not use_business_result:
+            if not use_business_result and decision_record is None:
                 validate_resolution_evidence(
                     normalized_evidence,
                     commit_is_ancestor=commit_is_ancestor,
                 )
                 requires_commit = True
-            elif decision_record is not None:
+            elif not use_business_result:
                 validate_resolution_receipt(
                     decision_record.decision,
                     normalized_evidence,
