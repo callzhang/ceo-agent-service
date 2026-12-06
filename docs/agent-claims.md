@@ -14,6 +14,7 @@
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-feedback-association-closure-20261206 | app/feedback_processing.py; app/store.py feedback resolve only; tests/test_automatic_repair_gate.py; docs/architecture.md and docs/runtime-mechanism.md feedback closure paragraphs; this row | Remove the format-based engineering misclassification when operational feedback includes optional association IDs. Preserve verified business result, identity, original audit/send and engineering evidence rules. | Active, 2026-12-06 |
 
 Several agents (Claude Code sessions and Codex) edit this working tree at the
 same time. This file is the shared claim board: it exists so that two agents
