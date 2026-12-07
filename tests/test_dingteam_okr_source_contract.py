@@ -13,6 +13,8 @@ def source(tmp_path, monkeypatch):
     scripts.mkdir(parents=True)
     (scripts / "dingteam_okr_browser_source.py").write_text(
         "from types import SimpleNamespace\n"
+        "from pathlib import Path\n"
+        "PROFILE_DIR = Path(__file__).parent / 'profile'\n"
         "class MissingOkrPeriod(Exception): pass\n"
         "ENTRY_URL = 'https://dingokr.dingteam.com/web/okr/pc/index.html'\n"
         "direct=SimpleNamespace(MissingOkrPeriod=MissingOkrPeriod)\n"
@@ -83,11 +85,11 @@ def test_okr_browser_preserves_existing_session_through_shared_launcher(source, 
         calls.append((actual_playwright, actual_profile, kwargs))
         return context
 
-    monkeypatch.setattr("app.service_browser.launch_service_chrome", launch)
+    monkeypatch.setattr("app.service_browser.launch_service_browser", launch)
     with source._service_browser(playwright) as opened:
         assert opened is context
 
-    assert calls == [(playwright, profile, {"initialize_from_snapshot": False})]
+    assert calls == [(playwright, profile, {})]
     assert closed == [True]
 
 
@@ -97,9 +99,11 @@ def sso_chrome():
 
     with sync_playwright() as playwright:
         try:
-            browser = playwright.chromium.launch(channel="chrome", headless=True)
+            browser = playwright.chromium.launch(
+                executable_path="/Applications/ego lite.app/Contents/MacOS/ego lite", headless=True
+            )
         except Error:
-            pytest.skip("Chrome is unavailable for the local SSO DOM regression")
+            pytest.skip("Ego Lite is unavailable for the local SSO DOM regression")
         try:
             yield browser
         finally:

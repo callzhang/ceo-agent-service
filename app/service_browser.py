@@ -1,48 +1,34 @@
-"""The one way a service task starts a headless browser that may need a login.
-
-Derek, 2026-09-25: the service keeps a daily copy of his Chrome cookies (see
-`chrome_cookie_snapshot`) and every task that drives a browser starts it here,
-so a login he already has is not asked for again by each task on its own.
-
-The browser is real Chrome, always headless, on a profile directory of the
-caller's own. By default that profile receives the current cookie copy.
-Callers that maintain an existing session explicitly skip this initialization.
-"""
-
-from __future__ import annotations
+"""Launch Ego Lite with a dedicated service profile."""
 
 from pathlib import Path
-
-from app.chrome_cookie_snapshot import (
-    CHROME_LAUNCH_IGNORED_DEFAULT_ARGS,
-    prepare_profile_from_snapshot,
-)
+import subprocess
 
 
-def launch_service_chrome(
-    playwright: object,
-    profile_dir: Path,
-    *,
-    headless: bool = True,
-    initialize_from_snapshot: bool = True,
-    **kwargs: object,
+EGO_APP = Path("/Applications/ego lite.app")
+EGO_EXECUTABLE = EGO_APP / "Contents/MacOS/ego lite"
+
+
+def launch_service_browser(
+    playwright: object, profile_dir: Path, *, headless: bool = True, **kwargs: object
 ) -> object:
-    """Open real headless Chrome, optionally initializing the owner's cookies."""
-
     if headless is not True:
         raise ValueError("service browsers must be headless")
-    chromium = getattr(playwright, "chromium", None)
-    launch = getattr(chromium, "launch_persistent_context", None)
-    if not callable(launch):
-        raise ValueError("Chromium persistent context is unavailable")
-    if initialize_from_snapshot:
-        prepare_profile_from_snapshot(profile_dir)
-    return launch(
+    return playwright.chromium.launch_persistent_context(
         user_data_dir=str(profile_dir),
-        channel="chrome",
+        executable_path=str(EGO_EXECUTABLE),
         headless=True,
-        # Playwright's defaults keep Chrome off the keychain, which is what
-        # makes the copied cookies unreadable.
-        ignore_default_args=list(CHROME_LAUNCH_IGNORED_DEFAULT_ARGS),
+        ignore_default_args=["--use-mock-keychain", "--password-store=basic"],
         **kwargs,
+    )
+
+
+def open_service_browser_login(profile_dir: Path, url: str) -> None:
+    profile_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    subprocess.run(
+        [
+            "/usr/bin/open", "-n", "-a", str(EGO_APP), "--args",
+            f"--user-data-dir={profile_dir}", "--no-first-run",
+            "--no-default-browser-check", url,
+        ],
+        check=True,
     )

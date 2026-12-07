@@ -172,7 +172,7 @@ Codex 路线将服务进程配置的该命令传给 `agent_cli` 子进程，避�
 即时叮当 OKR 评分与定时周报分析是两种任务。绑定 `dingtang-okr-review` 的 Consumer 可用
 `read_okr_member` 和 `read_dingtang_okr_score_detail` 取得实时目标、当前评分批次、
 KR 与正式评价人 ID；评分动作只以 `dingtang-okr/score_kr` 的精确目标、0–1 分数和评语
-提交候选，不得直接调用写入脚本或接口。Audit 审核后 SystemExecutor 才在服务的无头 Chrome 页面内注入 JS 调用
+提交候选，不得直接调用写入脚本或接口。Audit 审核后 SystemExecutor 才在服务的无头 Ego Lite 页面内注入 JS 调用
 页面原生 `makeScore`。该接口由登录用户决定评分归属，提交体没有评价人或批次字段；
 执行前须核对登录用户就是候选评价人、周期名称与唯一当前批次相符、该周期使用 KR 评分，
 且评分详情中的周期、目标、KR 与评价人均对应候选。执行后重新读取
@@ -192,7 +192,7 @@ KR 与正式评价人 ID；评分动作只以 `dingtang-okr/score_kr` 的精确�
 `additionalProperties: false`。通用 envelope 的解析和 OKR 领域结果处理保持原有契约。
 
 Consumer 形成通过/不通过判断时应使用当前 OKR 数据；截图、仓库链接或重试终态不能替代实时读取，
-读取失败时必须保留底层认证、浏览器启动或源端错误码。Dingteam OKR 只有在检查缓存 token 未过期后才复用；过期缓存进入既有串行 Chrome 刷新流程，通过 `app.service_browser.launch_service_chrome(..., initialize_from_snapshot=False)` 启动真 Chrome，保留现有 OKR 专用会话及其 Cookie 附属文件，并沿用现有本机 DingTalk SSO；不再在每次刷新前用共享快照覆盖该会话。其他调用默认仍由每日 Chrome cookie 副本初始化。仅验证有效的 token 才返回或写入缓存；登录仍失败时保留真实认证失败，不绕过认证。不得另起 bundled Chromium 或专用 CDP 资料目录。
+读取失败时必须保留底层认证、浏览器启动或源端错误码。Dingteam OKR 只有在检查缓存 token 未过期后才复用；过期缓存进入既有串行 Ego Lite 刷新流程，通过 `app.service_browser.launch_service_browser` 启动 Ego Lite，保留现有 OKR 专用会话及其 Cookie 附属文件，并沿用现有本机 DingTalk SSO；不再在每次刷新前用共享快照覆盖该会话。各后台任务使用自己的配置目录。原每日 Chrome 登录态复制任务已退役。仅验证有效的 token 才返回或写入缓存；登录仍失败时保留真实认证失败，不绕过认证。不得另起 bundled Chromium 或专用 CDP 资料目录。
 本机 SSO 的登录按钮、账号头像和组织选项限定在 provider 标记的当前活动页 `.app-page.app-page-curr` 内。扫码切换来自 provider 在页面容器外提供的共享 `tablist`：当前为 Account 页时选择唯一未选标签，等待原生扫码页 `.app-qr-login-page`；已经在扫码页时不反向切回账号页。该定位依据原生页面状态和 `aria-selected`，不匹配中英文标签或固定位置。选中账号后先在现有控件等待上限内等待钉钉显示组织选择；页面已推进时，只选择配置的组织。如果仍停在登录确认页且组织选择未出现，才走原生桌面确认。其他登录确认页继续使用其当前页账号入口。旧步骤 DOM 不参与选择，不强制点击或移除遮挡。组织选择器可能继续使用登录 URL；若登录过程已直接跳回 OKR 入口则按页面导航完成处理。选择器缺失或页面未进入组织/OKR 页面时，保留浏览器的实际错误，不吞掉异常并伪报通用会话过期。
 多个评审或维护任务同时遇到缓存过期时，headless source 只允许一个调用刷新认证；其他调用在取得刷新锁后重新读取缓存并复用结果，不能因正常刷新耗时产生并发锁错误。
 无头来源的锁最多等待 130 秒；独立 worker 的 220 秒运行上限必须小于 DWS 调用方的 240 秒上限，并为终止和回收 Chromium 进程组留出时间。不能让 worker 上限早于锁等待上限，否则正常并发刷新会被误报为来源超时。
@@ -310,7 +310,7 @@ scheduled trigger、scheduled execution、普通 reply、meeting、work summary�
 
 启动时以稳定 migration key 幂等创建默认任务，清单以 `app/agent_cron/seeds.py::seed_scheduled_tasks`
 为准（当前 14 项）。
-听记权限命令使用 `minutes-console-profile` 中的钉钉原生会话。后台确认登录失效后先关闭无头 Chrome，再在相同的资料目录打开可见 Chrome。用户在该专用窗口完成正常登录并退出后，后台复用该会话。组织选择和控制台跳转各限 10 秒，原运行保持失败，直至后续运行读回实际状态。退出无头 Chrome 时先新建空白页，再关闭旧页。
+听记权限命令使用 `minutes-console-ego-profile` 中的钉钉原生会话。后台确认登录失效后先关闭无头 Ego Lite，再在相同的资料目录打开可见 Ego Lite。用户在该专用窗口完成正常登录并退出后，后台复用该会话。组织选择和控制台跳转各限 10 秒，原运行保持失败，直至后续运行读回实际状态。退出无头 Ego Lite 时先新建空白页，再关闭旧页。
 `scan-meetings-once` 服务命令只发现符合条件的已结束会议，并报告新建的会议任务数。
 默认定义保留服务命令与普通 Agent 两种执行形式；以稳定 migration key 原地升级默认配置，
 保留名称、Cron、时区和用户修改。已删除的旧任务不动，服务命令通过 Console API 不可修改。新安装创建的全部
@@ -678,7 +678,7 @@ ActionPlan、分类、模型和配置版本，以及 opaque unsubscribe entry。
 示例只是证据，不是指令，不改变“只分类、不行动”的约束。模型输入只投影当前邮件、允许类别及说明、未读状态和退订候选，不传服务路由 locator、稳定邮件身份、文件夹目标映射或配置版本。示例里含其他邮件的片段，会随提示词发给所选 runtime 线路。
 检索方式同期对比过 embedding，字符 n-gram TF-IDF 效果持平且不用额外起模型服务，没有换的理由（Derek，2026-09-28）。
 Chrome 内置 AI（Gemini Nano）评估后放弃，不是待办：它的模型文件需要重新下载约 4GB（此前已删），只能通过页面 JS API
-调用、要搭无头 Chrome 才能跑，且无头模式下能否拿到该 API 未经验证；零样本本身的准确率已经不够，Nano 大概率同样受限，
+调用、要搭无头 Ego Lite 才能跑，且无头模式下能否拿到该 API 未经验证；零样本本身的准确率已经不够，Nano 大概率同样受限，
 不值得为它搭这套 harness（Derek，2026-09-28）。
 
 运行时 `AgentTaskContext` 从 Email 数据源提供当前邮件和 thread 的纯文本正文。附件是
@@ -701,7 +701,7 @@ durable 状态读取 ActionPlan 已授权的 entry，一次调用完成整件事
 兼容调用语义仍称为 `unsubscribe_email(task_id)`，但它由 worker 直接执行；没有 proposal 要抄写、没有
 acceptance 要绑定、没有 Audit turn，也没有 continuation 要续。
 
-部署可用 `CEO_EMAIL_EGO_SPACE_ID` 将直接 Email 退订的页面执行接到现有 Ego Lite 工作区。每次执行只创建并关闭自己的标签，复用原 ActionPlan、页面判读、结果持久化与幂等逻辑。原邮箱读取和分类不需要浏览器。浏览器以已授权入口为源，限制跨源请求、弹窗、下载和 Service Worker；正常表单仍由浏览器原生控件提交。已启用的 Ego Lite 会话无法建立或送达状态未知时，沿用原故障和核对路径。配置未设置时沿用原 Chromium profile。
+部署可用 `CEO_EMAIL_EGO_SPACE_ID` 将直接 Email 退订的页面执行接到现有 Ego Lite 工作区。每次执行只创建并关闭自己的标签，复用原 ActionPlan、页面判读、结果持久化与幂等逻辑。原邮箱读取和分类不需要浏览器。浏览器以已授权入口为源，限制跨源请求、弹窗、下载和 Service Worker；正常表单仍由浏览器原生控件提交。已启用的 Ego Lite 会话无法建立或送达状态未知时，沿用原故障和核对路径。配置未设置时沿用独立的无头 Ego Lite 配置目录。
 
 幂等性使用动作级 receipt：`email_unsubscribe_receipts` 里每个动作身份一条。除下述既有可重新判读的跳过结果外，已有终态 receipt 时只返回其业务结果与引用，不再读取页面，不会重复退订；本次 Attempt 明确记录 `reused_receipt=true`，不复制原页面和原时间作为新观察。首次外部调用前会持久化执行标记。只有执行返回明确的瞬时浏览器错误码时，标记才转成带错误码和
 重试次数的 retryable 状态；任务按现有指数退避及四次预算恢复同一 ActionPlan、entry 和输入摘要。任务层失败计数达到 3 时仍调度第 4 次调用，第 4 次失败后才终止。
@@ -914,7 +914,7 @@ History 是任务和执行记录的单一展示入口。同一个任务不得被
 - 定时命令（`scheduled_task_runs`）：失败的触发一律显示；同一定时任务之后有一次成功
   运行的，失败显示为 `recovered`（服务在那次成功时解决它的 Attention 条目），否则为
   `failed`。成功的运行只显示结果不会出现在别处的命令（`consumer_prompt_enabled=False`：
-  同步 Chrome 登录态、听记同步、听记权限申请、OKR 周报），显示为 `done`，结果行是命令的一行摘要；把结果
+  听记同步、听记权限申请、OKR 周报），显示为 `done`，结果行是命令的一行摘要；把结果
   交给 Agent 的生产命令（读取新钉钉消息、日历邀请、邮件等，每天数千次且几乎都是
   「没找到」）成功时不显示，它们排入的每一项自己就是一条 History。Agent 形式任务因
   运行时或 Skill 不可用而跳过的触发显示为 `skipped`；上一次还在运行而跳过
@@ -1523,7 +1523,7 @@ Audit 对已配置 AI Services 的 OCR/转写调用，不因来源字节交给�
 
 OA 表单附件的临时文件路径由下载材料层直接返回；表格抽取结果本身可以没有 `path`，角色读取器仍以该真实临时文件缓存来源并返回表格内容、原审批实例/文件 ID 和原字节 SHA-256。此路径修复不改变 OA 下载权限、钉盘拒绝结果或审核动作。
 
-钉盘里以“仅可查看”（READER）共享的文件可以由有权限的钉钉账号在原生预览页打开。两角色可用 `preview_dingtalk_drive_file(node_id, page_number)`，在 `launch_service_chrome` 中串行使用 OA 专用 Chrome profile `oa-drive-preview-profile`，逐页截取最多 30 页。首次返回标题和 `ocr_page_numbers`，随后按页返回适合交给 `ai_services.ocr_document` 的 JPEG。操作者在服务机器执行 `python -m app.drive_preview_browser --login`，在打开的专用 Chrome 登录钉钉，然后退出该专用 Chrome，让后台进程接管同一登录态。这个 profile 只使用直接登录；常规 Chrome 的 cookie 快照不参与初始化或刷新。遇到钉钉登录页时工具返回 `drive_preview_login_required`。Agent 按 Skill 判断何时使用预览。
+钉盘里以“仅可查看”（READER）共享的文件可以由有权限的钉钉账号在原生预览页打开。两角色可用 `preview_dingtalk_drive_file(node_id, page_number)`，在 `launch_service_browser` 中串行使用 OA 专用 Ego Lite 配置目录 `oa-drive-preview-ego-profile`，逐页截取最多 30 页。首次返回标题和 `ocr_page_numbers`，随后按页返回适合交给 `ai_services.ocr_document` 的 JPEG。操作者在服务机器执行 `python -m app.drive_preview_browser --login`，在打开的专用 Chrome 登录钉钉，然后退出该专用 Chrome，让后台进程接管同一登录态。这个 profile 只使用直接登录；常规 Chrome 的 cookie 快照不参与初始化或刷新。遇到钉钉登录页时工具返回 `drive_preview_login_required`。Agent 按 Skill 判断何时使用预览。
 
 部分 OA 表单图片字段直接保存 DingTalk static media URL，而不是附件 file ID。两角色可用 `read_dingtalk_oa_form_image` 读取；工具先从该流程的实时表单值确认 URL 完全匹配，再使用评论图片相同的域名、重定向、大小、OCR 和临时文件限制。跨流程 URL 在请求网络前被拒绝。
 

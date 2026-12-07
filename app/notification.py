@@ -36,11 +36,10 @@ def meeting_attempt_notification_url(run_id: int) -> str:
     return f"{notification_bridge_base_url()}/open-attempt?meeting_run_id={int(run_id)}"
 
 
-_FOCUS_TAB_SCRIPTS = {
-    "Google Chrome": """
-tell application "System Events" to set isRunning to (exists process "Google Chrome")
+_FOCUS_EGO_TAB = """
+tell application "System Events" to set isRunning to (exists process "ego lite")
 if not isRunning then return "none"
-tell application "Google Chrome"
+tell application id "com.citrolabs.ego.lite"
   repeat with w in windows
     set i to 0
     repeat with t in tabs of w
@@ -56,26 +55,7 @@ tell application "Google Chrome"
   end repeat
 end tell
 return "none"
-""",
-    "Safari": """
-tell application "System Events" to set isRunning to (exists process "Safari")
-if not isRunning then return "none"
-tell application "Safari"
-  repeat with w in windows
-    repeat with t in tabs of w
-      if (URL of t) starts with ORIGIN then
-        set URL of t to TARGET
-        set current tab of w to t
-        set index of w to 1
-        activate
-        return "focused"
-      end if
-    end repeat
-  end repeat
-end tell
-return "none"
-""",
-}
+"""
 
 
 def focus_console_tab(origin: str, target_url: str) -> bool:
@@ -85,23 +65,20 @@ def focus_console_tab(origin: str, target_url: str) -> bool:
     the console tab he already has open, not a new tab or window. Returns
     False when no browser has a console tab, and the caller opens one.
     """
-    for browser, template in _FOCUS_TAB_SCRIPTS.items():
-        script = template.replace("ORIGIN", _applescript_string(origin)).replace(
-            "TARGET", _applescript_string(target_url)
+    script = _FOCUS_EGO_TAB.replace("ORIGIN", _applescript_string(origin)).replace(
+        "TARGET", _applescript_string(target_url)
+    )
+    try:
+        completed = subprocess.run(
+            ["osascript", "-e", script],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
         )
-        try:
-            completed = subprocess.run(
-                ["osascript", "-e", script],
-                capture_output=True,
-                text=True,
-                timeout=10,
-                check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            continue
-        if completed.returncode == 0 and completed.stdout.strip() == "focused":
-            return True
-    return False
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return completed.returncode == 0 and completed.stdout.strip() == "focused"
 
 
 def send_macos_notification(title: str, message: str, url: str | None = None) -> None:

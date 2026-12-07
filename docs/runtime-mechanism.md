@@ -154,7 +154,7 @@ Consumer 的动作专属合同在 `target`、`payload` 各自字段上校验，�
 Codex Audit 原生输出 Schema 的每个 `decision.anyOf` 分支都会为 `outcome` 同时声明字符串类型和固定值。虽然通用 JSON Schema 允许只写 `const`，Codex 的结构化输出校验要求显式 `type`；省略会在模型运行前被拒绝为无效 Schema。
 
 绑定 `dingtang-okr-review` 的 Consumer 读取当前评分详情并提交 `dingtang-okr/score_kr` 候选，不直接运行评分脚本或写入接口。该动作走现有候选、Audit 和 SystemExecutor 执行记录；服务通过
-已同步登录态的无头 Chrome 页面调用页面原生 API。只读入口返回周期、当前批次、目标、
+已登录的无头 Ego Lite 页面调用页面原生 API。只读入口返回周期、当前批次、目标、
 评价人及登录用户的评分详情；写入前核对周期列表与批次名称、详情中的周期和目标、
 KR 评分配置，以及登录用户与候选评价人一致。页面的 `makeScore` 只接收目标和 KR 记录，
 按登录用户写入当前批次；写入后逐项回读同一周期、批次、KR、评价人、分数、评语和完成状态。
@@ -384,7 +384,7 @@ runtime config 加载。关闭功能不会取消、删除或改写已存在的 `
 
 新 wire 严格解析新合同；持久化结果的历史证据解析只保留原始评分和分支事实，不会重新评定其当时是否符合现在的准入门槛，也不补齐内容、重审或改写原始 run。当前新候选仍必须通过 Consumer 与 Audit 的准入校验；恢复时按已有 candidate/review 绑定继续，已确认执行结果只读回而不重放。当前人工决策必须绑定原对象、execution_generation、持久化 candidate/review 和未被替代的当前版本；旧的无绑定选项仍可阅读但不能执行。人工决策和错误分别展示；审核批准不是投递完成。
 
-等 Derek 决定的事项出现在他先看的地方（Derek 2026-09-25）：Agent 首页左栏顶部「需要你决定 · N」列出当前 generation 中已经审核通过、未选择且绑定有效的 `needs_human`；旧无绑定问题仅在 History 只读展示，每条以事项名称为标题（OA 扫描取「待处理审批：」后的审批名，钉钉 DING 催办取「提醒您审批…」的审批名并注明催办人，评论提及取审批单名），次行是一句原因，点击打开该 attempt。首页原有的「处理反馈 · N」只计消息反馈，与待决事项无关。点击通知时，服务先在已打开的 Chrome/Safari 控制台标签页里切到该 attempt 并把窗口提到前面（AppleScript，按控制台 origin 匹配），只有没有已打开的控制台标签页时才新开页面（Derek 2026-09-25）。首次由服务进程控制浏览器时 macOS 会请求一次自动化权限。
+等 Derek 决定的事项出现在他先看的地方（Derek 2026-09-25）：Agent 首页左栏顶部「需要你决定 · N」列出当前 generation 中已经审核通过、未选择且绑定有效的 `needs_human`；旧无绑定问题仅在 History 只读展示，每条以事项名称为标题（OA 扫描取「待处理审批：」后的审批名，钉钉 DING 催办取「提醒您审批…」的审批名并注明催办人，评论提及取审批单名），次行是一句原因，点击打开该 attempt。首页原有的「处理反馈 · N」只计消息反馈，与待决事项无关。点击通知时，服务先在已打开的 Ego Lite 控制台标签页里切到该 attempt 并把窗口提到前面（AppleScript，按控制台 origin 匹配），只有没有已打开的控制台标签页时才新开页面（Derek 2026-09-25）。首次由服务进程控制浏览器时 macOS 会请求一次自动化权限。
 
 ## 审核反馈闭环
 
@@ -659,7 +659,7 @@ OA 表单附件和评论附件的 `page_number` 请求不要求同一 MCP 进程
 
 `read_dingtalk_oa_process_attachment` 下载后的临时文件路径由材料层显式返回，不依赖 PDF/图片/表格抽取器是否自行附带 `path`。因此表格正文已成功抽取时，两角色都能缓存该准确来源；实例 ID、文件 ID、原字节摘要、大小上限、OCR 分页和 provider 失败语义保持原样。PPTX 使用独立的压缩/解压上限，并为嵌入图片提供按阅读顺序编号的逐页读取；`page_number` 返回来源幻灯片号、原文件摘要及有界 JPEG，由原生 OCR MCP 逐页识别，不把整份大演示文稿塞入一次工具响应。
 
-钉盘只读文件的 `preview_dingtalk_drive_file` 使用 OA 专用 Chrome profile `oa-drive-preview-profile` 的原生钉钉登录。操作者用 `python -m app.drive_preview_browser --login` 打开独立窗口登录，退出该专用 Chrome 后由两角色的无头预览工具复用。后台预览不读取常规 Chrome 的 cookie 快照；`drive_preview_login_required` 表示服务端的专用登录需要恢复。
+钉盘只读文件的 `preview_dingtalk_drive_file` 使用 OA 专用 Ego Lite 配置目录 `oa-drive-preview-ego-profile` 的原生钉钉登录。操作者用 `python -m app.drive_preview_browser --login` 打开独立窗口登录，退出该专用 Ego Lite 后由两角色的无头预览工具复用。`drive_preview_login_required` 表示服务端的专用登录需要恢复。
 材料读取器按 OOXML 包内结构识别 DOCX，复用解压与输出上限，按正文顺序提取段落和表格内文字并保留原文件摘要。输出注明是否截断及是否含嵌入媒体，媒体内容需要另行核对。
 
 Codex Consumer/Audit 显式启用原生 `features.code_mode.enabled`。普通 Consumer 和非 OA Audit 将任务 MCP 声明为 direct-only；OA Consumer/Audit 的任务读取与 OCR 由同一个 CodeMode JS 调用衔接。角色工具选择、Audit functions 排除、沙箱和路线不变。超长直接调用结果可能被原生运行时截断，因而不能要求模型复制其中的 base64。
@@ -1117,9 +1117,9 @@ Reply Task。它独立于同步业务 worker，因此即使该 worker 卡在单�
 - 微信工作台查询已审定且已完成的 `wechat / prepare_reply` 结果，以任务、执行代和提案版本绑定。相同审核执行恢复时复用本地结果。桌面组件通过同一 loopback API 获取可在当前账号显示的全部待发草稿。「微信前台时显示草稿」默认关闭。
 - 微信在前台且主窗口可用时立即显示非激活浮窗，优先贴右，左侧次之，随窗移动。切离微信、窗口关闭或空间不足时暂时隐藏，返回后可恢复。浮窗按入队顺序浏览，一次显示一条。新草稿更新计数，直到当前草稿被取代、核验发送或本人切换时才更换。右上角关闭和「稍后」将这条草稿记为已关闭浮窗，其余草稿可继续显示，工作台仍提供原草稿。复制仅写入剪贴板。
 - 旧投递的 History 只读对账维持既有审核、候选、账号、会话和读回证据绑定。对已经完成的 no_action 任务，精确的未派发和完整 Reader 零命中可以用于记录历史 `confirmed_no_effect`。历史自动投递的批准、重试和再次发送入口已停用；旧未知结果继续保留，不进入草稿队列。
-- OKR 无头来源启动使用进程锁；并发调用者取得锁后必须再次读取共享缓存，复用前一个调用刚刷新的认证信息，不能重复启动浏览器或把正常刷新误报为锁超时。锁等待上限为 130 秒，worker 运行上限为 220 秒，调用方上限为 240 秒；worker 超时后会先终止并回收自己的 Chromium 进程组。认证刷新通过 `app.service_browser.launch_service_chrome(..., initialize_from_snapshot=False)` 复用现有 OKR 专用会话，不覆盖其 Cookie 或附属文件；真 Chrome、无头、钥匙串启动参数和既有本机 SSO 保持一致，不启动或清理独立的 bundled Chromium 子进程。其他调用默认仍使用每日 Chrome cookie 副本。本机 SSO 的登录按钮、账号头像和组织选项仅从当前 `.app-page.app-page-curr` 选择；Account 页通过容器外共享 `tablist` 的未选标签进入扫码页，等待 `.app-qr-login-page` 后继续，已在扫码页不反向切换。共享标签依据原生页面状态和 `aria-selected` 定位，不依赖本地化文案或固定索引。旧步骤 DOM 不参与选择。选账号后先等待当前页出现组织选择，仅选择配置的组织；仍停在登录确认页且组织选择没有出现时，才调用原生桌面确认。整次运行上限、账号、目标组织和凭据验证保持不变。
+- OKR 无头来源启动使用进程锁；并发调用者取得锁后必须再次读取共享缓存，复用前一个调用刚刷新的认证信息，不能重复启动浏览器或把正常刷新误报为锁超时。锁等待上限为 130 秒，worker 运行上限为 220 秒，调用方上限为 240 秒；worker 超时后会先终止并回收自己的 Chromium 进程组。认证刷新通过 `app.service_browser.launch_service_browser` 复用现有 OKR 专用会话，不覆盖其 Cookie 或附属文件；Ego Lite、无头、钥匙串启动参数和既有本机 SSO 保持一致，不启动或清理独立的 bundled Chromium 子进程。其他调用默认仍使用每日 Chrome cookie 副本。本机 SSO 的登录按钮、账号头像和组织选项仅从当前 `.app-page.app-page-curr` 选择；Account 页通过容器外共享 `tablist` 的未选标签进入扫码页，等待 `.app-qr-login-page` 后继续，已在扫码页不反向切换。共享标签依据原生页面状态和 `aria-selected` 定位，不依赖本地化文案或固定索引。旧步骤 DOM 不参与选择。选账号后先等待当前页出现组织选择，仅选择配置的组织；仍停在登录确认页且组织选择没有出现时，才调用原生桌面确认。整次运行上限、账号、目标组织和凭据验证保持不变。
 - OKR 共用 Skill source 模块使用 HTTPX 原生连接池复用业务 API 连接；每次请求仍显式绑定同一调用者的 headers/body，保留原无 Cookie processor 行为（含重定向）。周期、目标列表、每目标评论、每 KR 明细和进度均完整串行读取，不缓存业务数据；单阶段 30 秒、传输失败最多 3 次及 1.5/3 秒等待、worker 总计 220 秒均不变。包装器按 HTTPX 原生异常继续区分 HTTP 401 shared、其他 HTTP 状态 member、传输失败 member 与无效响应 member；不以库异常类型变化抹掉原诊断分类。服务依赖已含 httpx，共用 Skill 入口也声明相同安装要求。
-- 叮当 OKR 的交互登录与旧无头来源使用同一专用配置目录和系统 Chrome，均禁用 Playwright 注入的 mock keychain 与 basic password store 参数。Chrome 关闭后，两个入口能读取此配置目录以真实凭据存储保存的会话。
+- 叮当 OKR 的交互登录与旧无头来源使用同一专用配置目录和Ego Lite，均禁用 Playwright 注入的 mock keychain 与 basic password store 参数。Ego Lite 关闭后，两个入口能读取此配置目录以真实凭据存储保存的会话。
 - CEO 服务可以将 `CEO_OKR_LIVE_SOURCE_COMMAND` 配置为 `python scripts/dingteam_okr_ego_source.py --space-id <id> --user-id {user_id} --period-label {period_label}`，使用指定 Ego Lite 工作区内唯一且已经登录的同组织、同应用和套件 OKR 页面。它调用该页面自身的个人周期、目标、评论、关键结果明细和进展接口，校验原生响应、请求身份、完整分页和关键结果归属。浏览器仍持有认证，命令不取出 Cookie、令牌或请求头，不创建浏览器配置或打开新页。没有唯一可用的已登录页或提供方响应不完整时，原任务收到明确的共享来源失败，不能回退到旧业务数据。
 - OKR 无头来源在请求业务 API 前校验新捕获认证的有效期。专用浏览器会话过期时返回明确的 `okr_headless_session_expired` 服务错误，不得继续请求并把认证失败误报为周期不存在。
 - 个人季度不存在由共享 source 的 `MissingOkrPeriod` 类型表示：只有 provider 整数 code 0、完整且结构有效的个人季度列表及有效季度身份才能产生该结果。服务命令须指向 `scripts/dingteam_okr_headless_source.py`；旧 Skill 浏览器读取入口虽能读取已有目标，却未输出个人季度缺席收据。Codex 子进程保留服务进程的 `CEO_OKR_LIVE_SOURCE_COMMAND`，使 `agent_cli` 不会回读旧 `.env` 命令。headless wrapper 输出绑定请求 userId/periodLabel 的 `availability.status=goals_not_established`、UTC 采集时间、providerCode 0、periodsComplete true 和真实季度列表，不伪造 `processed` 空数组。认证准备、HTTP 401 和未分类共同来源失败保持 shared 技术失败；可明确归属单次成员读取的 HTTP 或格式失败使用 member 范围。错误按结构化 scope/code/detail 回到 source adapter 并抛出 `OkrLiveSourceError`，不靠错误文字猜缺目标或只用失败人数判断共享认证。依赖 wrapper 部署前必须核验本机共享 SDK 类型与打包 source 合同一致；保留共享目录无关改动。
@@ -1211,8 +1211,8 @@ Reader 会把 WeChat 共享文章的标题、摘要和 URL 解码为文本，因
 用户配置。Status 为每个实际 adapter 展示 pending、oldest、running 和 latest error；scheduler
 进程/扫描健康与 scheduled run 的业务结果分别展示，空队列不会制造 Agent run。
 
-默认业务生产任务通过稳定 migration key 幂等 seed，共 13 个（10 个服务命令；CEO 日报、CEO 管理周报和 OKR 管理周报是 Agent 任务）：邮件、钉钉消息、钉钉日历邀请、每小时
-`:30` 的“恢复近期 DingTalk 消息”、会议、OA、会议行动项、Chrome 登录态同步、听记权限申请、CEO 日报、CEO 管理周报、每周 OKR，以及每天
+默认业务生产任务通过稳定 migration key 幂等 seed，共 12 个（9 个服务命令；CEO 日报、CEO 管理周报和 OKR 管理周报是 Agent 任务）：邮件、钉钉消息、钉钉日历邀请、每小时
+`:30` 的“恢复近期 DingTalk 消息”、会议、OA、会议行动项、听记权限申请、CEO 日报、CEO 管理周报、每周 OKR，以及每天
 `20:00`（`Asia/Shanghai`）的 AI 听记同步；清单以 `app/agent_cron/seeds.py` 为准。服务命令任务不创建 Agent run，旧的 producer timing loops
 已移除。以 Agent 形式创建的旧 `dingtalk-message-check-v1`、会议、OA、工作来源和
 `ceo-minutes-sync-daily-v1` 在启动时原地转换为命令形式（保留名称、Cron、时区和启用状态，已删除的不动）。
@@ -1259,15 +1259,11 @@ DWS 读到详情后将条目记为可读。钉钉未提供可申请对象的记�
 归为外部依赖故障而不计入待工程修复的 Attention；浏览器/会话自身错误仍计入 Attention。
 历史微信投递为 `send_unknown` 时保留原状态。需要继续的旧回复由用户从 History 发起新的草稿任务；该执行只生成待本人发送的正文。
 
-## Chrome 登录态副本（系统服务）
+## 本机浏览器会话
 
-需要复用本人 Chrome 登录态的无头浏览器任务默认使用共享副本。听记权限申请保留自己的专用浏览器会话，Dingteam OKR 保留现有专用会话并通过既有本机 SSO 刷新。共享副本的同步方式为：服务每天 `06:00`（`Asia/Shanghai`）运行“同步 Chrome 登录态”（`sync-chrome-cookies`，定时任务，`chrome-cookie-copy-daily-v1`），用 SQLite 备份接口把 `~/Library/Application Support/Google/Chrome/Default/Cookies` 复制到服务数据库旁的 `chrome-cookies/Default/Cookies`，再按明文 `host_key` 删掉 `CEO_CHROME_COOKIE_DENY_DOMAINS`（逗号分隔的域名，含子域名）里的银行、券商和支付类域名，其余全部保留供各任务复用；这份名单为空时命令拒绝执行。整个过程不解密任何 cookie，也不碰钥匙串。 Dingteam OKR token 缓存读取时先验证 JWT 有效期；过期或将过期的缓存不会返回，调用者在锁内重新读取缓存后再尝试既有 Chrome/本机 SSO 刷新。新捕获 token 也先验证再写入；认证仍不可用时保留认证失败。
+需要浏览器的本机后台任务通过 `app/service_browser.py` 启动 Ego Lite，分别使用自己的配置目录。登录会话由 Ego Lite 保存并通过系统钥匙串读取。原每日同步 Chrome 登录态的内置任务从排程中退役，已有运行保留在历史记录中。通知优先复用 Ego Lite 中已经打开的控制台标签，其余通知链接通过 macOS 默认浏览器打开。
 
-同步的 SQLite 失败保留在原定时运行回执，标明打开源库、打开临时库、备份或过滤阶段及 SQLite 错误码。源库阶段失败时，服务在同一进程只探测文件能否打开，记录系统错误码或文件可打开；探测不读取 Cookie 内容。失败保留上次成功的快照和目录权限，不替换原件。
-
-所有任务只通过 `app/service_browser.py` 的 `launch_service_chrome` 启动浏览器：真 Chrome、始终无头、指向调用方自己的资料目录；默认启动前把最新的副本放进该目录的 `Default/Cookies`；已维护专用会话的调用显式传 `initialize_from_snapshot=False`，保留原 Cookie 和附属文件，不按任务名、域名或路径判断。两种方式都去掉 Playwright 默认的 `--use-mock-keychain`（否则 Chrome 解不开复制来的 cookie）。这样由真 Chrome 自己读“Chrome Safe Storage”钥匙串项，不会弹授权。副本是快照，会话过期后等下一次同步；不连接你正在用的 Chrome（Chrome 136 起默认资料目录不允许远程调试）。
-
-每天 `19:30`（`Asia/Shanghai`）运行的“申请读不到的钉钉 AI 听记”从听记管理后台发现条目，在听记页面提交申请并读回送达。对方批准后，`20:00` 的归档任务读取内容。无头 Chrome 与可见登录窗口使用服务数据库旁的同一个 `minutes-console-profile`。后台启动显式保留该资料目录的 Cookie 和 Chrome 会话，并以 `zh-CN` 加载管理页，让日期筛选控件与扫描使用的中文标签一致。登录失效时先关闭无头实例，再打开该目录的可见窗口。用户在这个窗口完成钉钉原生登录并退出该实例，后续后台任务即可接管，无需运行 `sync-chrome-cookies`。钉钉显示组织选择时仍选取列表第一个组织。登录页加载超时或组织跳转失败继续保留失败记录，收到完整扫描结果后才恢复。申请去重和运行摘要沿用原有回执。
+每天 `19:30`（`Asia/Shanghai`）运行的“申请读不到的钉钉 AI 听记”从听记管理后台发现条目，在听记页面提交申请并读回送达。对方批准后，`20:00` 的归档任务读取内容。无头 Ego Lite 与可见登录窗口使用服务数据库旁的同一个 `minutes-console-ego-profile`。后台启动显式保留该资料目录的 Cookie 和 Ego Lite 会话，并以 `zh-CN` 加载管理页，让日期筛选控件与扫描使用的中文标签一致。登录失效时先关闭无头实例，再打开该目录的可见窗口。用户在这个窗口完成钉钉原生登录并退出该实例，后续后台任务即可接管。钉钉显示组织选择时仍选取列表第一个组织。登录页加载超时或组织跳转失败继续保留失败记录，收到完整扫描结果后才恢复。申请去重和运行摘要沿用原有回执。
 
 定时任务固定 Agent 案例在独立离线原生 CLI 中运行。评测 Consumer、Audit 和修订共享同一传输字段、标签与身份投影定义；业务规则仍来自各自精确 Skill 快照。冻结案例和评分函数，不改标历史失败；首轮、一次审核修订、实际正文/动作草稿与外部发布分别记录。参见 [Agent 验收记录](archive/records/scheduled-task-generic-agent-validation.md)。评测协议不改变生产 Consumer/Audit 契约。
 
@@ -1429,7 +1425,7 @@ Derek 2026-09-25。候选只是没确认的猜测，所以可以在控制台“�
   `processed.objectives`/`processed.okrRows`，再生成评审；审核 Agent 审阅并反馈修改，
   修正版通过后才发送。底层读取错误（认证失效、浏览器/profile 锁、周期解析失败等）
   必须原样保留，不能被 `consumer_retry_exhausted` 覆盖。服务入口先复用有效 token；
-  缓存过期时使用现有 Chrome cookie 副本启动 headless 浏览器刷新，不启动额外可见窗口。
+  缓存过期时使用 OKR 专用 Ego Lite 会话启动无头浏览器刷新，不启动额外可见窗口。
   登录页存在“扫码登录”标签时优先走本机 DingTalk SSO 的该标签、已登录账号头像、
   原生确认和目标组织选择；若导航直接抵达 OKR 入口则接受该导航。当前中文登录页不能用
   英文 `QR Code` 标签匹配；可见的“立即登录”按钮可能被遮罩挡住，因此只有扫码入口缺失时
@@ -1567,7 +1563,7 @@ subscription-retention closure. An explicit retry of a worker-finalized login
 or no-entry skip still requires its exact predecessor receipt digest; provider
 completion receipts do not permit replay.
 
-Real Chrome unsubscribe fixtures verify the persisted effect, continuation,
+Real browser unsubscribe fixtures verify the persisted effect, continuation,
 step, claim and receipt fields separately: only the receipt's `entry_url` may
 contain the private entry. Returned redacted evidence must not contain it.
 Entry reads can load redirects and resources under the existing no-network-

@@ -24,7 +24,7 @@ class DingtangOkrPageRequestError(RuntimeError):
 
 
 class DingtangOkrBrowserClient:
-    """Use the same authorized Chrome page and JS injection as the live Skill source."""
+    """Use the same authorized Ego Lite page and JS injection as the live Skill source."""
 
     def _call(self, request: dict[str, object]) -> dict[str, object]:
         process = subprocess.Popen(

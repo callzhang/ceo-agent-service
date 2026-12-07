@@ -8232,7 +8232,6 @@ def test_service_command_registry_binds_the_catalog_to_service_operations(
         "scan-oa-approvals",
         "scan-meeting-todos-once",
         "request-minutes-access",
-        "sync-chrome-cookies",
         "sync-minutes-once",
     }
     assert registry.run("produce-once") == "produce-once queued=3"

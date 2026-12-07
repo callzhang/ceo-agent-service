@@ -165,10 +165,6 @@ FIXED_DISCOVERY_KEYS = frozenset(
 
 
 READABLE_BUILTIN_COPY = {
-    "chrome-cookie-copy-daily-v1": (
-        "同步 Chrome 登录态",
-        "每天复制一份你 Chrome 里的 cookies 给服务的无头浏览器用（退订、听记权限申请等需要登录的任务），银行、券商和支付类域名不复制。",
-    ),
     "ceo-daily-report-daily-v1": (
         "发送 CEO 每日总结",
         "每晚汇总当天会议、Tasks 变化、已处理和待处理事项及群消息，发布 CEO 每日总结文档，并通过已审核的本人账号单聊发送要点和链接。",
@@ -1602,11 +1598,6 @@ def test_proactive_cron_triggers_create_snapshotted_business_inputs(
                         produced.append("scan-meeting-todos-once") or "queued=0"
                     )
                 ),
-                "sync-chrome-cookies": (
-                    lambda: unknown_service_result(
-                        produced.append("sync-chrome-cookies") or "kept=0"
-                    )
-                ),
                 "request-minutes-access": (
                     lambda: unknown_service_result(
                         produced.append("request-minutes-access") or "requested=0"
@@ -1639,7 +1630,6 @@ def test_proactive_cron_triggers_create_snapshotted_business_inputs(
         "scan-meeting-todos-once",
         "scan-meetings-once",
         "scan-oa-approvals",
-        "sync-chrome-cookies",
         "sync-minutes-once",
     ]
     for task in tasks:
@@ -1789,7 +1779,7 @@ def test_seeds_no_longer_depend_on_runtime_health(tmp_path: Path) -> None:
         store=store, options=options, working_directory=tmp_path, now=NOW
     )
 
-    assert len(tasks) == 13
+    assert len(tasks) == 12
     agent_tasks = {
         "ceo-weekly-report-saturday-v1",
         "ceo-daily-report-daily-v1",
@@ -1802,7 +1792,6 @@ def test_seeds_no_longer_depend_on_runtime_health(tmp_path: Path) -> None:
         assert task.command, task.migration_key
         if task.command in {
             "sync-minutes-once",
-            "sync-chrome-cookies",
             "request-minutes-access",
         }:
             assert task.prompt == "" and task.skill_refs == ()
@@ -1812,18 +1801,21 @@ def test_seeds_no_longer_depend_on_runtime_health(tmp_path: Path) -> None:
         assert store.list_scheduled_task_runs(task.id) == ()
 
 
-def test_seed_deletes_the_retired_follow_up_delivery_task(tmp_path: Path) -> None:
-    """Derek, 2026-09-25: follow-ups are sent only by his click on a Task.
-
-    Production still held 投递到期的跟进事项 (``follow-up-delivery-v1``,
-    command ``process-follow-ups``) from an earlier seed. Seeding deletes it
-    through the console's own soft delete, so its runs stay as history.
-    """
+@pytest.mark.parametrize(
+    ("migration_key", "command", "name"),
+    [
+        ("follow-up-delivery-v1", "process-follow-ups", "投递到期的跟进事项"),
+        ("chrome-cookie-copy-daily-v1", "sync-chrome-cookies", "同步 Chrome 登录态"),
+    ],
+)
+def test_seed_retires_builtin_tasks_without_removing_history(
+    tmp_path: Path, migration_key: str, command: str, name: str
+) -> None:
     store = AutoReplyStore(tmp_path / "retired-follow-up.sqlite3")
     retired = store.create_scheduled_task(
-        migration_key="follow-up-delivery-v1",
-        name="投递到期的跟进事项",
-        command="process-follow-ups",
+        migration_key=migration_key,
+        name=name,
+        command=command,
         cron_expression="0 */5 * * * *",
         timezone_name="Asia/Shanghai",
         enabled=False,
@@ -1841,9 +1833,9 @@ def test_seed_deletes_the_retired_follow_up_delivery_task(tmp_path: Path) -> Non
         now=NOW + timedelta(minutes=1),
     )
 
-    assert "follow-up-delivery-v1" not in {task.migration_key for task in tasks}
+    assert migration_key not in {task.migration_key for task in tasks}
     assert all(
-        task.command != "process-follow-ups" for task in store.list_scheduled_tasks()
+        task.command != command for task in store.list_scheduled_tasks()
     )
     deleted = store.get_scheduled_task(retired.id, include_deleted=True)
     assert deleted is not None

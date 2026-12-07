@@ -1822,7 +1822,7 @@ def test_scheduled_service_trigger_persists_consumer_context_on_new_reply_task(
         )
     # The registry must bind exactly the catalogued commands, so take the
     # names from the catalog instead of a hand-kept copy that drifts (it lost
-    # `sync-chrome-cookies`).
+    # `request-minutes-access`).
     registry = ServiceCommandRegistry(
         {
             option.name: (

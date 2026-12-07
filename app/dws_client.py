@@ -4699,8 +4699,8 @@ class DwsClient:
                     **process_options,
                 )
 
-            # The headless OKR source can spawn Chrome.  Give this one local
-            # command tree its own session so a timeout cannot orphan Chrome.
+            # The headless OKR source can spawn Ego Lite.  Give this one local
+            # command tree its own session so a timeout cannot orphan the browser.
             process = subprocess.Popen(
                 command,
                 text=True,

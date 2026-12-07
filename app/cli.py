@@ -361,7 +361,6 @@ def build_parser() -> argparse.ArgumentParser:
         "scan-task-sources",
         "scan-meeting-todos-once",
         "request-minutes-access",
-        "sync-chrome-cookies",
         "sync-minutes-once",
         "scan-meetings-once",
         "scan-oa-approvals",
@@ -1111,10 +1110,6 @@ def _service_command_registry(
             "scan-oa-approvals": scan_oa_service_command,
             "scan-meeting-todos-once": scan_meeting_todos_service_command,
             "request-minutes-access": request_minutes_access_service_command,
-            "sync-chrome-cookies": lambda: ServiceCommandResult(
-                f"sync-chrome-cookies {sync_chrome_cookies_command(settings)}",
-                None, False,
-            ),
             "sync-minutes-once": sync_minutes_service_command,
         }
     )
@@ -2397,40 +2392,6 @@ def sync_minutes_once_command(
     return result if return_result else result.summary()
 
 
-def sync_chrome_cookies_command(settings: WorkerSettings) -> str:
-    """Refresh the service's copy of the owner's Chrome cookies.
-
-    Every headless task that may meet a login wall opens a profile seeded from
-    this copy (see `service_browser`). Banks, brokers and payment services are
-    left out by the `CEO_CHROME_COOKIE_DENY_DOMAINS` setting, and the copy is
-    refused until that list exists: an empty list would copy everything.
-    """
-    from app.chrome_cookie_snapshot import (
-        DENY_DOMAINS_SETTING,
-        deny_domains,
-        snapshot_root,
-        source_cookies_path,
-        sync_chrome_cookie_snapshot,
-    )
-
-    del settings
-    deny = deny_domains()
-    if not deny:
-        raise RuntimeError(
-            f"{DENY_DOMAINS_SETTING} is not set; name the banks, brokers and payment "
-            "services to leave out before the cookie copy runs"
-        )
-    counts = sync_chrome_cookie_snapshot(
-        source=source_cookies_path(), root=snapshot_root(), deny=deny
-    )
-    summary = (
-        f"kept={counts['kept_cookies']} removed={counts['removed_cookies']} "
-        f"of={counts['source_cookies']} denied_domains={len(deny)}"
-    )
-    print(f"sync-chrome-cookies {summary}", flush=True)
-    return summary
-
-
 def request_minutes_access_command(
     settings: WorkerSettings, *, return_result: bool = False,
 ) -> str | object:
@@ -2438,7 +2399,7 @@ def request_minutes_access_command(
 
     Deterministic throughout: the console says which minutes exist, the read
     API says which of them we may not read, and a request counts only when the
-    minute's page reads it back. The command uses the dedicated Minutes Chrome
+    minute's page reads it back. The command uses the dedicated Minutes Ego Lite
     profile with its own DingTalk session. An expired session opens that same
     profile visibly for sign-in and fails the command.
     """
@@ -4945,8 +4906,6 @@ def main() -> None:
         scan_meeting_todos_once_command(settings, max_new_items=settings.max_batches)
     elif args.command == "request-minutes-access":
         request_minutes_access_command(settings)
-    elif args.command == "sync-chrome-cookies":
-        sync_chrome_cookies_command(settings)
     elif args.command == "sync-minutes-once":
         sync_minutes_once_command(settings)
     elif args.command == "scan-meetings-once":

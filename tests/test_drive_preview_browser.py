@@ -80,7 +80,7 @@ def _fake_browser(monkeypatch, page: _Page):
         contexts.append(context)
         return context
 
-    monkeypatch.setattr("app.service_browser.launch_service_chrome", launch)
+    monkeypatch.setattr("app.service_browser.launch_service_browser", launch)
 
     @contextmanager
     def factory():
@@ -105,7 +105,6 @@ def test_capture_scrolls_and_shoots_every_page(monkeypatch, tmp_path) -> None:
     assert preview == DrivePreview(title="结算单.pdf", page_count=2, pages=tuple(images))
     assert page.visited[0] == "https://alidocs.dingtalk.com/i/nodes/AbCdEf0123456789AbCdEf0123456789"
     assert len(launches) == 1
-    assert launches[0]["initialize_from_snapshot"] is False
     assert launches[0]["args"] == ["--restore-last-session"]
     assert all(context.closed for context in contexts)
 

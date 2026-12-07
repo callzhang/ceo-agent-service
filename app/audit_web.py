@@ -1077,10 +1077,10 @@ def render_browser_notifications_page(store: AutoReplyStore) -> str:
 <div class="attempt-feed" id="notification-inbox">{problem_rows}</div>
 </section>
 <section class="card">
-<h2>Chrome 通知</h2>
-<p class="muted">打开这个页面并允许通知后，CEO 服务会优先通过 Chrome 弹出通知。点击通知会打开对应的钉钉会话。</p>
+<h2>浏览器通知</h2>
+<p class="muted">打开这个页面并允许通知后，CEO 服务会优先通过浏览器弹出通知。点击通知会打开对应的钉钉会话。</p>
 <div class="notification-panel">
-  <button type="button" id="enable-notifications">允许 Chrome 通知</button>
+  <button type="button" id="enable-notifications">允许 浏览器通知</button>
   <span class="pill" id="notification-state">checking</span>
 </div>
 <pre class="notification-log" id="notification-log">等待连接...</pre>

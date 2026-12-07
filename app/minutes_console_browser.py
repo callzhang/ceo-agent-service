@@ -9,7 +9,6 @@ from __future__ import annotations
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
-import subprocess
 from typing import Any
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
@@ -20,6 +19,7 @@ from app.minutes_access import (
     MinutesBrowserSessionExpired,
     MinutesConsoleUnavailable,
 )
+from app.service_browser import open_service_browser_login
 
 
 HISTORY_URL = f"https://{MINUTES_CONSOLE_HOST}/history"
@@ -288,7 +288,7 @@ _CONSOLE_SETTLE_MS = 6_000
 def _service_profile_dir() -> Path:
     from app import config as app_config
 
-    return app_config.worker_db_path().parent / "minutes-console-profile"
+    return app_config.worker_db_path().parent / "minutes-console-ego-profile"
 
 
 @contextmanager
@@ -296,13 +296,13 @@ def signed_in_console(profile_dir: Path | None = None):
     """Use the native DingTalk session in the dedicated Minutes profile."""
     from playwright.sync_api import sync_playwright
 
-    from app.service_browser import launch_service_chrome
+    from app.service_browser import launch_service_browser
 
     profile = profile_dir or _service_profile_dir()
     try:
         with sync_playwright() as playwright:
-            context = launch_service_chrome(
-                playwright, profile, initialize_from_snapshot=False,
+            context = launch_service_browser(
+                playwright, profile,
                 args=["--restore-last-session"], locale="zh-CN",
             )
             try:
@@ -323,15 +323,8 @@ def signed_in_console(profile_dir: Path | None = None):
                 finally:
                     context.close()
     except MinutesBrowserSessionExpired:
-        # Release Chrome's profile lock before opening the visible window.
-        subprocess.run(
-            [
-                "/usr/bin/open", "-n", "-a", "Google Chrome", "--args",
-                f"--user-data-dir={profile}", "--no-first-run",
-                "--no-default-browser-check", HISTORY_URL,
-            ],
-            check=True,
-        )
+        # Release the profile lock before opening the visible window.
+        open_service_browser_login(profile, HISTORY_URL)
         raise
 
 

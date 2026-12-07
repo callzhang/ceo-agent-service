@@ -56,6 +56,8 @@ reverts committed work they did not author.
 
 ## Current claims
 
+| codex-local-browser-migration | service browser launcher, cookie snapshot removal and task registration, minutes and Drive browser, notification, OKR browser scripts, focused tests and runtime docs | Remove the local service requirement for Google Chrome | 2026-12-06 |
+
 
 
 

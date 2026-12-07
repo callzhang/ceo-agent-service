@@ -19,7 +19,7 @@ def test_expired_console_opens_same_profile_after_background_closes(monkeypatch,
     context.pages = [page]
     context.new_page.return_value = page
     monkeypatch.setattr('playwright.sync_api.sync_playwright', lambda: nullcontext(object()))
-    monkeypatch.setattr(service_browser, 'launch_service_chrome', lambda *args, **kwargs: context)
+    monkeypatch.setattr(service_browser, 'launch_service_browser', lambda *args, **kwargs: context)
     def pick(*args):
         raise MinutesBrowserSessionExpired('scan login required')
     monkeypatch.setattr(browser, '_pick_organisation', pick)
@@ -34,7 +34,7 @@ def test_expired_console_opens_same_profile_after_background_closes(monkeypatch,
                 pytest.fail('unauthenticated console must not be yielded')
         open_page.assert_called_once_with(
             [
-                '/usr/bin/open', '-n', '-a', 'Google Chrome', '--args',
+                '/usr/bin/open', '-n', '-a', str(service_browser.EGO_APP), '--args',
                 f'--user-data-dir={tmp_path}', '--no-first-run', '--no-default-browser-check',
                 browser.HISTORY_URL,
             ],
@@ -47,7 +47,7 @@ def test_expired_console_opens_same_profile_after_background_closes(monkeypatch,
     context.close.assert_called_once()
 
 
-def test_organization_redirect_timeout_opens_user_chrome_and_keeps_failure(
+def test_organization_redirect_timeout_opens_user_ego_and_keeps_failure(
     monkeypatch, tmp_path
 ):
     (tmp_path / 'Default').mkdir()
@@ -59,7 +59,7 @@ def test_organization_redirect_timeout_opens_user_chrome_and_keeps_failure(
     context.pages = [page]
     context.new_page.return_value = page
     monkeypatch.setattr('playwright.sync_api.sync_playwright', lambda: nullcontext(object()))
-    monkeypatch.setattr(service_browser, 'launch_service_chrome', lambda *args, **kwargs: context)
+    monkeypatch.setattr(service_browser, 'launch_service_browser', lambda *args, **kwargs: context)
     open_page = Mock(return_value=SimpleNamespace(returncode=0))
     monkeypatch.setattr('subprocess.run', open_page)
 
@@ -72,7 +72,7 @@ def test_organization_redirect_timeout_opens_user_chrome_and_keeps_failure(
     assert page.wait_for_url.call_args.kwargs['timeout'] == 10_000
     open_page.assert_called_once_with(
         [
-            '/usr/bin/open', '-n', '-a', 'Google Chrome', '--args',
+            '/usr/bin/open', '-n', '-a', str(service_browser.EGO_APP), '--args',
             f'--user-data-dir={tmp_path}', '--no-first-run', '--no-default-browser-check',
             browser.HISTORY_URL,
         ],
@@ -81,7 +81,7 @@ def test_organization_redirect_timeout_opens_user_chrome_and_keeps_failure(
     context.close.assert_called_once()
 
 
-def test_login_page_navigation_timeout_opens_user_chrome_and_keeps_failure(
+def test_login_page_navigation_timeout_opens_user_ego_and_keeps_failure(
     monkeypatch, tmp_path
 ):
     (tmp_path / 'Default').mkdir()
@@ -93,7 +93,7 @@ def test_login_page_navigation_timeout_opens_user_chrome_and_keeps_failure(
     context.pages = [page]
     context.new_page.return_value = page
     monkeypatch.setattr('playwright.sync_api.sync_playwright', lambda: nullcontext(object()))
-    monkeypatch.setattr(service_browser, 'launch_service_chrome', lambda *args, **kwargs: context)
+    monkeypatch.setattr(service_browser, 'launch_service_browser', lambda *args, **kwargs: context)
     open_page = Mock(return_value=SimpleNamespace(returncode=0))
     monkeypatch.setattr('subprocess.run', open_page)
 
@@ -117,13 +117,13 @@ def test_scheduled_browser_preserves_its_own_profile(monkeypatch, tmp_path, init
     playwright = object()
     monkeypatch.setattr('playwright.sync_api.sync_playwright', lambda: nullcontext(playwright))
     launch = Mock(return_value=context)
-    monkeypatch.setattr(service_browser, 'launch_service_chrome', launch)
+    monkeypatch.setattr(service_browser, 'launch_service_browser', launch)
 
     with browser.signed_in_console(tmp_path):
         pass
 
     launch.assert_called_once_with(
-        playwright, tmp_path, initialize_from_snapshot=False,
+        playwright, tmp_path,
         args=['--restore-last-session'], locale='zh-CN',
     )
     context.close.assert_called_once()
@@ -162,7 +162,7 @@ def test_repeated_restores_save_only_blank_tabs(monkeypatch, tmp_path):
             saved[:] = [page.url for page in self.pages]
 
     monkeypatch.setattr('playwright.sync_api.sync_playwright', lambda: nullcontext(object()))
-    monkeypatch.setattr(service_browser, 'launch_service_chrome', lambda *args, **kwargs: Context())
+    monkeypatch.setattr(service_browser, 'launch_service_browser', lambda *args, **kwargs: Context())
     for _ in range(3):
         with browser.signed_in_console(tmp_path) as console:
             assert len(console._page.context.pages) == 1
@@ -193,7 +193,7 @@ def test_minutes_shutdown_does_not_navigate_a_page_that_is_already_navigating(
 
     context.new_page.side_effect = new_page
     monkeypatch.setattr('playwright.sync_api.sync_playwright', lambda: nullcontext(object()))
-    monkeypatch.setattr(service_browser, 'launch_service_chrome', lambda *args, **kwargs: context)
+    monkeypatch.setattr(service_browser, 'launch_service_browser', lambda *args, **kwargs: context)
 
     with browser.signed_in_console(tmp_path):
         pass

@@ -13,7 +13,7 @@ from app.store import AutoReplyStore
 
 MINUTES_SYNC_MIGRATION_KEY = "ceo-minutes-sync-daily-v1"
 MINUTES_ACCESS_MIGRATION_KEY = "ceo-minutes-access-daily-v1"
-CHROME_COOKIES_MIGRATION_KEY = "chrome-cookie-copy-daily-v1"
+RETIRED_CHROME_COOKIES_MIGRATION_KEY = "chrome-cookie-copy-daily-v1"
 WEEKLY_REPORT_MIGRATION_KEY = "ceo-weekly-report-saturday-v1"
 DAILY_REPORT_MIGRATION_KEY = "ceo-daily-report-daily-v1"
 WEEKLY_OKR_MIGRATION_KEY = "weekly-okr-report-sunday-v1"
@@ -41,6 +41,7 @@ RETIRED_WECHAT_MESSAGE_MIGRATION_KEY = "wechat-message-check-v1"
 RETIRED_MIGRATION_KEYS = (
     RETIRED_FOLLOW_UP_DELIVERY_MIGRATION_KEY,
     RETIRED_WECHAT_MESSAGE_MIGRATION_KEY,
+    RETIRED_CHROME_COOKIES_MIGRATION_KEY,
 )
 EMAIL_MESSAGE_MIGRATION_KEY = "email-message-check-v1"
 EMAIL_MESSAGE_SERVICE_COMMAND = "email-message-check-once"
@@ -72,12 +73,6 @@ SCHEDULED_TASK_DEFAULT_COPY = {
         description="每晚汇总当天会议、Tasks 变化、已处理和待处理事项及群消息，发布 CEO 每日总结文档，并通过已审核的本人账号单聊发送要点和链接。",
         old_name="发送 CEO 每日总结",
         old_description="每晚汇总当天的会议、Tasks 项目变化、已处理和等你处理的事项，并扫描当天群消息，写成重要进展、风险、需介入、需关注和管理建议；发布为钉钉文档，由机器人单聊把要点和链接发给 Derek。",
-    ),
-    CHROME_COOKIES_MIGRATION_KEY: ScheduledTaskDefaultCopy(
-        name="同步 Chrome 登录态",
-        description="每天复制一份你 Chrome 里的 cookies 给服务的无头浏览器用（退订、听记权限申请等需要登录的任务），银行、券商和支付类域名不复制。",
-        old_name="",
-        old_description="",
     ),
     MINUTES_ACCESS_MIGRATION_KEY: ScheduledTaskDefaultCopy(
         name="申请读不到的钉钉 AI 听记",
@@ -482,11 +477,6 @@ SCHEDULED_TASK_DEFAULTS = (
         ),
         previous_cron_expression="0 0 21 * * *",
         previous_timezone_name="Asia/Shanghai",
-    ),
-    ScheduledTaskDefault(
-        migration_key=CHROME_COOKIES_MIGRATION_KEY,
-        cron_expression="0 0 6 * * *",
-        command="sync-chrome-cookies",
     ),
     ScheduledTaskDefault(
         migration_key=MINUTES_ACCESS_MIGRATION_KEY,

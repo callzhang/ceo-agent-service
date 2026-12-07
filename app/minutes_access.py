@@ -10,7 +10,7 @@ every one of their pages still offered `Send Application` afterwards).
 
 So this pass reads the console for candidates, asks the provider which of them
 we may not read, and sends a request on the page, counting it only when the
-page reads the request back. The console uses a dedicated Chrome profile
+page reads the request back. The console uses a dedicated Ego Lite profile
 signed in through DingTalk's own visible login page. The same profile is
 reopened headlessly for later scans.
 """

@@ -6,8 +6,8 @@ account can open its preview page. The page embeds its PDF viewer in a child fra
 per document page, rendered to a canvas, with no text layer. So the readable form is an image of
 each page, which the Agent passes to OCR.
 
-The preview uses a dedicated Chrome profile signed in directly to DingTalk.
-Chrome allows one process per profile, so captures on this machine take turns
+The preview uses a dedicated Ego Lite profile signed in directly to DingTalk.
+Ego Lite allows one process per profile, so captures on this machine take turns
 on a file lock.
 """
 
@@ -16,9 +16,10 @@ from __future__ import annotations
 import argparse
 import fcntl
 import re
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+
+from app.service_browser import open_service_browser_login
 
 DINGTALK_DOCS_URL = "https://alidocs.dingtalk.com"
 PREVIEW_URL = DINGTALK_DOCS_URL + "/i/nodes/{node_id}"
@@ -49,23 +50,14 @@ class DrivePreview:
 def _profile_dir() -> Path:
     from app import config as app_config
 
-    return app_config.worker_db_path().parent / "oa-drive-preview-profile"
+    return app_config.worker_db_path().parent / "oa-drive-preview-ego-profile"
 
 
 def _main() -> None:
     parser = argparse.ArgumentParser(description="Sign in to the OA Drive preview browser.")
     parser.add_argument("--login", action="store_true", required=True)
     parser.parse_args()
-    profile = _profile_dir()
-    profile.mkdir(mode=0o700, parents=True, exist_ok=True)
-    subprocess.run(
-        [
-            "/usr/bin/open", "-n", "-a", "Google Chrome", "--args",
-            f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
-            DINGTALK_DOCS_URL,
-        ],
-        check=True,
-    )
+    open_service_browser_login(_profile_dir(), DINGTALK_DOCS_URL)
 
 
 def capture_drive_preview(
@@ -76,15 +68,16 @@ def capture_drive_preview(
         raise DrivePreviewError("drive_preview_node_id_invalid")
     if playwright_factory is None:
         from playwright.sync_api import sync_playwright as playwright_factory
-    from app.service_browser import launch_service_chrome
+
+    from app.service_browser import launch_service_browser
 
     profile = profile_dir or _profile_dir()
     profile.parent.mkdir(parents=True, exist_ok=True)
     with open(profile.with_name(profile.name + ".lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         with playwright_factory() as playwright:
-            context = launch_service_chrome(
-                playwright, profile, initialize_from_snapshot=False,
+            context = launch_service_browser(
+                playwright, profile,
                 args=["--restore-last-session"],
                 viewport={"width": 1400, "height": 1800}, device_scale_factor=2,
             )

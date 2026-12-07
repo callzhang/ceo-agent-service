@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Fetch live Dingteam OKR data from an authorized Chrome tab.
+"""Fetch live Dingteam OKR data from an authorized Ego Lite tab.
 
 This script intentionally runs inside the logged-in `dingokr.dingteam.com` tab.
-Chrome persists the login cookies and page auth storage; this script reads the
+Ego Lite persists the login cookies and page auth storage; this script reads the
 minimum request headers from the page context without exporting or printing
 browser cookies, tokens, localStorage, or profile files.
 """
@@ -26,7 +26,7 @@ DEFAULT_TIMEOUT_SECONDS = 90.0
 APPLESCRIPT = f"""
 on run argv
   set targetScript to item 1 of argv
-  tell application "Google Chrome"
+  tell application id "com.citrolabs.ego.lite"
     repeat with w in windows
       repeat with t in tabs of w
         if (URL of t) starts with "{DINGTEAM_TAB_URL_PREFIX}" then
@@ -35,13 +35,13 @@ on run argv
       end repeat
     end repeat
   end tell
-  error "No authorized Dingteam OKR Chrome tab found"
+  error "No authorized Dingteam OKR Ego Lite tab found"
 end run
 """
 
 
 # Open the 叮当OKR tab automatically if none is present, reusing the existing
-# Chrome login session.
+# Ego Lite login session.
 _CORP_ID = os.getenv("CEO_OKR_DINGTEAM_CORPID", "ding8ffc70a4ef94915f35c2f4657eb6378f")
 _APP_ID = os.getenv("CEO_OKR_DINGTEAM_APPID", "40707")
 _SUITE_ID = os.getenv("CEO_OKR_DINGTEAM_SUITEID", "9242001")
@@ -54,7 +54,7 @@ DINGTEAM_URL = os.getenv(
 OPEN_TAB_APPLESCRIPT = """
 on run argv
   set targetUrl to item 1 of argv
-  tell application "Google Chrome"
+  tell application id "com.citrolabs.ego.lite"
     repeat with w in windows
       repeat with t in tabs of w
         if (URL of t) starts with "https://dingokr.dingteam.com/" then
@@ -76,7 +76,7 @@ end run
 # user-owned OKR tab is never closed as part of auth recovery.
 CLOSE_DINGTEAM_TAB_APPLESCRIPT = """
 on run argv
-  tell application "Google Chrome"
+  tell application id "com.citrolabs.ego.lite"
     repeat with w in windows
       repeat with t in tabs of w
         if (URL of t) starts with "https://dingokr.dingteam.com/" then
@@ -94,7 +94,7 @@ end run
 FOCUS_DINGTEAM_TAB_APPLESCRIPT = """
 on run argv
   set targetUrl to item 1 of argv
-  tell application "Google Chrome"
+  tell application id "com.citrolabs.ego.lite"
     activate
     set targetWindow to missing value
     set targetTabIndex to 0
@@ -182,7 +182,7 @@ def _prompt_dingteam_login() -> None:
     _focus_dingteam_tab()
     _display_notification(
         title="CEO DingTeam login required",
-        message="DingTeam OKR session expired. Please finish login in Chrome.",
+        message="DingTeam OKR session expired. Please finish login in Ego Lite.",
     )
 
 
@@ -233,7 +233,7 @@ def _execute_in_dingteam_tab(script: str) -> str:
 def _ensure_dingteam_tab(wait_seconds: float = 25.0) -> bool:
     """Ensure an authorized dingokr.dingteam.com tab exists; open one if not.
 
-    Opening reuses the existing Chrome login session. If the user is not logged
+    Opening reuses the existing Ego Lite login session. If the user is not logged
     in, the new tab lands on the DingTalk login wall and the extraction will
     fail clearly afterwards.
     """

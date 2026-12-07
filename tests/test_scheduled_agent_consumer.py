@@ -148,7 +148,6 @@ def commands(
         "scan-meeting-todos-once": lambda: unknown_service_result("scan-meeting-todos-once queued=0"),
         "request-minutes-access": lambda: unknown_service_result("request-minutes-access requested=0"),
         "sync-minutes-once": lambda: unknown_service_result("sync-minutes-once queued=0"),
-        "sync-chrome-cookies": lambda: unknown_service_result("sync-chrome-cookies copied=0"),
     })
 
 
