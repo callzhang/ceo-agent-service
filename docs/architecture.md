@@ -167,7 +167,7 @@ OKR 评审的实时数据读取由业务 Skill 选择当前可用的 provider �
 `availability.status=goals_not_established` 收据；它是一种可用实现而非应用层命令契约。
 Codex 路线将服务进程配置的该命令传给 `agent_cli` 子进程，避免子进程因环境筛选回读旧 `.env` 入口。
 
-周报的实时 OKR 读取由 `CEO_OKR_LIVE_SOURCE_COMMAND` 选择。Ego Lite 来源复用操作者已登录的叮当 OKR 页面，校验指定组织、应用和套件，并按请求成员及季度读取提供方原生结果。周期、目标、评论和进展明细经完整性校验后交给现有周报分析入口。提供方来源不受 Agent 运行路由影响。
+周报的实时 OKR 读取由 `CEO_OKR_LIVE_SOURCE_COMMAND` 选择。Ego Lite 来源在操作者已打开的窗口中临时打开叮当 OKR 并复用登录态，校验指定组织、应用和套件，并按请求成员及季度读取提供方原生结果。周期、目标、评论和进展明细经完整性校验后交给现有周报分析入口。提供方来源不受 Agent 运行路由影响。
 
 即时叮当 OKR 评分与定时周报分析是两种任务。绑定 `dingtang-okr-review` 的 Consumer 可用
 `read_okr_member` 和 `read_dingtang_okr_score_detail` 取得实时目标、当前评分批次、

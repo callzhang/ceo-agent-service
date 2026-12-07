@@ -119,20 +119,21 @@ async function readMember(page) {
 
 let result;
 try {
-  const entry = (await listTaskSpaces()).find(item => item.id === config.spaceId);
-  if (!entry || !["user", "agent"].includes(entry.ownership)) throw Error("Configured Ego Lite workspace is not available");
-  const claimed = entry.ownership === "user";
-  const task = claimed ? await claimTaskSpace(entry.id) : await taskSpace(entry.id);
-  let page;
+  const {openOwnedTab} = await import(config.tabModule);
+  const {page, close} = await openOwnedTab(config.spaceId, {listTaskSpaces, claimTaskSpace, taskSpace});
   try {
-    const tabs = (await task.tabs()).filter(matchesTab);
-    if (tabs.length !== 1) throw Error("Configured Dingteam tab is not uniquely available");
-    page = tabs[0].label ? task.page(tabs[0].label) : await task.adopt(tabs[0].page);
+    await page.goto(config.entryUrl, {timeout: 40_000});
+    await page.waitForFunction(origin => location.origin !== origin ||
+      performance.getEntriesByType("resource").some(item => {
+        const url = new URL(item.name);
+        return url.origin === origin && /\/okr-runtime\.[^/]+\.js$/.test(url.pathname);
+      }), config.origin, {timeout: 15_000});
+    if (!matchesTab({url: await page.url()})) {
+      throw Error("Sign in to Dingteam OKR in the existing Ego Lite window");
+    }
     result = await readMember(page);
   } finally {
-    // The operator's existing page is kept. A service-managed workspace can
-    // remain open between member reads without starting another browser.
-    if (claimed && page) await task.finish({keep: [page.label]});
+    await close();
   }
 } catch (error) {
   result = {failure: error?.message?.slice(0, 180) || "Ego Lite read failed"};

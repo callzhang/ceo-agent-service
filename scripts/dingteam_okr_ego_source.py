@@ -18,6 +18,7 @@ if str(ROOT) not in sys.path:
 
 RECEIPT_PREFIX = "CEO_OKR_EGO_RESULT "
 READER = Path(__file__).with_name("dingteam_okr_ego_reader.mjs")
+OWNED_TAB = READER.with_name("ego_owned_tab.mjs")
 
 
 def _dingteam():
@@ -188,7 +189,8 @@ def _collect(space_id: int, user_id: str, period_label: str) -> dict:
     entry = urlsplit(browser.ENTRY_URL)
     tenant = parse_qs(entry.query)
     options = {
-        "spaceId": space_id, "userId": user_id, "period": browser.direct.normalized_period(period_label),
+        "spaceId": space_id, "userId": user_id,
+        "entryUrl": browser.ENTRY_URL, "tabModule": str(OWNED_TAB), "period": browser.direct.normalized_period(period_label),
         "origin": f"{entry.scheme}://{entry.netloc}", "pagePath": entry.path,
         "tenant": {key: tenant[key][0] for key in ("corpid", "appid", "suiteid")},
     }

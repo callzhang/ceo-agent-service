@@ -4,38 +4,20 @@ const { createInterface } = await import("node:readline");
 const channel = createConnection({path: sessionConfig.socketPath});
 const frames = createInterface({input: channel, crlfDelay: Infinity});
 
-let task;
+const {openOwnedTab} = await import(sessionConfig.tabModule);
+const sdk = {listTaskSpaces, claimTaskSpace, taskSpace};
+let owned;
 let page;
-let keep;
 async function open() {
-  const entry = (await listTaskSpaces()).find(({id}) => id === sessionConfig.spaceId);
-  if (!entry || !["user", "agent"].includes(entry.ownership)) {
-    throw Error("The configured Ego Lite workspace is unavailable");
-  }
-  const claimed = entry.ownership === "user";
-  task = claimed ? await claimTaskSpace(entry.id) : await taskSpace(entry.id);
-  if (claimed) {
-    keep = [];
-    for (const tab of await task.tabs()) {
-      const retained = tab.label ? task.page(tab.label) : await task.adopt(tab.page);
-      keep.push(retained.label);
-    }
-  }
-  page = await task.newPage();
+  owned = await openOwnedTab(sessionConfig.spaceId, sdk);
+  page = owned.page;
   await page.cdp("Emulation.setLocaleOverride", {locale: "zh-CN"});
 }
 
 async function close() {
-  try {
-    if (page) await page.close();
-  } finally {
-    page = undefined;
-    if (keep) {
-      const labels = keep;
-      keep = undefined;
-      await task.finish({keep: labels});
-    }
-  }
+  const tab = owned;
+  owned = undefined;
+  if (tab) await tab.close();
 }
 
 const frameSessions = new Map();

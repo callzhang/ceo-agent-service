@@ -2,6 +2,7 @@
 const { createConnection } = await import("node:net");
 const { createInterface } = await import("node:readline");
 const { installEgoUnsubscribeGuard } = await import(sessionConfig.guardModule);
+const {openOwnedTab} = await import(sessionConfig.tabModule);
 const channel = createConnection({ path: sessionConfig.socketPath });
 const frames = createInterface({ input: channel, crlfDelay: Infinity });
 const methods = new Set([
@@ -10,26 +11,12 @@ const methods = new Set([
   "Input.dispatchMouseEvent", "Input.dispatchKeyEvent", "Input.insertText",
 ]);
 
-let task;
-let page;
+let owned;
 let guard;
-let keptPages;
 async function execute(request) {
-  if (request.op === "open" && !task) {
-    const space = (await listTaskSpaces()).find(({ id }) => id === sessionConfig.spaceId);
-    if (!space || !["agent", "user"].includes(space.ownership)) {
-      throw new Error("The configured Ego Lite space is unavailable");
-    }
-    task = space.ownership === "user" ? await claimTaskSpace(space.id) : await taskSpace(space.id);
-    keptPages = space.ownership === "user" ? [] : undefined;
-    if (keptPages) {
-      for (const tab of await task.tabs()) {
-        const retained = tab.label ? task.page(tab.label) : await task.adopt(tab.page);
-        keptPages.push(retained.label);
-      }
-    }
-    page = await task.newPage();
-    guard = await installEgoUnsubscribeGuard(page, request.entry);
+  if (request.op === "open" && !owned) {
+    owned = await openOwnedTab(sessionConfig.spaceId, {listTaskSpaces, claimTaskSpace, taskSpace});
+    guard = await installEgoUnsubscribeGuard(owned.page, request.entry);
     return;
   }
   guard?.assertActive();
@@ -39,15 +26,22 @@ async function execute(request) {
     return;
   }
   if (guard && request.op === "cdp" && methods.has(request.method)) {
-    return await page.cdp(request.method, request.parameters);
+    return await owned.page.cdp(request.method, request.parameters);
   }
   throw new Error("Unsupported operation in the Ego Lite email page");
 }
 
 async function releasePage() {
-  if (guard) await guard.close();
-  else if (page) await page.close();
-  if (keptPages) await task.finish({ keep: keptPages });
+  const tab = owned;
+  owned = undefined;
+  // The existing guard owns shutdown for a page it has started.
+  const activeGuard = guard;
+  guard = undefined;
+  try {
+    if (activeGuard) await activeGuard.close();
+  } finally {
+    if (tab) await tab.close({pageClosed: Boolean(activeGuard)});
+  }
 }
 
 try {
@@ -56,9 +50,6 @@ try {
     try {
       if (request.op === "close") {
         await releasePage();
-        page = undefined;
-        guard = undefined;
-        keptPages = undefined;
         channel.end('{"ok":true}\n');
         break;
       }

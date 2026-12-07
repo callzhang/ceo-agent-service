@@ -1122,7 +1122,7 @@ Reply Task。它独立于同步业务 worker，因此即使该 worker 卡在单�
 - OKR 无头来源启动使用进程锁；并发调用者取得锁后必须再次读取共享缓存，复用前一个调用刚刷新的认证信息，不能重复启动浏览器或把正常刷新误报为锁超时。锁等待上限为 130 秒，worker 运行上限为 220 秒，调用方上限为 240 秒；worker 超时后会先终止并回收自己的 Chromium 进程组。认证刷新通过 `app.service_browser.launch_service_browser` 复用现有 OKR 专用会话，不覆盖其 Cookie 或附属文件；Ego Lite、无头、钥匙串启动参数和既有本机 SSO 保持一致，不启动或清理独立的 bundled Chromium 子进程。其他调用默认仍使用每日 Chrome cookie 副本。本机 SSO 的登录按钮、账号头像和组织选项仅从当前 `.app-page.app-page-curr` 选择；Account 页通过容器外共享 `tablist` 的未选标签进入扫码页，等待 `.app-qr-login-page` 后继续，已在扫码页不反向切换。共享标签依据原生页面状态和 `aria-selected` 定位，不依赖本地化文案或固定索引。旧步骤 DOM 不参与选择。选账号后先等待当前页出现组织选择，仅选择配置的组织；仍停在登录确认页且组织选择没有出现时，才调用原生桌面确认。整次运行上限、账号、目标组织和凭据验证保持不变。
 - OKR 共用 Skill source 模块使用 HTTPX 原生连接池复用业务 API 连接；每次请求仍显式绑定同一调用者的 headers/body，保留原无 Cookie processor 行为（含重定向）。周期、目标列表、每目标评论、每 KR 明细和进度均完整串行读取，不缓存业务数据；单阶段 30 秒、传输失败最多 3 次及 1.5/3 秒等待、worker 总计 220 秒均不变。包装器按 HTTPX 原生异常继续区分 HTTP 401 shared、其他 HTTP 状态 member、传输失败 member 与无效响应 member；不以库异常类型变化抹掉原诊断分类。服务依赖已含 httpx，共用 Skill 入口也声明相同安装要求。
 - 叮当 OKR 的交互登录与旧无头来源使用同一专用配置目录和Ego Lite，均禁用 Playwright 注入的 mock keychain 与 basic password store 参数。Ego Lite 关闭后，两个入口能读取此配置目录以真实凭据存储保存的会话。
-- CEO 服务可以将 `CEO_OKR_LIVE_SOURCE_COMMAND` 配置为 `python scripts/dingteam_okr_ego_source.py --space-id <id> --user-id {user_id} --period-label {period_label}`，使用指定 Ego Lite 工作区内唯一且已经登录的同组织、同应用和套件 OKR 页面。它调用该页面自身的个人周期、目标、评论、关键结果明细和进展接口，校验原生响应、请求身份、完整分页和关键结果归属。浏览器仍持有认证，命令不取出 Cookie、令牌或请求头，不创建浏览器配置或打开新页。没有唯一可用的已登录页或提供方响应不完整时，原任务收到明确的共享来源失败，不能回退到旧业务数据。
+- CEO 服务可以将 `CEO_OKR_LIVE_SOURCE_COMMAND` 配置为 `python scripts/dingteam_okr_ego_source.py --space-id <id> --user-id {user_id} --period-label {period_label}`，在指定的现有 Ego Lite 窗口中打开临时标签，复用该窗口的登录态并读取同组织、同应用和套件的 OKR 页面。它调用该页面自身的个人周期、目标、评论、关键结果明细和进展接口，校验原生响应、请求身份、完整分页和关键结果归属。浏览器仍持有认证，命令不取出 Cookie、令牌或请求头，任务结束后关闭自己的标签。认证不可用或提供方响应不完整时，原任务收到明确的共享来源失败，不能回退到旧业务数据。
 - OKR 无头来源在请求业务 API 前校验新捕获认证的有效期。专用浏览器会话过期时返回明确的 `okr_headless_session_expired` 服务错误，不得继续请求并把认证失败误报为周期不存在。
 - 个人季度不存在由共享 source 的 `MissingOkrPeriod` 类型表示：只有 provider 整数 code 0、完整且结构有效的个人季度列表及有效季度身份才能产生该结果。服务命令须指向 `scripts/dingteam_okr_headless_source.py`；旧 Skill 浏览器读取入口虽能读取已有目标，却未输出个人季度缺席收据。Codex 子进程保留服务进程的 `CEO_OKR_LIVE_SOURCE_COMMAND`，使 `agent_cli` 不会回读旧 `.env` 命令。headless wrapper 输出绑定请求 userId/periodLabel 的 `availability.status=goals_not_established`、UTC 采集时间、providerCode 0、periodsComplete true 和真实季度列表，不伪造 `processed` 空数组。认证准备、HTTP 401 和未分类共同来源失败保持 shared 技术失败；可明确归属单次成员读取的 HTTP 或格式失败使用 member 范围。错误按结构化 scope/code/detail 回到 source adapter 并抛出 `OkrLiveSourceError`，不靠错误文字猜缺目标或只用失败人数判断共享认证。依赖 wrapper 部署前必须核验本机共享 SDK 类型与打包 source 合同一致；保留共享目录无关改动。
 - 过期的单人周 OKR 分析如果已经被同一管理者更晚周期的成功分析覆盖，启动恢复将旧作业置为 `completed`，记录 `superseded_by_later_completed_week` 并清除租约。它不再显示为当前 `running`；若相同自然键缺少缓存，正式分析流程仍会重新领取。
@@ -1263,7 +1263,7 @@ DWS 读到详情后将条目记为可读。钉钉未提供可申请对象的记�
 
 ## 本机浏览器会话
 
-听记权限申请和钉盘预览在 `CEO_SERVICE_EGO_SPACE_ID` 指定的现有 Ego Lite 工作区运行。该值缺省时复用 `CEO_EMAIL_EGO_SPACE_ID`。服务每次只创建和关闭自己的标签，复用浏览器保存的登录态。原每日同步 Chrome 登录态的内置任务已退役，已有运行保留在历史记录中。通知优先复用 Ego Lite 中已经打开的控制台标签，其余通知链接通过 macOS 默认浏览器打开。
+听记权限申请和钉盘预览在 `CEO_SERVICE_EGO_SPACE_ID` 指定的现有 Ego Lite 工作区运行。该值缺省时复用 `CEO_EMAIL_EGO_SPACE_ID`。服务每次只创建和关闭自己的标签，复用浏览器保存的登录态，操作者标签保留在原来的窗口中并且不占用服务受控标签的限额。原每日同步 Chrome 登录态的内置任务已退役，已有运行保留在历史记录中。通知优先复用 Ego Lite 中已经打开的控制台标签，其余通知链接通过 macOS 默认浏览器打开。
 
 每天 `19:30`（`Asia/Shanghai`）运行的“申请读不到的钉钉 AI 听记”从听记管理后台发现条目，在听记页面提交申请并读回送达。对方批准后，`20:00` 的归档任务读取内容。服务以 `zh-CN` 加载管理页，钉钉显示组织选择时仍选取列表第一个组织。登录失效时在现有 Ego Lite 应用中重新登录。登录页加载超时或组织跳转失败继续保留失败记录，收到完整扫描结果后才恢复。申请去重和运行摘要沿用原有回执。
 

@@ -47,6 +47,7 @@ class EgoSession:
                     "socketPath": str(self.endpoint),
                     "spaceId": self.space_id,
                     "guardModule": str(_SCRIPTS / "ego_unsubscribe_guard.mjs"),
+                    "tabModule": str(_SCRIPTS / "ego_owned_tab.mjs"),
                 })
                 runner = (_SCRIPTS / self.runner_name).read_text()
                 process = subprocess.Popen(

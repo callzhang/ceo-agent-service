@@ -56,6 +56,8 @@ reverts committed work they did not author.
 
 ## Current claims
 
+| codex-ego-existing-window | Ego tab ownership, OKR source, focused browser tests and runtime docs | Reuse the open default window after prior configured workspace closed | 2026-12-07 |
+
 
 
 
