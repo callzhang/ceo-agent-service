@@ -3027,6 +3027,9 @@ def _reply_attempt_queue_snapshot(db: sqlite3.Connection) -> dict[str, object]:
             select channel, conversation_id, trigger_message_id
             from ({REPLY_ATTEMPT_COMMON_SQL})
             group by channel, conversation_id, trigger_message_id
+        ), sent_trigger_keys as materialized (
+            select distinct conversation_id, trigger_message_id
+            from ({SENT_REPLY_SQL})
         ), current as materialized (
             select
                 a.id,
@@ -3081,7 +3084,7 @@ def _reply_attempt_queue_snapshot(db: sqlite3.Connection) -> dict[str, object]:
                           and lower(t.status) in ('done', 'skipped')
                         )
                         or exists (
-                            select 1 from ({SENT_REPLY_SQL}) sr
+                            select 1 from sent_trigger_keys sr
                             where sr.conversation_id=a.conversation_id
                               and sr.trigger_message_id=a.trigger_message_id
                         )

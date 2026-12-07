@@ -559,7 +559,7 @@ Attempt 详情的每条 runtime 记录分别提供 `status`（运行时调用状
 Session 可用性测试同样按真实 `AgentRun` 提供业务 `status`；缺失 transcript
 只影响 `session_available`，不改变业务运行状态或运行时调用状态。
 Workers 的当前 attempt 队列统计会排除 `agent_run_id` 指向旧 execution generation
-的记录，即使同一业务对象更新了 trigger message；旧 attempt 仍可在历史详情中查看。
+的记录，即使同一业务对象更新了 trigger message；旧 attempt 仍可在历史详情中查看。 同一队列查询将已有送达回执的会话和触发消息身份提取一次并去重，再按原身份核对当前失败记录，避免逐条重复扫描回执。
 
 对进入 Consumer/Audit 的 task，当前投影结合当前 execution_generation 的候选、审核、人工选择、System execution 和真实回执。模型 run 完成或 Audit approve 不等于动作成功。System 已开始的精确动作在同一 candidate/review/generation/selection 下恢复；确认成功的持久化回执可完成执行投影，不要求为取得回执重新运行模型。已经开始的精确动作，其结果（verified／confirmed_no_effect／uncertain／failed）在 Task 的 execution_generation 已轮换之后仍然记录到该动作的原 Attempt，规则与供应商回执一致；轮换不会让已对外执行的动作停在未确认状态。DWS 消息写入 dry-run 返回结构化 `reason=invalid_request` 且 `stage=tool_validation` 时，请求在派发前已被拒绝，记录为 `confirmed_no_effect` 和明确输入失败；其他执行后或结果不明的 provider 异常仍按原规则保留为 `uncertain`。无法确认的外部结果保持 uncertain，不取得再次发送资格。自动技术重试在同一 generation/revision 追加 turn；明确的人工 rerun 或来源补充通过正式入口创建新 generation；旧 run、attempt、session、runtime event 和回执保留为历史事实。真实 pending/processing 仍显示等待/执行中，旧 generation 的失败不覆盖当前进展。
 

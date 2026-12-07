@@ -444,7 +444,7 @@ OA 手动重评可在同一 `reply_task` 内轮换执行代并保留原 Attempt 
 3. 重试、反馈和服务恢复只追加 `agent_run`，不得创建第二个业务 attempt。
 4. 只有稳定动作身份对应的 provider 成功结果可以阻止重放；应用层不根据命令、工具、Skill、
    read-only 分类、receipt 格式或所谓“未知效果”推断业务是否完成。
-5. Attention、Workers 和质量门只统计 current projection；History 展示旧 task、旧 run 和失败状态，原始过程按需从可用的原生来源读取。
+5. Attention、Workers 和质量门只统计 current projection；History 展示旧 task、旧 run 和失败状态，原始过程按需从可用的原生来源读取。 Status 和 Workers 读取当前 Attempt 队列时，每次查询从原生送达回执提取一次会话和触发消息身份，供当前失败记录核对后续已送达结果。
 
 质量门的「反馈没有结案」（`feedback_events / unresolved`，Derek 2026-10-24 批准）：没结案的反馈算错误，
 但同时满足下列全部条件的手动反馈改为提示 `acted_unresolved`，不再让 Status 变 degraded——
