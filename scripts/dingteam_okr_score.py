@@ -242,7 +242,8 @@ def _read_score_evidence(page, request: dict) -> dict:
 
 
 def _open_authenticated_okr(page, timeout_seconds: float) -> None:
-    page.goto(headless.browser.ENTRY_URL, timeout=60_000)
+    if page.open_dingteam(headless.browser.ENTRY_URL) == "login_required":
+        raise RuntimeError("Continue Dingteam OKR sign-in in the existing Ego Lite window")
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:
         if page.url.startswith("https://dingokr.dingteam.com/"):

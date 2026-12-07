@@ -190,7 +190,8 @@ def _collect(space_id: int, user_id: str, period_label: str) -> dict:
     tenant = parse_qs(entry.query)
     options = {
         "spaceId": space_id, "userId": user_id,
-        "entryUrl": browser.ENTRY_URL, "tabModule": str(OWNED_TAB), "period": browser.direct.normalized_period(period_label),
+        "entryUrl": browser.ENTRY_URL, "tabModule": str(OWNED_TAB),
+        "loginModule": str(READER.with_name("dingteam_okr_login.mjs")), "period": browser.direct.normalized_period(period_label),
         "origin": f"{entry.scheme}://{entry.netloc}", "pagePath": entry.path,
         "tenant": {key: tenant[key][0] for key in ("corpid", "appid", "suiteid")},
     }

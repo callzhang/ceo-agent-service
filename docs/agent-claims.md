@@ -56,6 +56,8 @@ reverts committed work they did not author.
 
 ## Current claims
 
+| codex-okr-login-tab | Ego Lite OKR login, tab ownership helper, browser gateway, tests and corresponding docs | Reuse one-click DingTalk SSO and retain the login tab for manual continuation | 2026-12-07 |
+
 
 
 

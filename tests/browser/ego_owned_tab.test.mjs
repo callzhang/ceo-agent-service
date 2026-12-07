@@ -31,3 +31,16 @@ test("a failed tab allocation releases the already-open window claim", async () 
   }), /tab unavailable/);
   assert.deepEqual(calls, [{keep: []}]);
 });
+
+test("releases the window while leaving the selected login tab open", async () => {
+  const page = {label: "login", close: () => assert.fail("login must stay open")};
+  const task = {
+    newPage: async () => page,
+    finish: async options => assert.deepEqual(options, {keep: ["login"]}),
+  };
+  const owned = await openOwnedTab(5, {
+    listTaskSpaces: async () => [{id: 5, ownership: "user"}],
+    claimTaskSpace: async () => task,
+  });
+  await owned.close({keepPage: true});
+});

@@ -39,10 +39,13 @@ class EgoServicePage(EgoSession):
     max_reply_bytes = 32 * 1024 * 1024
 
     def __init__(self):
-        super().__init__(space_id=service_ego_space(), timeout=70)
+        super().__init__(space_id=service_ego_space(), timeout=90)
 
     def goto(self, url, *, wait_until="domcontentloaded", timeout=45_000):
         self._call("goto", url=url, timeout=timeout)
+
+    def open_dingteam(self, url):
+        return self._call("openDingteam", url=url)
 
     @property
     def url(self):

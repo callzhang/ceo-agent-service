@@ -8,16 +8,16 @@ export async function openOwnedTab(spaceId, {listTaskSpaces, claimTaskSpace, tas
   const claimed = entry.ownership === "user";
   const task = claimed ? await claimTaskSpace(entry.id) : await taskSpace(entry.id);
   let page;
-  async function close({pageClosed = false} = {}) {
+  async function close({pageClosed = false, keepPage = false} = {}) {
     try {
-      if (page && !pageClosed) await page.close();
+      if (page && !pageClosed && !keepPage) await page.close();
     } finally {
-      if (claimed) await task.finish({keep: []});
+      if (claimed) await task.finish({keep: keepPage ? [page.label] : []});
     }
   }
   try {
     page = await task.newPage();
-    return {page, close};
+    return {page, close, otherTabs: async () => (await task.tabs()).filter(tab => tab.label !== page.label)};
   } catch (error) {
     await close();
     throw error;

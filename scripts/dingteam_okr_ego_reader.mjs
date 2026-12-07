@@ -120,20 +120,21 @@ async function readMember(page) {
 let result;
 try {
   const {openOwnedTab} = await import(config.tabModule);
-  const {page, close} = await openOwnedTab(config.spaceId, {listTaskSpaces, claimTaskSpace, taskSpace});
+  const {openDingteam, keepDingteamLogin} = await import(config.loginModule);
+  const tab = await openOwnedTab(config.spaceId, {listTaskSpaces, claimTaskSpace, taskSpace});
+  const {page} = tab;
+  let keepPage = false;
   try {
-    await page.goto(config.entryUrl, {timeout: 40_000});
-    await page.waitForFunction(origin => location.origin !== origin ||
-      performance.getEntriesByType("resource").some(item => {
-        const url = new URL(item.name);
-        return url.origin === origin && /\/okr-runtime\.[^/]+\.js$/.test(url.pathname);
-      }), config.origin, {timeout: 15_000});
+    if (await openDingteam(page, config.entryUrl) === "login_required") {
+      keepPage = await keepDingteamLogin(tab);
+      throw Error("Continue Dingteam OKR sign-in in the existing Ego Lite window");
+    }
     if (!matchesTab({url: await page.url()})) {
-      throw Error("Sign in to Dingteam OKR in the existing Ego Lite window");
+      throw Error("Dingteam did not return to the configured OKR page");
     }
     result = await readMember(page);
   } finally {
-    await close();
+    await tab.close({keepPage});
   }
 } catch (error) {
   result = {failure: error?.message?.slice(0, 180) || "Ego Lite read failed"};

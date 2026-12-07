@@ -7,6 +7,7 @@ const frames = createInterface({input: channel, crlfDelay: Infinity});
 const {openOwnedTab} = await import(sessionConfig.tabModule);
 const sdk = {listTaskSpaces, claimTaskSpace, taskSpace};
 let owned;
+let keepPage = false;
 let page;
 async function open() {
   owned = await openOwnedTab(sessionConfig.spaceId, sdk);
@@ -17,7 +18,7 @@ async function open() {
 async function close() {
   const tab = owned;
   owned = undefined;
-  if (tab) await tab.close();
+  if (tab) await tab.close({keepPage});
 }
 
 const frameSessions = new Map();
@@ -94,6 +95,12 @@ async function capturePreview({nodeId, frameId, frameOwner}) {
 async function dispatch(request) {
   switch (request.op) {
     case "open": return open();
+    case "openDingteam": {
+      const {openDingteam, keepDingteamLogin} = await import(sessionConfig.dingteamLoginModule);
+      const status = await openDingteam(page, request.url);
+      if (status === "login_required") keepPage = await keepDingteamLogin(owned);
+      return status;
+    }
     case "goto": return page.goto(request.url, {timeout: request.timeout, waitUntil: "domcontentloaded"});
     case "url": return page.url();
     case "title": return page.title();
