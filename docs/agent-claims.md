@@ -56,6 +56,8 @@ reverts committed work they did not author.
 
 ## Current claims
 
+| codex-existing-ego-browser | browser session wrapper, minutes, Drive, OKR launcher, focused tests and runtime docs | Reuse the already-open Ego Lite and retire separate login windows | 2026-12-06 |
+
 
 
 

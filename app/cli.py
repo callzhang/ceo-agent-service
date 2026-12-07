@@ -2399,9 +2399,8 @@ def request_minutes_access_command(
 
     Deterministic throughout: the console says which minutes exist, the read
     API says which of them we may not read, and a request counts only when the
-    minute's page reads it back. The command uses the dedicated Minutes Ego Lite
-    profile with its own DingTalk session. An expired session opens that same
-    profile visibly for sign-in and fails the command.
+    minute's page reads it back. The command reuses the DingTalk session in
+    the existing Ego Lite application. An expired session fails the command.
     """
     from app.minutes_access import request_minutes_access
     from app.minutes_console_browser import signed_in_console

@@ -3,7 +3,11 @@ import os
 from app.email_ego_session import EgoEmailSession
 
 
-def test_child_session_keeps_the_private_entry_out_of_process_arguments(tmp_path):
+def test_child_session_keeps_the_private_entry_out_of_process_arguments(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "app.email_ego_session.ego_workspace_lock",
+        lambda _space_id: (tmp_path / "workspace.lock").open("a"),
+    )
     runner = tmp_path / "simulate-ego"
     runner.write_text(r"""#!/usr/bin/env python3
 import json, re, socket, sys

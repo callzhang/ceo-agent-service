@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 from pathlib import Path
 import shutil
@@ -221,7 +222,10 @@ def main() -> int:
     dingteam = _dingteam()
     try:
         # The same tab and DevTools event queue serve every member.
-        with dingteam._headless_browser_lock():
+        from app.email_ego_session import ego_workspace_lock
+
+        with ego_workspace_lock(args.space_id) as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
             raw = _collect(args.space_id, args.user_id, args.period_label)
         result = assemble_live_okr(raw, user_id=args.user_id, period_label=args.period_label)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, KeyError) as error:

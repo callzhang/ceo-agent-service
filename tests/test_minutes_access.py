@@ -279,12 +279,17 @@ class FakePage:
         locator.first = locator
         return locator
 
+    def click(self, selector, timeout=0):
+        prefix, suffix = "css=", " >> nth=0"
+        assert selector.startswith(prefix) and selector.endswith(suffix)
+        self.locator(selector[len(prefix):-len(suffix)]).first.click(timeout=timeout)
+
     def wait_for_url(self, pattern, timeout=0):
         return None
 
 
 def test_the_console_chooses_the_first_organisation_the_picker_lists() -> None:
-    """Chrome's cookie copy signs Derek in as far as the organisation picker.
+    """The existing DingTalk session can land on the organisation picker.
 
     He administers several organisations; the pass takes the first one listed
     instead of looking for a company name that may be renamed or listed
@@ -309,8 +314,7 @@ def test_the_console_chooses_the_first_organisation_the_picker_lists() -> None:
 def test_a_cookie_copy_without_a_dingtalk_login_fails_the_pass() -> None:
     """Otherwise the pass reads a signed-out console as "no minutes exist".
 
-    The remedy is not a sign-in here: the browser carries a copy of Derek's own
-    Chrome cookies, so the login has to come back in Chrome.
+    The operator restores the login in the existing Ego Lite application.
     """
     import app.minutes_console_browser as browser
 

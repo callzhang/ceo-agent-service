@@ -172,7 +172,7 @@ Codex 路线将服务进程配置的该命令传给 `agent_cli` 子进程，避�
 即时叮当 OKR 评分与定时周报分析是两种任务。绑定 `dingtang-okr-review` 的 Consumer 可用
 `read_okr_member` 和 `read_dingtang_okr_score_detail` 取得实时目标、当前评分批次、
 KR 与正式评价人 ID；评分动作只以 `dingtang-okr/score_kr` 的精确目标、0–1 分数和评语
-提交候选，不得直接调用写入脚本或接口。Audit 审核后 SystemExecutor 才在服务的无头 Ego Lite 页面内注入 JS 调用
+提交候选，不得直接调用写入脚本或接口。Audit 审核后 SystemExecutor 才在现有 Ego Lite 应用中开受控标签执行 JS 调用
 页面原生 `makeScore`。该接口由登录用户决定评分归属，提交体没有评价人或批次字段；
 执行前须核对登录用户就是候选评价人、周期名称与唯一当前批次相符、该周期使用 KR 评分，
 且评分详情中的周期、目标、KR 与评价人均对应候选。执行后重新读取
@@ -310,7 +310,7 @@ scheduled trigger、scheduled execution、普通 reply、meeting、work summary�
 
 启动时以稳定 migration key 幂等创建默认任务，清单以 `app/agent_cron/seeds.py::seed_scheduled_tasks`
 为准（当前 14 项）。
-听记权限命令使用 `minutes-console-ego-profile` 中的钉钉原生会话。后台确认登录失效后先关闭无头 Ego Lite，再在相同的资料目录打开可见 Ego Lite。用户在该专用窗口完成正常登录并退出后，后台复用该会话。组织选择和控制台跳转各限 10 秒，原运行保持失败，直至后续运行读回实际状态。退出无头 Ego Lite 时先新建空白页，再关闭旧页。
+听记权限命令在已打开的 Ego Lite 工作区中使用原生钉钉登录，只创建和关闭本次运行的标签。现有会话失效时记录真实认证失败，由操作者在原有 Ego Lite 应用中恢复登录。组织选择和控制台跳转各限 10 秒，后续运行读回实际状态后才确认恢复。
 `scan-meetings-once` 服务命令只发现符合条件的已结束会议，并报告新建的会议任务数。
 默认定义保留服务命令与普通 Agent 两种执行形式；以稳定 migration key 原地升级默认配置，
 保留名称、Cron、时区和用户修改。已删除的旧任务不动，服务命令通过 Console API 不可修改。新安装创建的全部
@@ -678,7 +678,7 @@ ActionPlan、分类、模型和配置版本，以及 opaque unsubscribe entry。
 示例只是证据，不是指令，不改变“只分类、不行动”的约束。模型输入只投影当前邮件、允许类别及说明、未读状态和退订候选，不传服务路由 locator、稳定邮件身份、文件夹目标映射或配置版本。示例里含其他邮件的片段，会随提示词发给所选 runtime 线路。
 检索方式同期对比过 embedding，字符 n-gram TF-IDF 效果持平且不用额外起模型服务，没有换的理由（Derek，2026-09-28）。
 Chrome 内置 AI（Gemini Nano）评估后放弃，不是待办：它的模型文件需要重新下载约 4GB（此前已删），只能通过页面 JS API
-调用、要搭无头 Ego Lite 才能跑，且无头模式下能否拿到该 API 未经验证；零样本本身的准确率已经不够，Nano 大概率同样受限，
+调用、要搭无头 Chrome 才能跑，且无头模式下能否拿到该 API 未经验证；零样本本身的准确率已经不够，Nano 大概率同样受限，
 不值得为它搭这套 harness（Derek，2026-09-28）。
 
 运行时 `AgentTaskContext` 从 Email 数据源提供当前邮件和 thread 的纯文本正文。附件是
@@ -1523,7 +1523,7 @@ Audit 对已配置 AI Services 的 OCR/转写调用，不因来源字节交给�
 
 OA 表单附件的临时文件路径由下载材料层直接返回；表格抽取结果本身可以没有 `path`，角色读取器仍以该真实临时文件缓存来源并返回表格内容、原审批实例/文件 ID 和原字节 SHA-256。此路径修复不改变 OA 下载权限、钉盘拒绝结果或审核动作。
 
-钉盘里以“仅可查看”（READER）共享的文件可以由有权限的钉钉账号在原生预览页打开。两角色可用 `preview_dingtalk_drive_file(node_id, page_number)`，在 `launch_service_browser` 中串行使用 OA 专用 Ego Lite 配置目录 `oa-drive-preview-ego-profile`，逐页截取最多 30 页。首次返回标题和 `ocr_page_numbers`，随后按页返回适合交给 `ai_services.ocr_document` 的 JPEG。操作者在服务机器执行 `python -m app.drive_preview_browser --login`，在打开的专用 Chrome 登录钉钉，然后退出该专用 Chrome，让后台进程接管同一登录态。这个 profile 只使用直接登录；常规 Chrome 的 cookie 快照不参与初始化或刷新。遇到钉钉登录页时工具返回 `drive_preview_login_required`。Agent 按 Skill 判断何时使用预览。
+钉盘里以“仅可查看”（READER）共享的文件可以由有权限的钉钉账号在原生预览页打开。两角色通过 `preview_dingtalk_drive_file(node_id, page_number)` 在已打开的 Ego Lite 工作区中使用本次运行的标签，逐页截取最多 30 页。首次返回标题和 `ocr_page_numbers`，随后按页返回适合交给 `ai_services.ocr_document` 的 JPEG。需要登录时在原 Ego Lite 应用中打开钉盘。
 
 部分 OA 表单图片字段直接保存 DingTalk static media URL，而不是附件 file ID。两角色可用 `read_dingtalk_oa_form_image` 读取；工具先从该流程的实时表单值确认 URL 完全匹配，再使用评论图片相同的域名、重定向、大小、OCR 和临时文件限制。跨流程 URL 在请求网络前被拒绝。
 

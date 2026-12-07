@@ -15,6 +15,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dingteam_okr_headless_source as headless  # noqa: E402
+from app.service_browser import EgoServicePage  # noqa: E402
 
 
 class PageOperationError(RuntimeError):
@@ -178,87 +179,105 @@ def _page_script(request: dict, result_attribute: str) -> str:
     )
 
 
-def _read_score_evidence(request: dict) -> dict:
+_SCORE_SPACE_HEADERS = r"""
+() => {
+  const scorePaths = new Set([
+    '/data/okr/objective/getScoreDetail', '/data/okr/objective/makeScore'
+  ]);
+  const needsScoreSpace = input => {
+    const url = new URL(input, location.href);
+    return url.origin === location.origin && scorePaths.has(url.pathname);
+  };
+  const nativeFetch = window.fetch.bind(window);
+  window.fetch = (input, init) => {
+    if (!needsScoreSpace(input instanceof Request ? input.url : input)) return nativeFetch(input, init);
+    const request = new Request(input, init);
+    request.headers.set('x-space-id', '');
+    return nativeFetch(request);
+  };
+  const xhr = XMLHttpRequest.prototype;
+  const original = {open: xhr.open, set: xhr.setRequestHeader, send: xhr.send};
+  const scoreRequests = new WeakMap();
+  xhr.open = function (method, url, ...args) {
+    scoreRequests.set(this, needsScoreSpace(url));
+    return original.open.call(this, method, url, ...args);
+  };
+  xhr.setRequestHeader = function (name, value) {
+    if (scoreRequests.get(this) && name.toLowerCase() === 'x-space-id') return;
+    return original.set.call(this, name, value);
+  };
+  xhr.send = function (...args) {
+    if (scoreRequests.get(this)) original.set.call(this, 'x-space-id', '');
+    return original.send.apply(this, args);
+  };
+  return true;
+}
+"""
+
+
+def _read_score_evidence(page, request: dict) -> dict:
     from app.dingtang_okr_action import _read_current_score_evidence
 
     period_id = _required(request, "period_id")
     objective_id = _required(request, "objective_id")
-    headers = headless._get_headless_headers()
-    direct = headless.browser.direct
 
     def read(path: str, body: dict) -> object:
-        read_headers = headers
-        if path == "objective/getScoreDetail":
-            read_headers = {**headers, "x-space-id": ""}
-        payload = direct._post("/data/okr/" + path, body, read_headers)
-        if not isinstance(payload, dict) or type(payload.get("code")) is not int or payload["code"] != 0:
-            raise ValueError(f"Dingteam OKR read was not accepted at {path}")
-        return direct._unwrap(payload)
+        return page.evaluate("""async ({path, body}) => {
+          let requireModule;
+          window.webpackChunkallinone.push([
+            ['__ceo_okr_evidence_' + Date.now()], {}, loader => { requireModule = loader; }
+          ]);
+          if (path === 'auth/userAuth') return {userId: requireModule(86036).A.userId};
+          const api = requireModule(1872).A;
+          const readers = {
+            'person/period/list': () => api.person.period.list(body),
+            'objective/getObjectiveScoreBatch': () => api.objective.getObjectiveScoreBatch(body),
+            'objective/findScoreInfos': () => api.objective.findScoreInfos(body),
+            'objective/getScoreDetail': () => api.objective.getScoreDetail(body)
+          };
+          return readers[path]();
+        }""", {"path": path, "body": body})
 
     return _read_current_score_evidence(period_id, objective_id, read)
 
 
+def _open_authenticated_okr(page, timeout_seconds: float) -> None:
+    page.goto(headless.browser.ENTRY_URL, timeout=60_000)
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        if page.url.startswith("https://dingokr.dingteam.com/"):
+            ready = page.evaluate("""() => {
+              let requireModule;
+              window.webpackChunkallinone?.push([
+                ['__ceo_okr_ready_' + Date.now()], {}, loader => { requireModule = loader; }
+              ]);
+              return !!requireModule?.(86036)?.A?.userId;
+            }""")
+            if ready:
+                page.evaluate(_SCORE_SPACE_HEADERS)
+                return
+        elif page.url.startswith("https://login.dingtalk.com/"):
+            break
+        page.wait_for_timeout(800)
+    raise RuntimeError("Sign in to Dingteam OKR in the existing Ego Lite application")
+
+
 def run_request(request: dict, *, timeout_seconds: float = 45) -> dict:
-    if request.get("operation") == "read_score_evidence":
-        return _read_score_evidence(request)
+    read_evidence = request.get("operation") == "read_score_evidence"
     result_attribute = f"data-codex-dingteam-okr-score-{uuid.uuid4().hex}"
-    page_script = _page_script(request, result_attribute)
+    page_script = None if read_evidence else _page_script(request, result_attribute)
     write_started = False
     try:
-        with headless._headless_browser_lock():
-            with headless.sync_playwright() as playwright:
-                with headless._service_browser(playwright) as context:
-                    page = context.new_page()
-                    page.set_default_timeout(timeout_seconds * 1000)
-                    page.goto(
-                        headless.browser.ENTRY_URL,
-                        wait_until="domcontentloaded",
-                        timeout=60000,
-                    )
-                    page.wait_for_timeout(2500)
-                    attempted = headless._maybe_attempt_local_dingtalk_sso(
-                        page, attempted=False
-                    )
-                    deadline = time.monotonic() + headless.HEADLESS_REFRESH_SECONDS
-                    while time.monotonic() < deadline:
-                        page.wait_for_timeout(800)
-                        attempted = headless._maybe_attempt_local_dingtalk_sso(
-                            page, attempted=attempted
-                        )
-                        if page.url.startswith("https://dingokr.dingteam.com/"):
-                            try:
-                                ready = page.evaluate("""() => {
-                                  let requireModule;
-                                  window.webpackChunkallinone?.push([
-                                    ['__ceo_okr_ready_' + Date.now()], {},
-                                    function(require) { requireModule = require; }
-                                  ]);
-                                  return !!requireModule?.(86036)?.A?.userId;
-                                }""")
-                            except Exception as exc:
-                                if "execution context was destroyed" not in str(exc).lower():
-                                    raise
-                                ready = False
-                            if ready:
-                                break
-                    else:
-                        raise RuntimeError("Dingteam OKR page is not authenticated")
-                    def use_score_space(route):
-                        headers = dict(route.request.headers)
-                        headers["x-space-id"] = ""
-                        route.continue_(headers=headers)
-
-                    for operation in ("getScoreDetail", "makeScore"):
-                        page.route(
-                            f"https://dingokr.dingteam.com/data/okr/objective/{operation}",
-                            use_score_space,
-                        )
-                    write_started = request["operation"] == "score_kr"
-                    page.evaluate(page_script)
-                    raw = page.evaluate(
-                        "attribute => document.documentElement.getAttribute(attribute)",
-                        result_attribute,
-                    )
+        with EgoServicePage() as page:
+            _open_authenticated_okr(page, timeout_seconds)
+            if read_evidence:
+                return _read_score_evidence(page, request)
+            write_started = request["operation"] == "score_kr"
+            page.evaluate("async () => { await " + page_script + " }")
+            raw = page.evaluate(
+                "attribute => document.documentElement.getAttribute(attribute)",
+                result_attribute,
+            )
     except Exception as exc:
         diagnostic = getattr(exc, "stderr", "") or str(exc)
         if isinstance(diagnostic, str) and diagnostic.splitlines():

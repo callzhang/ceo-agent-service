@@ -154,7 +154,7 @@ Consumer 的动作专属合同在 `target`、`payload` 各自字段上校验，�
 Codex Audit 原生输出 Schema 的每个 `decision.anyOf` 分支都会为 `outcome` 同时声明字符串类型和固定值。虽然通用 JSON Schema 允许只写 `const`，Codex 的结构化输出校验要求显式 `type`；省略会在模型运行前被拒绝为无效 Schema。
 
 绑定 `dingtang-okr-review` 的 Consumer 读取当前评分详情并提交 `dingtang-okr/score_kr` 候选，不直接运行评分脚本或写入接口。该动作走现有候选、Audit 和 SystemExecutor 执行记录；服务通过
-已登录的无头 Ego Lite 页面调用页面原生 API。只读入口返回周期、当前批次、目标、
+现有 Ego Lite 应用中已登录的标签调用页面原生 API。只读入口返回周期、当前批次、目标、
 评价人及登录用户的评分详情；写入前核对周期列表与批次名称、详情中的周期和目标、
 KR 评分配置，以及登录用户与候选评价人一致。页面的 `makeScore` 只接收目标和 KR 记录，
 按登录用户写入当前批次；写入后逐项回读同一周期、批次、KR、评价人、分数、评语和完成状态。
@@ -659,7 +659,7 @@ OA 表单附件和评论附件的 `page_number` 请求不要求同一 MCP 进程
 
 `read_dingtalk_oa_process_attachment` 下载后的临时文件路径由材料层显式返回，不依赖 PDF/图片/表格抽取器是否自行附带 `path`。因此表格正文已成功抽取时，两角色都能缓存该准确来源；实例 ID、文件 ID、原字节摘要、大小上限、OCR 分页和 provider 失败语义保持原样。PPTX 使用独立的压缩/解压上限，并为嵌入图片提供按阅读顺序编号的逐页读取；`page_number` 返回来源幻灯片号、原文件摘要及有界 JPEG，由原生 OCR MCP 逐页识别，不把整份大演示文稿塞入一次工具响应。
 
-钉盘只读文件的 `preview_dingtalk_drive_file` 使用 OA 专用 Ego Lite 配置目录 `oa-drive-preview-ego-profile` 的原生钉钉登录。操作者用 `python -m app.drive_preview_browser --login` 打开独立窗口登录，退出该专用 Ego Lite 后由两角色的无头预览工具复用。`drive_preview_login_required` 表示服务端的专用登录需要恢复。
+钉盘只读文件的 `preview_dingtalk_drive_file` 使用已打开的 Ego Lite 工作区中的钉钉登录，结束后关闭本次运行的标签。`drive_preview_login_required` 表示需要在原有 Ego Lite 应用中登录。
 材料读取器按 OOXML 包内结构识别 DOCX，复用解压与输出上限，按正文顺序提取段落和表格内文字并保留原文件摘要。输出注明是否截断及是否含嵌入媒体，媒体内容需要另行核对。
 
 Codex Consumer/Audit 显式启用原生 `features.code_mode.enabled`。普通 Consumer 和非 OA Audit 将任务 MCP 声明为 direct-only；OA Consumer/Audit 的任务读取与 OCR 由同一个 CodeMode JS 调用衔接。角色工具选择、Audit functions 排除、沙箱和路线不变。超长直接调用结果可能被原生运行时截断，因而不能要求模型复制其中的 base64。
@@ -1261,9 +1261,9 @@ DWS 读到详情后将条目记为可读。钉钉未提供可申请对象的记�
 
 ## 本机浏览器会话
 
-需要浏览器的本机后台任务通过 `app/service_browser.py` 启动 Ego Lite，分别使用自己的配置目录。登录会话由 Ego Lite 保存并通过系统钥匙串读取。原每日同步 Chrome 登录态的内置任务从排程中退役，已有运行保留在历史记录中。通知优先复用 Ego Lite 中已经打开的控制台标签，其余通知链接通过 macOS 默认浏览器打开。
+听记权限申请和钉盘预览在 `CEO_SERVICE_EGO_SPACE_ID` 指定的现有 Ego Lite 工作区运行。该值缺省时复用 `CEO_EMAIL_EGO_SPACE_ID`。服务每次只创建和关闭自己的标签，复用浏览器保存的登录态。原每日同步 Chrome 登录态的内置任务已退役，已有运行保留在历史记录中。通知优先复用 Ego Lite 中已经打开的控制台标签，其余通知链接通过 macOS 默认浏览器打开。
 
-每天 `19:30`（`Asia/Shanghai`）运行的“申请读不到的钉钉 AI 听记”从听记管理后台发现条目，在听记页面提交申请并读回送达。对方批准后，`20:00` 的归档任务读取内容。无头 Ego Lite 与可见登录窗口使用服务数据库旁的同一个 `minutes-console-ego-profile`。后台启动显式保留该资料目录的 Cookie 和 Ego Lite 会话，并以 `zh-CN` 加载管理页，让日期筛选控件与扫描使用的中文标签一致。登录失效时先关闭无头实例，再打开该目录的可见窗口。用户在这个窗口完成钉钉原生登录并退出该实例，后续后台任务即可接管。钉钉显示组织选择时仍选取列表第一个组织。登录页加载超时或组织跳转失败继续保留失败记录，收到完整扫描结果后才恢复。申请去重和运行摘要沿用原有回执。
+每天 `19:30`（`Asia/Shanghai`）运行的“申请读不到的钉钉 AI 听记”从听记管理后台发现条目，在听记页面提交申请并读回送达。对方批准后，`20:00` 的归档任务读取内容。服务以 `zh-CN` 加载管理页，钉钉显示组织选择时仍选取列表第一个组织。登录失效时在现有 Ego Lite 应用中重新登录。登录页加载超时或组织跳转失败继续保留失败记录，收到完整扫描结果后才恢复。申请去重和运行摘要沿用原有回执。
 
 定时任务固定 Agent 案例在独立离线原生 CLI 中运行。评测 Consumer、Audit 和修订共享同一传输字段、标签与身份投影定义；业务规则仍来自各自精确 Skill 快照。冻结案例和评分函数，不改标历史失败；首轮、一次审核修订、实际正文/动作草稿与外部发布分别记录。参见 [Agent 验收记录](archive/records/scheduled-task-generic-agent-validation.md)。评测协议不改变生产 Consumer/Audit 契约。
 
@@ -2460,7 +2460,7 @@ Stalled recovery also refuses live dispatcher owners, unexpired or unparseable R
 
 会议的重要本人事项由候选分别记录提醒原因 `principal_notification_reason`、提醒类型 `principal_notification_kind` 和本人待办 `principal_notification_action`，经独立 Audit 批准、保存候选和任务状态后，按会议认领一次本机提醒。无对外内容时也可提醒。通知按类型说明需要本人拍板、确认或及时处理，使用固定预览文案。点击进入对应的会议 Attempt，在「需要你处理」查看具体动作、已有时限及提醒原因。旧记录只有原因时，在同一区块显示原有文字。投递重试不重复弹出提醒，普通跟进及敏感私聊的收件规则继续适用。
 
-钉盘只读预览工具由 MCP 异步入口调用时，在工作线程执行既有同步 Playwright 捕获；不在事件循环中启动同步浏览器。每个工具进程仍按节点缓存页面，原登录会话、来源节点、页数／图片上限和临时页面清理保持原样，Consumer 与 Audit 共用相同行为。
+钉盘只读预览工具由 MCP 异步入口调用时，在工作线程执行同步的 Ego Lite 标签页捕获，避免阻塞事件循环。每个工具进程仍按节点缓存页面，原登录会话、来源节点、页数／图片上限和临时页面清理保持原样，Consumer 与 Audit 共用相同行为。
 
 钉盘 PDF 只读预览按实际内嵌查看器读取：在页面的 frame 中查找 `.w-page` 文档页，最多等待60秒直到真实文档页出现，不以固定12秒或顶层页面没有旧选择器认定不可读。逐页滚动、30页上限、图片/OCR限制、登录错误和会话清理保持原样；超时仍报告真实读取失败。此路径使用当前账号已获准的可视预览，不修改或绕过原件下载权限。
 

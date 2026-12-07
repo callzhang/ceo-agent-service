@@ -10,7 +10,7 @@ every one of their pages still offered `Send Application` afterwards).
 
 So this pass reads the console for candidates, asks the provider which of them
 we may not read, and sends a request on the page, counting it only when the
-page reads the request back. The console uses a dedicated Ego Lite profile
+page reads the request back. The console uses the existing Ego Lite application
 signed in through DingTalk's own visible login page. The same profile is
 reopened headlessly for later scans.
 """
@@ -39,7 +39,7 @@ ACCESS_REQUEST_REASON = (
 )
 
 class MinutesBrowserSessionExpired(RuntimeError):
-    """The dedicated Minutes browser must renew its native DingTalk session."""
+    """DingTalk authentication in the existing Ego Lite app has expired."""
 
 
 class MinutesConsoleUnavailable(RuntimeError):
