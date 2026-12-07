@@ -56,8 +56,6 @@ reverts committed work they did not author.
 
 ## Current claims
 
-| codex-feedback-audited-no-action | app/store.py (feedback business result/receipt only); app/feedback_repair.py (same-task revised no-action); tests/test_automatic_repair_gate.py; corresponding Feedback paragraphs in docs/architecture.md and docs/runtime-mechanism.md; own claim | Remove the requirement to produce a new delivery when the original feedback-bound task has completed its revised review with no action. Reuse adopted approval and original task identity; no provider replay. | 2026-12-07 |
-
 
 
 
