@@ -590,7 +590,37 @@ def test_current_feedback_accepts_an_audited_replacement_delivery(
             },
         }
     if proof == "verified" and association_mode != "wrong":
-        assert store.resolve_feedback_processing_batch(item.batch_id, evidence, commit_is_ancestor=False)
+        if association_mode == "planned":
+            from fastapi import FastAPI
+            from fastapi.testclient import TestClient
+
+            from app.web_api.registration import register_console_routes
+
+            entry = get_repair(store, "user_feedback", item.current_round_id)
+            entry.update(status="blocked", summary="Old repair status")
+            save_repair(store, entry)
+            app = FastAPI()
+            register_console_routes(
+                app, store_factory=lambda: store,
+                status_payload_factory=lambda: {}, attention_rows_factory=lambda: [],
+                feedback_backlog_factory=lambda: {},
+            )
+            with TestClient(app, client=("127.0.0.1", 50000)) as client:
+                detail_path = f"/api/console/feedback/{feedback_key}"
+                resolve_path = f"/api/console/feedback/batches/{item.batch_id}/resolve"
+                assert client.get(detail_path).json()["item"]["repair"]["status"] == "blocked"
+                assert client.post(resolve_path, json=[]).status_code == 400
+                response = client.post(resolve_path)
+                assert response.status_code == 200, response.text
+                detail = client.get(detail_path).json()["item"]
+                assert detail["status"] == "resolved"
+                assert detail["repair"] is None
+                item_view = client.get("/api/console/feedback").json()["items"][0]
+                assert item_view["id"] == feedback_key
+                assert item_view["repair"] is None
+                assert get_repair(store, "user_feedback", item.current_round_id)["status"] == "blocked"
+        else:
+            assert store.resolve_feedback_processing_batch(item.batch_id, evidence, commit_is_ancestor=False)
         result = store.list_feedback_processing_rounds(feedback_key)[0].scope_receipt["business_result"]
         assert result == {"task_id": task_id, "audit_run_id": audit_run, "provider_receipt_id": receipt_id}
         assert store.get_feedback_processing_item(feedback_key).status == "resolved"

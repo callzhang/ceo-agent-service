@@ -720,7 +720,7 @@ Workbench 领取反馈批次后，使用响应中的 `start_message` 创建处�
 领取响应、批次详情和关联响应统一返回 `requested_count`，批次项目只在回执已生成时返回
 `scope_receipt`。使用原批次和相同项目重试领取时，复用现有处理轮次。
 
-只有当前 `processing` 轮次可以接收关联或证据 PATCH。没有提交工程证据时，结案入口查找与当前反馈对应的已审核业务结果和送达回执；已登记的工程方案不参与业务结案校验。工程结案按已持久化的 feedback-iteration decision scope 校验：`skill_only` 要求
+只有当前 `processing` 轮次可以接收关联或证据 PATCH。没有提交工程证据时，结案入口查找与当前反馈对应的已审核业务结果，要求交付时核验已保存的送达回执；独立审核确认无需执行时直接使用审核结果。没有附加参数时可直接提交无请求体的 POST；已有 JSON 调用保持兼容。已登记的工程方案不参与业务结案校验。反馈结案后，列表和详情以当前结案状态为准，原自动修复记录保留在历史入口。工程结案按已持久化的 feedback-iteration decision scope 校验：`skill_only` 要求
 精确 revision/SHA、active config、匹配的启动 load receipt、场景验证和 health；
 `runtime_config` 要求前后 config、目标 receipt、场景验证和 health；`code` 要求
 本地 `main` 祖先 commit、测试、不同 PID 的重启和 health；`mixed` 同时满足相应

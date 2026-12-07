@@ -1320,9 +1320,9 @@ def register_console_routes(
         from app.automatic_repair import repair_presentation
         from app.feedback_repair import SOURCE
 
-        return repair_presentation(store, SOURCE, processing.current_round_id) if (
-            processing and processing.current_round_id
-        ) else None
+        if not processing or not processing.current_round_id or processing.status == "resolved":
+            return None
+        return repair_presentation(store, SOURCE, processing.current_round_id)
 
     @app.get("/api/console/feedback")
     def console_feedback(page: int = Query(default=1, ge=1), page_size: int = Query(default=20, ge=1, le=100), q: str = "", status: str = ""):
@@ -1657,7 +1657,7 @@ def register_console_routes(
 
     @app.post("/api/console/feedback/batches/{batch_id}/resolve")
     async def console_feedback_batch_resolve(batch_id: str, request: Request):
-        payload = await json_object(request)
+        payload = await json_object(request) if await request.body() else {}
         # Keep queue snapshots server-owned; derive receipt fields from the contract.
         allowed = (set(ResolutionEvidence.model_fields) - {"backlog_evidence"}) | {
             "tests", "restart", "health", "feedback_ids",

@@ -56,6 +56,8 @@ reverts committed work they did not author.
 
 ## Current claims
 
+| codex-feedback-current-resolution-20261207 | app/web_api/registration.py feedback resolve/list/detail only; tests/test_automatic_repair_gate.py audited replacement test; scoped docs/runtime-mechanism.md and docs/architecture.md; own claim | Allow business feedback closure without an empty JSON envelope and use authoritative closure status in current Console views. Keep exact stored result verification and repair history. | 2026-12-07 |
+
 
 
 
