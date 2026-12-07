@@ -56,8 +56,6 @@ reverts committed work they did not author.
 
 ## Current claims
 
-| codex-oa-previous-member-only | app/oa_return_target.py; OA return handler and read-only tool; OA return regression; scoped architecture/runtime docs | Enforce the immediately preceding single-member OA return path | Active |
-
 
 
 

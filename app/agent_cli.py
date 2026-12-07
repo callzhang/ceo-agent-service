@@ -2867,10 +2867,28 @@ def build_role_server(
         from app.dws_client import DwsClient
         return DwsClient().read_oa_approval_tasks(process_instance_id)
 
-    def read_dingtalk_oa_revert_activities(oa_task_id: str) -> dict[str, object]:
-        """Read legal return destinations for one exact OA task."""
+    def read_dingtalk_oa_revert_activities(
+        oa_task_id: str, process_instance_id: str = ""
+    ) -> dict[str, object]:
+        """Read DingTalk return destinations and verify the immediately previous single member.
+
+        Supply the exact process instance and task IDs to obtain
+        previous_approval_activity_id. A null target disallows automatic return.
+        """
         from app.dws_client import DwsClient
-        return DwsClient().read_oa_revert_activities(oa_task_id)
+        from app.oa_return_target import previous_approval_activity
+
+        dws = DwsClient()
+        routes = dws.read_oa_revert_activities(oa_task_id)
+        if not process_instance_id:
+            return routes
+        native = dws.read_oa_approval_detail(process_instance_id)
+        return {
+            **routes,
+            "previous_approval_activity_id": previous_approval_activity(
+                routes, native, process_instance_id, oa_task_id
+            ),
+        }
 
     def read_dingtalk_calendar_event(event_id: str) -> dict[str, object]:
         """Read one live DingTalk calendar event."""

@@ -7,6 +7,7 @@ from hashlib import sha256
 from app.agent_contracts import ProposedAction
 from app.dingtalk_models import DINGTALK_CALENDAR_RESPONSE_STATUSES, DingTalkConversation, DingTalkMessage
 from app.dws_client import DwsError
+from app.oa_return_target import OA_REVERT_FOR_APPROVAL, previous_approval_activity
 from app.service_message_sender import ServiceMessageSender, agent_message_delivery_key
 from app.system_executor import ActionOutcome
 
@@ -414,9 +415,20 @@ class OaRevertHandler(OaDecisionHandler):
             return ActionOutcome("failed", {"reason": "oa_task_target_invalid"})
         if state != "running":
             return ActionOutcome("uncertain", {"reason": "oa_current_task_unresolved"})
+        if revert_action != OA_REVERT_FOR_APPROVAL:
+            return ActionOutcome("business_state_changed", {"reason": "oa_return_to_previous_member_only"})
+        process_id, task_id = action.target["process_instance_id"], action.target["task_id"]
+        try:
+            activities = self.dws.read_oa_revert_activities(task_id)
+            native = self.dws.read_oa_approval_detail(process_id)
+        except DwsError:
+            return ActionOutcome("business_state_changed", {"reason": "oa_previous_return_route_unavailable"})
+        previous_activity = previous_approval_activity(activities, native, process_id, task_id)
+        if previous_activity != target_activity:
+            return ActionOutcome("business_state_changed", {"reason": "oa_return_to_previous_member_only"})
         receipt = self.dws.revert_oa_approval_task(
-            process_instance_id=action.target["process_instance_id"],
-            task_id=action.target["task_id"],
+            process_instance_id=process_id,
+            task_id=task_id,
             target_activity_id=target_activity,
             revert_action=revert_action,
             remark=remark,
