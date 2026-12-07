@@ -4265,6 +4265,7 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                 (task_id,),
             ).fetchone()
             assert row is not None
+            self._resolve_retired_scheduled_service_command_errors(db)
             return self._scheduled_task_from_row(db, row)
 
     @staticmethod
@@ -24844,7 +24845,7 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             return cursor.rowcount
 
     def resolve_errors_recovered_by_scheduled_service_command(self) -> int:
-        """Close scheduled command incidents after the same task succeeds later."""
+        """Close command incidents whose schedule later succeeds or retires."""
         with self._connect() as db:
             cursor = db.execute(
                 f"""
@@ -24870,7 +24871,27 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                 """,
                 ("recovered by later successful scheduled service command",),
             )
-            return cursor.rowcount
+            return cursor.rowcount + self._resolve_retired_scheduled_service_command_errors(db)
+
+    @staticmethod
+    def _resolve_retired_scheduled_service_command_errors(db: sqlite3.Connection) -> int:
+        return db.execute(
+            f"""
+            update actions as error_event
+            set {ERROR_RESOLVE_PARAM_SET_SQL}
+            where record_type='errors' and coalesce(error_event.error_resolved_at, '')=''
+              and error_event.error_kind='scheduled_task_service_command_failed'
+              and exists (
+                  select 1 from schedule_occurrences as run
+                  join ({schedule_projection()}) as schedule on schedule.id=run.scheduled_task_id
+                  where run.event_id=error_event.error_message_id
+                    and error_event.error_conversation_id='scheduled-task:' || cast(schedule.id as text)
+                    and run.dispatch_status='failed'
+                    and schedule.deleted_at is not null
+              )
+            """,
+            ("scheduled service command retired",),
+        ).rowcount
 
     def resolve_errors_recovered_by_scheduled_reply_task(self) -> int:
         """Close scheduled Agent incidents covered by a terminal reply task."""

@@ -254,7 +254,7 @@ DingTalk 消息增量扫描与近期恢复扫描共享 producer 锁以避免并�
 scheduled adapter 领取 trigger 后，Dispatcher 在本进程内直接运行该命令；成功时把
 `service_command + 命令名` 记为 trigger 的 execution link、保存命令返回的单行结果摘要并标记 `dispatched`，失败时 trigger
 以 `failed` 结束并进入 Attention。服务命令任务不创建 synthetic scheduled reply task、agent run
-或 reply_attempt；命令发现真实对象后，才由既有 reply、meeting 或 work-summary Consumer 处理。
+或 reply_attempt；命令发现真实对象后，才由既有 reply、meeting 或 work-summary Consumer 处理。 软删除调度时，系统按调度 ID 和原失败触发 ID 结案对应的内部命令故障，结案原因为调度已退役；原运行状态仍为 `failed`。启动恢复会补齐旧版本已删除的调度。暂停调度继续保留其未解决故障。
 OA 待办扫描仅在分页读取遇到暂时性依赖错误、尚未进入本地业务任务写入阶段时，在同一已领取的 trigger 内延时补跑，最多两次。每次调用前使用同一调度和命令的后续成功回执判断是否已覆盖，已覆盖的 trigger 记为 `skipped`。补跑成功沿用正常执行回执；审批决策、任务去重和对外动作走原流程。
 运行记录 API 和定时任务页面展示已保存的结果摘要；旧运行记录的摘要为空。这样服务命令即使没有
 创建 Agent Attempt，也能显示本次扫描数量和结果。页面把结果里的 `key=数字` 读成中文计数（入队、发现、失败……），原始摘要、trigger id 和执行链接收进每行的“技术详情”。连续的定时触发如果什么都没带出来——没有 Attempt，且结果计数除上下文项（邮箱数、会话剩余天数）外全为 0，或摘要为空，或因上一轮未结束而跳过——合并成一行“N 次定时检查都没有新内容”；手动运行、失败和有计数的运行始终单独成行。没有新对象时不会在消息历史里留下每分钟一条的记录。`scheduled-task-options` 为每个服务

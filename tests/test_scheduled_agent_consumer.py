@@ -823,6 +823,25 @@ def test_command_trigger_failure_ends_the_trigger_and_raises_attention(tmp_path)
     assert notifications == [{"title": "定时任务失败：Producer", "message": "Producer 执行失败：dws unreachable"}]
 
 
+def test_command_failure_after_schedule_retirement_preserves_run_and_closes_incident(tmp_path):
+    store = AutoReplyStore(tmp_path / "command-retired.sqlite3")
+    run = command_task_run(store)
+
+    def produce_once():
+        task = store.get_scheduled_task(run.scheduled_task_id)
+        store.delete_scheduled_task(task.id, expected_version=task.version)
+        raise RuntimeError("provider returned after retirement")
+
+    persisted = dispatch(store, run, None, registry=commands(produce_once))
+
+    assert persisted.dispatch_status == "failed"
+    assert persisted.skip_or_error_reason.endswith("provider returned after retirement")
+    [incident] = store.list_errors()
+    assert incident.message_id == run.event_id
+    assert incident.resolved_at
+    assert incident.resolution == "scheduled service command retired"
+
+
 def test_a_briefly_unreachable_dependency_does_not_raise_attention(tmp_path):
     store = AutoReplyStore(tmp_path / "command-transient.sqlite3")
     run = command_task_run(store)

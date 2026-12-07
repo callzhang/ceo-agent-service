@@ -9916,6 +9916,61 @@ def test_resolve_errors_recovered_by_scheduled_service_command(tmp_path: Path):
     assert unrelated.resolved_at == ""
 
 
+@pytest.mark.parametrize("already_deleted", [False, True])
+def test_retired_schedule_closes_only_its_failed_command_incidents(tmp_path, already_deleted):
+    from app.agent_cron.models import ScheduledTaskSnapshot
+    from app.scheduled_config_storage import intern_scheduled_config
+    from app.schedules_storage import delete_schedule
+
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    retired, inactive = [
+        store.create_scheduled_task(
+            name=name, command="scan-meetings-once", cron_expression="* * * * *", timezone_name="UTC",
+        )
+        for name in ("Retired scan", "Disabled scan")
+    ]
+    store.set_scheduled_task_enabled(inactive.id, enabled=False, expected_version=inactive.version)
+    for task in (retired, inactive):
+        event_id = f"failed:{task.id}"
+        store.record_error(
+            f"scheduled-task:{task.id}", event_id, "scheduled_task_service_command_failed", "scan failed",
+        )
+        with store._immediate_write_transaction() as db:
+            snapshot_id = intern_scheduled_config(db, ScheduledTaskSnapshot.from_task(task).to_json())
+            _insert_scheduled_occurrence(db, {
+                "event_id": event_id,
+                "scheduled_task_id": task.id,
+                "trigger_kind": "scheduled",
+                "scheduled_for": "2026-09-10T12:01:00+00:00",
+                "first_scheduled_for": "2026-09-10T12:01:00+00:00",
+                "dispatch_status": "failed",
+                "snapshot_id": snapshot_id,
+            })
+    store.record_error(
+        f"scheduled-task:{retired.id}", f"failed:{inactive.id}",
+        "scheduled_task_service_command_failed", "different occurrence owner",
+    )
+
+    if already_deleted:
+        with store._immediate_write_transaction() as db:
+            delete_schedule(db, retired.id, retired.version, "2026-09-10T12:02:00+00:00")
+        assert store.resolve_errors_recovered_by_scheduled_service_command() == 1
+    else:
+        store.delete_scheduled_task(retired.id, expected_version=retired.version)
+    assert store.resolve_errors_recovered_by_scheduled_service_command() == 0
+
+    errors = store.list_errors()
+    closed = [error for error in errors if error.resolved_at]
+    assert [(error.message_id, error.detail, error.resolution) for error in closed] == [
+        (f"failed:{retired.id}", "scan failed", "scheduled service command retired"),
+    ]
+    with store._connect() as db:
+        assert db.execute(
+            "select dispatch_status from schedule_occurrences where event_id=?",
+            (f"failed:{retired.id}",),
+        ).fetchone()[0] == "failed"
+
+
 def test_resolve_errors_recovered_by_scheduled_reply_task(tmp_path: Path):
     from app.scheduled_config_storage import intern_scheduled_config
     from app.agent_cron.models import ScheduledTaskSnapshot

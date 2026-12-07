@@ -182,6 +182,7 @@ class ScheduledTaskTriggerConsumer:
                 )
             guard.finish_source(failed_at, status="failed", reason=reason)
             if report_failure:
+                self._store.resolve_errors_recovered_by_scheduled_service_command()
                 self._notification_sender(
                     title=f"定时任务失败：{run.snapshot.name}",
                     message=f"{run.snapshot.name} 执行失败：{exc}",

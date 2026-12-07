@@ -1216,7 +1216,7 @@ Reader 会把 WeChat 共享文章的标题、摘要和 URL 解码为文本，因
 `20:00`（`Asia/Shanghai`）的 AI 听记同步；清单以 `app/agent_cron/seeds.py` 为准。服务命令任务不创建 Agent run，旧的 producer timing loops
 已移除。以 Agent 形式创建的旧 `dingtalk-message-check-v1`、会议、OA、工作来源和
 `ceo-minutes-sync-daily-v1` 在启动时原地转换为命令形式（保留名称、Cron、时区和启用状态，已删除的不动）。
-已退役的 `follow-up-delivery-v1` 与 `wechat-message-check-v1`（`RETIRED_MIGRATION_KEYS`）在启动时由控制台同一软删除移除：行和运行记录保留，不再列出、不再触发。
+仓库已退役的调度（`RETIRED_MIGRATION_KEYS`）在启动时走控制台同一软删除入口。调度和运行记录保留，运行仍可在 History 追溯。删除、启动恢复和在途命令结束时依据真实退役状态以及原失败触发的精确调度与事件身份关闭内部命令故障。暂停的调度仍保留未解决故障。
 其中“会议行动项”命令还会在同一轮只读发现管理周报、项目管理部周报和部门产研周报；报告按文档内容摘要建立带
 文档 ID、链接、统计周期和内容 digest 的 `work_summary` 输入，重复扫描同一 digest 不重复入队。较大输入的逻辑 JSON 字段使用带版本标记的无损压缩 BLOB，最终 Tasks 向量保留其 SQLite 值类型；Task Agent、语义导入、项目修复和 Attention 投影在读取边界解码。副本回放以当前投影返回的精确 TEXT/BLOB 值做 CAS、通过当前 Tasks 写入器沿用既有 codec，准确来源／状态／正文指纹及 lease 校验不变；小 payload 保持普通 JSON。`python -m app.work_summary_payload --db <database>` 只对仍需保留正文的非终态行按小批事务压缩，可续跑；done/skipped 行继续使用终态精简，不删数据或自动 VACUUM。
 新安装创建的全部默认任务都是暂停状态，用户配好连接器后自行启用；seed 从不改变已有任务的启用状态
