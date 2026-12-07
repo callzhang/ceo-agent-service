@@ -2305,7 +2305,10 @@ def test_finalize_orchestration_preserves_independently_recorded_delivery(
 
 @pytest.mark.parametrize(
     ("operation", "previous_approval", "expected_status"),
-    [("comment", False, "pending"), ("approve", False, "done"), ("comment", True, "done")],
+    [
+        ("comment", False, "pending"), ("review", False, "pending"),
+        ("approve", False, "done"), ("comment", True, "done"), ("review", True, "done"),
+    ],
 )
 def test_oa_orchestration_preserves_followup_received_during_review(
     tmp_path: Path, operation: str, previous_approval: bool, expected_status: str,
@@ -2344,6 +2347,7 @@ def test_oa_orchestration_preserves_followup_received_during_review(
     assert updated.id == claimed.id
     assert updated.input_version > claimed.input_version
 
+    send_status = "skipped" if operation == "review" else "completed"
     attempt_id = store.finalize_orchestrated_reply_task(
         task_id=claimed.id,
         expected_execution_generation=claimed.execution_generation,
@@ -2358,7 +2362,7 @@ def test_oa_orchestration_preserves_followup_received_during_review(
         trigger_text=claimed.trigger_text,
         audit_tool_events_json="[]",
         audit_summary="已核实本轮结果。",
-        send_status="completed",
+        send_status=send_status,
         send_error="",
         channel=claimed.channel,
         oa_action=operation,
@@ -2367,7 +2371,7 @@ def test_oa_orchestration_preserves_followup_received_during_review(
     attempt = store.get_reply_attempt(attempt_id)
     assert attempt is not None
     assert (attempt.trigger_message_id, attempt.oa_action, attempt.send_status) == (
-        "oa-1", operation, "completed",
+        "oa-1", operation, send_status,
     )
     current = store.get_reply_task(task.id)
     assert current is not None

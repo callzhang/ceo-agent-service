@@ -3378,10 +3378,16 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
         ) if state is not None else []
         for key in pending_keys:
             task = db.execute(
-                f"select id,conversation_title,trigger_text,updated_at,error,status, "
-                f"trigger_message_id,conversation_id,channel,execution_generation "
-                f"from ({NATIVE_REPLY_TASK_CURRENT_SQL}) where business_object_key=? "
-                "order by id desc limit 1", (key,),
+                f"select reply.id,reply.conversation_title,reply.trigger_text,reply.updated_at, "
+                f"reply.error,reply.status,reply.execution_generation, "
+                f"coalesce(claimed.trigger_message_id,reply.trigger_message_id) as trigger_message_id, "
+                f"coalesce(claimed.conversation_id,reply.conversation_id) as conversation_id, "
+                f"coalesce(claimed.channel,reply.channel) as channel "
+                f"from ({NATIVE_REPLY_TASK_CURRENT_SQL}) reply left join task_inputs claimed "
+                "on claimed.id=reply.claimed_input_id and claimed.task_id=reply.id "
+                "and claimed.business_object_key=reply.business_object_key "
+                "and reply.claimed_input_version<reply.input_version "
+                "where reply.business_object_key=? order by reply.id desc limit 1", (key,),
             ).fetchone()
             if task is None:
                 continue

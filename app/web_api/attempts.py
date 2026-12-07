@@ -1428,15 +1428,25 @@ def build_attempt_detail(
         oa_review_keeps_pending(attempt.send_status, attempt.oa_action) and not attempt.resolved_at
         and oa_decision is None and reply_task is not None and reply_task.status == "done"
         and attempt.oa_process_instance_id and attempt.oa_task_id
-        and reply_task.trigger_message_id == attempt.trigger_message_id
+        and not current_generation_changed
     ):
         node_key = oa_node_key(attempt.oa_process_instance_id, attempt.oa_task_id)
         scan = store.get_daily_scan_state("oa_pending")
         cursor = _stored_json(scan["cursor_json"], {}) if scan else {}
-        oa_open_after_review = (
+        if (
             node_key == reply_task.business_object_key
             and node_key in cursor.get("pending_business_object_keys", [])
-        )
+        ):
+            oa_open_after_review = reply_task.trigger_message_id == attempt.trigger_message_id
+            if not oa_open_after_review and 0 < reply_task.claimed_input_version < reply_task.input_version:
+                oa_open_after_review = any(
+                    entry["id"] == reply_task.claimed_input_id
+                    and entry["channel"] == attempt.channel
+                    and entry["conversation_id"] == attempt.conversation_id
+                    and entry["trigger_message_id"] == attempt.trigger_message_id
+                    and entry["business_object_key"] == node_key
+                    for entry in store.list_reply_task_inputs(reply_task.id)
+                )
         if oa_open_after_review:
             waiting_for = (
                 "发起人补正"
@@ -1444,7 +1454,7 @@ def build_attempt_detail(
                 else "你审批"
             )
             status_message = (
-                f"已完成留言，钉钉仍待{waiting_for}。"
+                f"钉钉仍待{waiting_for}。已在原单留言。"
                 if attempt.oa_action == "comment" and attempt.send_status != "skipped"
                 else f"钉钉仍待{waiting_for}，本轮审阅未执行审批动作。"
             )

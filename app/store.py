@@ -19955,6 +19955,8 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             raise ValueError("expected_execution_generation must be non-empty")
         with self._immediate_write_transaction() as db:
             from app import task_entity_storage
+            from app.attempt_projection import oa_review_keeps_pending
+
             task = self._native_current_reply_task(db, task_id)
             run = db.execute(
                 "select status, execution_generation, session_id, transcript_start, transcript_end from runs "
@@ -20112,8 +20114,8 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                 }
                 if (
                     task_status == "done"
-                    and persisted_oa_action == "comment"
-                    and send_status == "completed"
+                    and not send_error
+                    and oa_review_keeps_pending(send_status, persisted_oa_action)
                     and persisted_process_id and persisted_task_id
                     and task["current_input"]["business_object_key"]
                     == f"oa:{persisted_process_id}:{persisted_task_id}"
@@ -20125,8 +20127,8 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                         "limit 1", (task_id,),
                     ).fetchone() is None
                 ):
-                    # The verified comment belongs to the claimed input. Use
-                    # a fresh execution for the newer input on the same node.
+                    # This review made no decision on the claimed input.
+                    # Run the newer input on the same node in a fresh generation.
                     changes.update(status="pending", attempts=0, execution_generation=uuid4().hex)
                 if task_entity_storage.update_task_cas(
                     db, task_id=task_id,

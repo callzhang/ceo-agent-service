@@ -36,8 +36,8 @@ def test_current_oa_pending_node_without_attempt_is_not_attention(tmp_path):
 @pytest.mark.parametrize(
     "oa_action,show_pending,waiting_message",
     [
-        ("comment", True, "已完成留言，钉钉仍待你审批"),
-        ("comment", True, "已完成留言，钉钉仍待发起人补正"),
+        ("comment", True, "钉钉仍待你审批。已在原单留言。"),
+        ("comment", True, "钉钉仍待发起人补正。已在原单留言。"),
         ("approve", False, ""),
     ],
 )
@@ -157,7 +157,8 @@ def test_completed_oa_from_previous_cursor_is_removed_from_attention(tmp_path):
     assert cursor["pending_business_object_keys"] == []
 
 
-def test_skipped_review_still_shows_a_verified_pending_oa_node(tmp_path):
+@pytest.mark.parametrize("new_input_during_review", [False, True])
+def test_skipped_review_still_shows_a_verified_pending_oa_node(tmp_path, new_input_during_review):
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     key = "oa:instance:node"
     task = store.ensure_reply_task(
@@ -166,6 +167,8 @@ def test_skipped_review_still_shows_a_verified_pending_oa_node(tmp_path):
         trigger_text="Review travel", trigger_create_time="2026-10-13T00:00:00Z",
         business_object_key=key,
     )
+    claimed = store.claim_reply_task(task.id)
+    assert claimed is not None
     run = store.claim_agent_run(
         task.id, task.execution_generation, role=AgentRole.CONSUMER,
         proposal_revision=0, turn_attempt=0, parent_agent_run_id=None,
@@ -178,6 +181,14 @@ def test_skipped_review_still_shows_a_verified_pending_oa_node(tmp_path):
         trigger_text=task.trigger_text, action="agent_run", sensitivity_kind="general",
         oa_process_instance_id="instance", oa_task_id="node", send_status="skipped",
     )
+    if new_input_during_review:
+        updated = store.ensure_reply_task(
+            conversation_id=task.conversation_id, conversation_title="OA",
+            single_chat=True, trigger_message_id="second-message", trigger_sender="OA",
+            trigger_text="Applicant added information", trigger_create_time="2026-10-13T01:00:00Z",
+            business_object_key=key,
+        )
+        assert updated.id == claimed.id and updated.input_version > claimed.input_version
     with store._connect() as db:
         update_action(db, "reply_attempts", attempt_id, {"agent_run_id": run.id})
         db.execute("update tasks set status='done' where id=?", (task.id,))
