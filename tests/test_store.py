@@ -2303,6 +2303,83 @@ def test_finalize_orchestration_preserves_independently_recorded_delivery(
         assert raw[0] == "" and raw[1] == oa_receipt_id
 
 
+@pytest.mark.parametrize(
+    ("operation", "previous_approval", "expected_status"),
+    [("comment", False, "pending"), ("approve", False, "done"), ("comment", True, "done")],
+)
+def test_oa_orchestration_preserves_followup_received_during_review(
+    tmp_path: Path, operation: str, previous_approval: bool, expected_status: str,
+) -> None:
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    source = {
+        "conversation_id": "oa_pending_scan:proc-1",
+        "conversation_title": "审批待办",
+        "single_chat": True,
+        "trigger_create_time": "2026-12-06 10:00:00",
+        "trigger_sender": "Derek OA",
+        "oa_url": "https://aflow.dingtalk.com/detail?procInstId=proc-1&taskId=task-1",
+    }
+    task = store.ensure_reply_task(
+        **source, trigger_message_id="oa-1", trigger_text="初次审阅",
+    )
+    claimed = store.claim_reply_task(task.id)
+    assert claimed is not None
+    audit = _claim_audit_run(store, task.id, claimed.execution_generation, owner="audit").run
+    audit = store.complete_agent_run(audit.id, {"outcome": "executed"}, owner="audit")
+    if previous_approval:
+        from app.action_entity_storage import append_action_receipt, create_action
+
+        with store._connect() as db:
+            action = create_action(db, values={
+                "operation": "approve", "status": "done",
+                "business_object_key": claimed.business_object_key,
+                "action_identity": "oa-approve", "external_action_key": "verified-approval",
+            })
+            append_action_receipt(db, action["id"], values={
+                "operation": "approve", "status": "verified", "agent_run_id": audit.id,
+            })
+    updated = store.ensure_reply_task(
+        **source, trigger_message_id="oa-2", trigger_text="增加了审批依据",
+    )
+    assert updated.id == claimed.id
+    assert updated.input_version > claimed.input_version
+
+    attempt_id = store.finalize_orchestrated_reply_task(
+        task_id=claimed.id,
+        expected_execution_generation=claimed.execution_generation,
+        run_id=audit.id,
+        task_status="done",
+        task_error="",
+        available_at="",
+        conversation_id=claimed.conversation_id,
+        conversation_title=claimed.conversation_title,
+        trigger_message_id=claimed.trigger_message_id,
+        trigger_sender=claimed.trigger_sender,
+        trigger_text=claimed.trigger_text,
+        audit_tool_events_json="[]",
+        audit_summary="已核实本轮结果。",
+        send_status="completed",
+        send_error="",
+        channel=claimed.channel,
+        oa_action=operation,
+    )
+
+    attempt = store.get_reply_attempt(attempt_id)
+    assert attempt is not None
+    assert (attempt.trigger_message_id, attempt.oa_action, attempt.send_status) == (
+        "oa-1", operation, "completed",
+    )
+    current = store.get_reply_task(task.id)
+    assert current is not None
+    assert current.status == expected_status
+    if expected_status == "pending":
+        next_claim = store.claim_reply_task(task.id)
+        assert next_claim is not None
+        assert next_claim.execution_generation != claimed.execution_generation
+        assert next_claim.trigger_message_id == "oa-2"
+        assert next_claim.trigger_text == "增加了审批依据"
+
+
 def test_finalize_orchestration_never_projects_failed_current_run_as_done(
     tmp_path: Path,
 ) -> None:

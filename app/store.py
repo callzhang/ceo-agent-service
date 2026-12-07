@@ -20110,6 +20110,24 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                     "error": task_error if task_status != "done" else "",
                     "updated_at": db.execute("select current_timestamp").fetchone()[0],
                 }
+                if (
+                    task_status == "done"
+                    and persisted_oa_action == "comment"
+                    and send_status == "completed"
+                    and persisted_process_id and persisted_task_id
+                    and task["current_input"]["business_object_key"]
+                    == f"oa:{persisted_process_id}:{persisted_task_id}"
+                    and 0 < task["claimed_input_version"] < task["input_version"]
+                    and db.execute(
+                        "select 1 from runs join action_receipts receipt on receipt.agent_run_id=runs.id "
+                        "where runs.task_id=? and receipt.status='verified' "
+                        "and receipt.operation in ('approve','reject','revert_task','redirect_task','append_task') "
+                        "limit 1", (task_id,),
+                    ).fetchone() is None
+                ):
+                    # The verified comment belongs to the claimed input. Use
+                    # a fresh execution for the newer input on the same node.
+                    changes.update(status="pending", attempts=0, execution_generation=uuid4().hex)
                 if task_entity_storage.update_task_cas(
                     db, task_id=task_id,
                     expected={"execution_generation": expected_execution_generation,
