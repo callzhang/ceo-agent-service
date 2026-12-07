@@ -250,6 +250,7 @@ def test_user_feedback_delivery_check_does_not_reenqueue_the_original(store):
     "prior_delivery,delivery", [
         (False, "verified"), (True, "verified"), (True, "missing"), (True, "unreviewed"),
         (False, "concurrent_replacement"),
+        (False, "no_action"), (True, "no_action"), (False, "no_action_unreviewed"),
     ]
 )
 def test_user_feedback_hands_off_one_business_revision(store, tmp_path, monkeypatch, prior_delivery, delivery):
@@ -372,7 +373,7 @@ def test_user_feedback_hands_off_one_business_revision(store, tmp_path, monkeypa
     if delivery == "unreviewed":
         fresh = _claim_audit_run(store, revised.id, revised.execution_generation, owner="audit").run
         record_delivered(fresh, "unreviewed delivery")
-    if delivery == "verified":
+    if delivery in {"verified", "no_action", "no_action_unreviewed"}:
         identity = "corrected draft"
         consumer = store.claim_agent_run(
             revised.id, revised.execution_generation, role=AgentRole.CONSUMER,
@@ -383,29 +384,34 @@ def test_user_feedback_hands_off_one_business_revision(store, tmp_path, monkeypa
             "action_identity": identity, "operation": "reply_to_message",
             "target": {"conversation_id": task.conversation_id},
         }]}}
+        if delivery != "verified":
+            body = {"outcome": "no_action", "proposal": None,
+                    "summary": "The responsible person already acknowledged the handoff."}
         store.complete_agent_run(consumer.id, body, owner="consumer")
         candidate = store.persist_review_candidate(revised, consumer, body)
-        fresh = store.claim_agent_run(
-            revised.id, revised.execution_generation, role=AgentRole.AUDIT,
-            proposal_revision=0, turn_attempt=0, parent_agent_run_id=consumer.id,
-            operation_id="approval", owner="audit",
-        ).run
-        approval = {"outcome": "approve", "candidate_digest": candidate["candidate_digest"]}
-        store.complete_agent_run(fresh.id, approval, owner="audit")
-        review = store.record_candidate_review(candidate["id"], fresh.id, approval)
-        execution = store.claim_candidate_execution(candidate["id"], review["id"], "system", 60)
-        store.begin_candidate_action(execution["id"], "system", 0, identity)
-        receipt = store.record_completed_agent_message_delivery(
-            agent_run_id=fresh.id, external_action_key=identity,
-            business_object_key=task.business_object_key, action_identity=identity,
-            operation="reply_to_message", target_identifiers={"conversation_id": task.conversation_id},
-            conversation_id=task.conversation_id, trigger_message_id=task.trigger_message_id,
-            reply_text=identity, provider_result={"message_id": identity},
-        )
-        store.record_candidate_action_outcome(
-            execution["id"], "system", 0, "verified", {"message_id": identity}
-        )
-        store.finish_candidate_execution(execution["id"], "system", "done", {})
+        if delivery != "no_action_unreviewed":
+            fresh = store.claim_agent_run(
+                revised.id, revised.execution_generation, role=AgentRole.AUDIT,
+                proposal_revision=0, turn_attempt=0, parent_agent_run_id=consumer.id,
+                operation_id="approval", owner="audit",
+            ).run
+            approval = {"outcome": "approve", "candidate_digest": candidate["candidate_digest"]}
+            store.complete_agent_run(fresh.id, approval, owner="audit")
+            review = store.record_candidate_review(candidate["id"], fresh.id, approval)
+        if delivery == "verified":
+            execution = store.claim_candidate_execution(candidate["id"], review["id"], "system", 60)
+            store.begin_candidate_action(execution["id"], "system", 0, identity)
+            receipt = store.record_completed_agent_message_delivery(
+                agent_run_id=fresh.id, external_action_key=identity,
+                business_object_key=task.business_object_key, action_identity=identity,
+                operation="reply_to_message", target_identifiers={"conversation_id": task.conversation_id},
+                conversation_id=task.conversation_id, trigger_message_id=task.trigger_message_id,
+                reply_text=identity, provider_result={"message_id": identity},
+            )
+            store.record_candidate_action_outcome(
+                execution["id"], "system", 0, "verified", {"message_id": identity}
+            )
+            store.finish_candidate_execution(execution["id"], "system", "done", {})
     store.complete_reply_task(revised.id, expected_execution_generation=revised.execution_generation)
     coord.user_feedback.advance_business(entry)
     result = get_repair(store, "user_feedback", item.current_round_id)
@@ -421,10 +427,22 @@ def test_user_feedback_hands_off_one_business_revision(store, tmp_path, monkeypa
         assert store.get_sent_reply(
             task.conversation_id, task.trigger_message_id, channel=task.channel
         ).id == receipt.id
+    elif delivery == "no_action":
+        assert result["status"] == "no_code_change"
+        assert store.get_feedback_processing_item(item.feedback_key).status == "resolved"
+        round_record = store.list_feedback_processing_rounds(item.feedback_key)[0]
+        assert round_record.scope_receipt["business_result"] == {
+            "task_id": task.id, "audit_run_id": fresh.id,
+        }
+        assert store.resolve_feedback_processing_batch(
+            item.batch_id, {}, commit_is_ancestor=False
+        )
+        sent = store.get_sent_reply(task.conversation_id, task.trigger_message_id)
+        assert (sent.id if sent else None) == (old_receipt.id if prior_delivery else None)
     else:
         if delivery == "missing":
             assert result["status"] == "blocked"
-            assert "尚无本次修订的发送回执" in result["summary"]
+            assert "尚无可核实的本次修订结果" in result["summary"]
         assert store.get_feedback_processing_item(item.feedback_key).status == "processing"
         with pytest.raises(ValueError, match="verified business result"):
             store.resolve_feedback_processing_batch(item.batch_id, {}, commit_is_ancestor=False)

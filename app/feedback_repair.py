@@ -175,8 +175,10 @@ class FeedbackRepairQueue:
             if (task.status == 'done' and sent and sent.provider_receipt_id and run
                     and run.reply_task_id == task.id and run.execution_generation == task.execution_generation):
                 self._finish(entry, 'business_delivered', f'原任务修订件已通过审核并发送（发送记录 {sent.id}）。')
+            elif task.status == 'done' and self._settle_reassessment(entry):
+                return
             else:
-                self._finish(entry, 'blocked', f'原任务续修已结束（{task.status}）；尚无本次修订的发送回执。{task.error}')
+                self._finish(entry, 'blocked', f'原任务续修已结束（{task.status}）；尚无可核实的本次修订结果。{task.error}')
             return
         restored_trigger = None
         if task.input_compacted and task.channel == 'dingtalk' and not task.oa_url:
@@ -206,6 +208,22 @@ class FeedbackRepairQueue:
             return
         entry.update(summary='已交回原任务，等待独立审核和发送新修订件。', next_readback_at=time.time() + 30)
         save_repair(self.store, entry)
+
+    def _settle_reassessment(self, entry):
+        row = self.binding(entry)
+        if row is None:
+            return False
+        try:
+            resolved = self.store.resolve_feedback_processing_batch(
+                row['batch_id'], {}, commit_is_ancestor=False,
+                feedback_keys=[row['feedback_key']],
+            )
+        except ValueError as exc:
+            _LOGGER.info("Feedback reassessment could not be verified: %s", exc)
+            return False
+        if resolved:
+            self._finish(entry, 'no_code_change', '原任务已重新审核，确认无需再执行，反馈已结案。')
+        return resolved
 
     @staticmethod
     def _sent_after_feedback(sent_at, received_at):

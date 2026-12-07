@@ -19037,9 +19037,37 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             (attempt_id, current_round["feedback_key"], outcome,
              feedback_business_revision_key(round_id), outcome),
         ).fetchone()
-        if result is None:
-            return AutoReplyStore._feedback_replacement_delivery(db, current_round)
-        return dict(result)
+        if result is not None:
+            return dict(result)
+        if outcome == "business_revision":
+            reassessment = db.execute(
+                f"""
+                select task.id as task_id, audit.id as audit_run_id
+                from ({REPLY_TASK_SQL}) task
+                join ({REPLY_ATTEMPT_COMMON_SQL}) source on source.id=task.manual_rerun_attempt_id
+                  and source.channel=task.channel and source.conversation_id=task.conversation_id
+                  and source.trigger_message_id=task.trigger_message_id
+                join runs audit on audit.id=(
+                    select latest.id from runs latest
+                    where latest.task_id=task.id
+                      and latest.execution_generation=task.execution_generation
+                      and latest.role='audit'
+                    order by latest.id desc limit 1
+                )
+                join run_adopted_reviews review on review.audit_run_id=audit.id
+                  and review.decision='approve' and review.consumer_run_id=audit.parent_id
+                join run_adopted_results candidate on candidate.consumer_run_id=review.consumer_run_id
+                  and candidate.candidate_digest=review.candidate_digest and candidate.invalidated_at=''
+                where task.status='done' and audit.status='completed'
+                  and task.manual_rerun_attempt_id=? and task.manual_rerun_revision_key=?
+                  and json_extract(candidate.candidate_json,'$.outcome')='no_action'
+                  and json_type(candidate.candidate_json,'$.proposal')='null'
+                """,
+                (attempt_id, feedback_business_revision_key(round_id)),
+            ).fetchone()
+            if reassessment is not None:
+                return dict(reassessment)
+        return AutoReplyStore._feedback_replacement_delivery(db, current_round)
 
     @staticmethod
     def _feedback_replacement_delivery(
@@ -19118,7 +19146,11 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
         if result is not None and (
             not isinstance(result, dict)
             or any(type(result.get(key)) is not int or result[key] <= 0
-                   for key in ("task_id", "audit_run_id", "provider_receipt_id"))
+                   for key in ("task_id", "audit_run_id"))
+            or ("provider_receipt_id" in result and (
+                type(result["provider_receipt_id"]) is not int
+                or result["provider_receipt_id"] <= 0
+            ))
         ):
             raise ValueError("resolved feedback business result is invalid")
         return result
