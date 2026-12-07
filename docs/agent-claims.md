@@ -604,3 +604,5 @@ reverts committed work they did not author.
 
 
 
+
+| codex-console-status-delivery-lookup | app/audit_web.py reply Attempt status queue query; tests/test_status_attempt_query_cost.py scoped coverage; status sections in docs/architecture.md and docs/runtime-mechanism.md; this row | Stop repeatedly scanning the same receipt projection during Status and Workers reads. Preserve current identities, status, and History. | Reproduced a production timeout and verified identical results with one keyed receipt lookup. |
