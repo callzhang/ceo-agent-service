@@ -604,5 +604,3 @@ reverts committed work they did not author.
 
 
 
-
-| codex-retired-schedule-incident-closeout | app/store.py schedule deletion and retired command incidents; app/agent_cron/consumer.py failure closeout; tests/test_store.py and tests/test_scheduled_agent_consumer.py scoped regressions; docs/architecture.md and docs/runtime-mechanism.md lifecycle; this row | Resolve internal command incidents only when their exact failed occurrence belongs to a soft-deleted schedule. Keep run history, active and disabled schedule incidents, and business actions. | Reproducing production schedule retirement incident. |
