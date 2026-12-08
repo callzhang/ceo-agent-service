@@ -1985,11 +1985,20 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
 
     def claim_native_reply_dispatch(self, channel: str, delivery_key: str, *, operation: str) -> bool:
         """Commit the possible-effect boundary before calling the provider."""
+        return self.claim_native_reply_dispatch_receipt(channel, delivery_key, operation=operation) is not None
+
+    def claim_native_reply_dispatch_receipt(self, channel: str, delivery_key: str, *, operation: str) -> int | None:
         with self._immediate_write_transaction() as db:
             cursor = shared_action_lifecycle.claim_outbound_action(
                 db, channel=channel, delivery_key=delivery_key, operation=operation,
             )
-            return cursor.rowcount == 1
+            return cursor.lastrowid if cursor.rowcount == 1 else None
+
+    def record_native_reply_preflight_failure(self, channel: str, delivery_key: str, *, receipt_id: int, operation: str) -> None:
+        with self._immediate_write_transaction() as db:
+            shared_action_lifecycle.record_native_reply_preflight_failure(
+                db, channel=channel, delivery_key=delivery_key, receipt_id=receipt_id, operation=operation,
+            )
 
     def get_outbound_postfix_receipt(
         self,

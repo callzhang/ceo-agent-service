@@ -561,7 +561,7 @@ Session 可用性测试同样按真实 `AgentRun` 提供业务 `status`；缺失
 Workers 的当前 attempt 队列统计会排除 `agent_run_id` 指向旧 execution generation
 的记录，即使同一业务对象更新了 trigger message；旧 attempt 仍可在历史详情中查看。 同一队列查询将已有送达回执的会话和触发消息身份提取一次并去重，再按原身份核对当前失败记录，避免逐条重复扫描回执。
 
-对进入 Consumer/Audit 的 task，当前投影结合当前 execution_generation 的候选、审核、人工选择、System execution 和真实回执。模型 run 完成或 Audit approve 不等于动作成功。System 已开始的精确动作在同一 candidate/review/generation/selection 下恢复；确认成功的持久化回执可完成执行投影，不要求为取得回执重新运行模型。已经开始的精确动作，其结果（verified／confirmed_no_effect／uncertain／failed）在 Task 的 execution_generation 已轮换之后仍然记录到该动作的原 Attempt，规则与供应商回执一致；轮换不会让已对外执行的动作停在未确认状态。DWS 消息写入 dry-run 返回结构化 `reason=invalid_request` 且 `stage=tool_validation` 时，请求在派发前已被拒绝，记录为 `confirmed_no_effect` 和明确输入失败；其他执行后或结果不明的 provider 异常仍按原规则保留为 `uncertain`。无法确认的外部结果保持 uncertain，不取得再次发送资格。自动技术重试在同一 generation/revision 追加 turn；明确的人工 rerun 或来源补充通过正式入口创建新 generation；旧 run、attempt、session、runtime event 和回执保留为历史事实。真实 pending/processing 仍显示等待/执行中，旧 generation 的失败不覆盖当前进展。
+对进入 Consumer/Audit 的 task，当前投影结合当前 execution_generation 的候选、审核、人工选择、System execution 和真实回执。模型 run 完成或 Audit approve 不等于动作成功。System 已开始的精确动作在同一 candidate/review/generation/selection 下恢复；确认成功的持久化回执可完成执行投影，不要求为取得回执重新运行模型。已经开始的精确动作，其结果（verified／confirmed_no_effect／uncertain／failed）在 Task 的 execution_generation 已轮换之后仍然记录到该动作的原 Attempt，规则与供应商回执一致；轮换不会让已对外执行的动作停在未确认状态。DWS 消息写入 dry-run 返回结构化 `reason=invalid_request` 且 `stage=tool_validation` 时，请求在派发前已被拒绝，记录为 `confirmed_no_effect` 和明确输入失败；其他 dry-run 失败也确认写入未执行并走无效果重试；实际发送后或结果不明的 provider 异常仍按原规则保留为 `uncertain`。无法确认的外部结果保持 uncertain，不取得再次发送资格。自动技术重试在同一 generation/revision 追加 turn；明确的人工 rerun 或来源补充通过正式入口创建新 generation；旧 run、attempt、session、runtime event 和回执保留为历史事实。真实 pending/processing 仍显示等待/执行中，旧 generation 的失败不覆盖当前进展。
 
 `needs_human` 的有效绑定选项对应已审核的 task-class 规则分支，由 System Executor 执行；停止选项按原方案写入 skipped 和原因。历史 `requested_input` 或新增事实作为新输入进入 Consumer/Audit 生成并审核新 revision，不能改写已经批准的方案，也不能将历史输入问题重新激活成当前 `needs_human`。旧无绑定选项不可执行，未收到规则反馈时不猜测决定。
 
@@ -2319,7 +2319,7 @@ Frozen task Skill reads are paged for every Consumer/Audit runtime: `read_task_s
 
 ## 发送前参数验证与纠错
 
-DWS 文字发送、原生引用回复和文件发送先调用同一命令的原生 `--dry-run`。只有该发送前阶段明确返回本地参数校验错误，System 才记录 `confirmed_no_effect`，保留完整提供方错误，并把执行结果记录为 `external_action_input_invalid`。实际发送或后续读回阶段的错误、超时、已有回执继续沿用原有核验规则；不凭错误类别推断未发送。
+DWS 文字发送、原生引用回复和文件发送先调用同一命令的原生 `--dry-run`。原生回复的预检异常还将该次精确派发领取标为 `confirmed_no_effect`，重启后可重新领取；真实发送已开始或标记前中断时仍只对账。该发送前阶段的 DWS 异常记录为 `confirmed_no_effect` 并保留完整提供方错误；明确的参数校验拒绝记录为 `external_action_input_invalid`，其他预检失败沿现有无效果重试路径处理。实际发送或后续读回阶段的错误、超时、已有回执继续沿用原有核验规则；不凭错误类别推断未发送。
 
 无效果证据与执行失败在同一事务保存，避免中途重启再派发旧参数。Consumer 收到原始错误和本方案已核验动作的回执，依据真实来源修正参数后重新经 Audit；模型技术重试或服务重启后从持久执行结果重建同一反馈。每个任务输入修订沿用最多四次自动尝试，耗尽保留真实失败，不转为人工决策。已完成动作不重新执行，原失败和回执历史保留。
 

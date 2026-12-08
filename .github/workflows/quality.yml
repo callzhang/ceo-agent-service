@@ -44,6 +44,12 @@ jobs:
           cache: pip
       - run: sudo apt-get update && sudo apt-get install -y zsh
       - run: python -m pip install '.[dev]'
+      - name: Install Chromium for the shard containing the unsubscribe browser test
+        run: |
+          selected=$(python -m pytest --collect-only -q | awk '/^tests\/e2e\/test_email_unsubscribe_audited.py::test_direct_email_worker_unsubscribes_two_page_flow_and_preserves_evidence$/ { found=1 } END { if (found) print "yes" }')
+          if [ "$selected" = yes ]; then
+            python -m playwright install --with-deps chromium
+          fi
       - run: npm run test:local -- --maxfail=0 --verbosity=1 --tb=short
 
   frontend-tests:

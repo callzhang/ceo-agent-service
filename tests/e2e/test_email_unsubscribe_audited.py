@@ -13,6 +13,7 @@ from pathlib import Path
 import smtplib
 import socket
 import sqlite3
+import sys
 from threading import Thread
 from urllib.parse import urlsplit
 
@@ -415,6 +416,10 @@ def test_direct_email_worker_unsubscribes_two_page_flow_and_preserves_evidence(
                 "profile_path": profile.profile_dir,
             }
         )
+        # Linux CI cannot run the macOS Ego Lite binary. Exercise the same
+        # dedicated-profile launcher with Playwright's installed Chromium there.
+        if sys.platform.startswith("linux"):
+            monkeypatch.setattr("app.service_browser.EGO_EXECUTABLE", Path(playwright.chromium.executable_path))
         return launch_persistent_email_context(
             playwright,
             profile,
