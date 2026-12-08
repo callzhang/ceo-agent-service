@@ -56,6 +56,8 @@ reverts committed work they did not author.
 
 ## Current claims
 
+| codex-repair-18994-ci | tests/test_hourly_dry_run_launchd.py; tests/test_audit_web.py; tests/e2e/test_email_unsubscribe_audited.py; .github/workflows/quality.yml; own claim | Align stale CI contracts with configured production OKR source and browser-neutral notification UI. | Active in PR 416 worktree. |
+
 
 
 
