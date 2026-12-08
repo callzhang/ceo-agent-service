@@ -56,7 +56,6 @@ reverts committed work they did not author.
 
 ## Current claims
 
-| codex-repair-reply-18994 | app/dws_client.py message-write preflight; app/system_executor.py preflight outcome; tests/test_dws_client.py; tests/test_system_executor.py; docs/runtime-mechanism.md; own claim | Distinguish failed dry-run from an uncertain dispatched write and preserve input-validation classification. | Active in isolated repair worktree. |
 
 
 
