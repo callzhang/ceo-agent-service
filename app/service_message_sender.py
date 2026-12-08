@@ -172,18 +172,29 @@ class ServiceMessageSender:
         )
         if persisted_receipt is not None:
             provider_result = persisted_receipt
-        elif self.store.claim_native_reply_dispatch(
-            message.channel, message.delivery_key, operation="send_reply_to_trigger",
-        ):
-            provider_result = self.dingtalk.send_reply_to_trigger(
-                conversation, trigger, message.final_body,
-            )
         else:
-            provider_result = self.dingtalk.reconcile_reply_to_trigger(
-                conversation, trigger, message.final_body,
+            claim_id = self.store.claim_native_reply_dispatch_receipt(
+                message.channel, message.delivery_key, operation="send_reply_to_trigger",
             )
-            if provider_result is None:
-                raise RuntimeError("dingtalk_reply_reconciliation_inconclusive")
+            if claim_id is not None:
+                from app.dws_client import DwsError
+                try:
+                    provider_result = self.dingtalk.send_reply_to_trigger(
+                        conversation, trigger, message.final_body,
+                    )
+                except DwsError as exc:
+                    if exc.pre_action_failure or exc.message_preflight_failure:
+                        self.store.record_native_reply_preflight_failure(
+                            message.channel, message.delivery_key, receipt_id=claim_id,
+                            operation="send_reply_to_trigger",
+                        )
+                    raise
+            else:
+                provider_result = self.dingtalk.reconcile_reply_to_trigger(
+                    conversation, trigger, message.final_body,
+                )
+                if provider_result is None:
+                    raise RuntimeError("dingtalk_reply_reconciliation_inconclusive")
         # Preserve the accepted provider task even while its delivery is unknown.
         # Recovery rechecks this exact receipt instead of dispatching again.
         if isinstance(provider_result, dict) and provider_result.get("success") is not False:

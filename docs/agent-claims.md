@@ -56,6 +56,8 @@ reverts committed work they did not author.
 
 ## Current claims
 
+| codex-repair-reply-18994-review | app/shared_action_lifecycle.py outbound claim; app/store.py native reply claim; app/service_message_sender.py native reply; tests/test_native_reply_reconciliation.py; docs/runtime-mechanism.md; README.md and tests/test_documentation_contract.py cron count; own claim | Address review and stale cron documentation CI failure. | Active in repair worktree. |
+
 
 
 

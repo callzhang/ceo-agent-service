@@ -23,6 +23,60 @@ class InterruptedReply:
         return {"state": "sent"}
 
 
+def test_native_preflight_failure_can_retry_after_restart(tmp_path, monkeypatch):
+    from app.dws_client import DwsError
+
+    path = tmp_path / "reply.sqlite"
+    client = DwsClient()
+    commands = []
+    def run(command, **kwargs):
+        commands.append(command)
+        if len(commands) == 1:
+            raise DwsError("rate limited", code="430104")
+        return {"success": True, "result": {"openMessageId": "sent"}}
+    monkeypatch.setattr(client, "run_json", run)
+    monkeypatch.setattr(client, "resolve_native_reply_sender", lambda trigger: trigger)
+    monkeypatch.setattr(client, "verify_message_send_result", lambda result: {"state": "sent"})
+    conversation = DingTalkConversation(open_conversation_id="cid", title="Group", single_chat=False, unread_point=0)
+    trigger = DingTalkMessage(open_conversation_id="cid", open_message_id="trigger", conversation_title="Group", single_chat=False, sender_name="Mina", sender_open_dingtalk_id="sender", create_time="2026-10-01T21:00:00Z", content="Status?")
+    sender = ServiceMessageSender(store=AutoReplyStore(path), dingtalk=client)
+    prepared = sender.prepare(channel="dingtalk", delivery_key="reviewed", body="Status")
+    with pytest.raises(DwsError):
+        sender.send_dingtalk_reply_to_trigger_prepared(prepared, conversation=conversation, trigger=trigger)
+    restarted = ServiceMessageSender(store=AutoReplyStore(path), dingtalk=client)
+    result = restarted.send_dingtalk_reply_to_trigger_prepared(prepared, conversation=conversation, trigger=trigger)
+    assert result.provider_result["success"] is True
+    assert len(commands) == 3
+    assert "--dry-run" in commands[0] and "--dry-run" in commands[1]
+    assert "--dry-run" not in commands[2]
+
+
+def test_native_reply_failure_after_preflight_never_reclaims_dispatch(tmp_path, monkeypatch):
+    from app.dws_client import DwsError
+
+    path = tmp_path / "reply.sqlite"
+    client = DwsClient()
+    commands = []
+    def run(command, **kwargs):
+        commands.append(command)
+        if "--dry-run" in command:
+            return {"dry_run": True}
+        raise DwsError("delivery unknown")
+    monkeypatch.setattr(client, "run_json", run)
+    monkeypatch.setattr(client, "resolve_native_reply_sender", lambda trigger: trigger)
+    monkeypatch.setattr(client, "reconcile_reply_to_trigger", lambda *args: None)
+    conversation = DingTalkConversation(open_conversation_id="cid", title="Group", single_chat=False, unread_point=0)
+    trigger = DingTalkMessage(open_conversation_id="cid", open_message_id="trigger", conversation_title="Group", single_chat=False, sender_name="Mina", sender_open_dingtalk_id="sender", create_time="2026-10-01T21:00:00Z", content="Status?")
+    sender = ServiceMessageSender(store=AutoReplyStore(path), dingtalk=client)
+    prepared = sender.prepare(channel="dingtalk", delivery_key="reviewed", body="Status")
+    with pytest.raises(DwsError):
+        sender.send_dingtalk_reply_to_trigger_prepared(prepared, conversation=conversation, trigger=trigger)
+    restarted = ServiceMessageSender(store=AutoReplyStore(path), dingtalk=client)
+    with pytest.raises(RuntimeError, match="reconciliation_inconclusive"):
+        restarted.send_dingtalk_reply_to_trigger_prepared(prepared, conversation=conversation, trigger=trigger)
+    assert len(commands) == 2
+
+
 @pytest.mark.parametrize("found", [False, True])
 def test_restart_reconciles_interrupted_native_reply_without_resending(tmp_path, found):
     path = tmp_path / "reply.sqlite"

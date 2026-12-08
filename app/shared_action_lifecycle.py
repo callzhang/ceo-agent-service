@@ -552,7 +552,7 @@ def claim_outbound_action(db, *, channel, delivery_key, operation):
     if not operation:
         raise ValueError('actual provider operation is required')
     dispatched = db.execute(
-        'select operation,target from action_receipts where action_id=? and dispatched_at is not null',
+        "select operation,target from action_receipts where action_id=? and dispatched_at is not null and (status is null or status<>'confirmed_no_effect')",
         (action_id,),
     ).fetchone()
     if dispatched is not None:
@@ -565,6 +565,25 @@ def claim_outbound_action(db, *, channel, delivery_key, operation):
         'dispatched_at': clock, 'created_at': clock, 'updated_at': clock,
     })
     return storage.ActionWriteResult(receipt_id, 1)
+
+
+
+def record_native_reply_preflight_failure(db, *, channel, delivery_key, receipt_id, operation):
+    """Mark only the caller's exact dispatch claim as having no provider write."""
+    if not db.in_transaction:
+        raise ValueError('prepared Action outcome requires caller-owned transaction')
+    action_id = _prepared_message_action_id(db, channel, delivery_key)
+    row = db.execute(
+        "update action_receipts set status='confirmed_no_effect', "
+        "outcome_json=?, updated_at=current_timestamp "
+        "where id=? and action_id=? and operation=? and target=? "
+        "and status is null and dispatched_at is not null and provider_result_json is null "
+        "and not exists(select 1 from actions where id=? and action_prepared_receipt_id is not null) returning id",
+        ('{"reason":"native_reply_pre_action_failure"}', receipt_id, action_id,
+         operation, delivery_key, action_id),
+    ).fetchone()
+    if row is None:
+        raise ValueError('native reply dispatch claim changed')
 
 
 def record_outbound_action_receipt(db, *, channel, delivery_key, provider_result_json, operation):
