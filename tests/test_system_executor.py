@@ -622,6 +622,58 @@ def test_send_validation_rejection_preserves_error_and_requests_consumer_correct
     assert store.ledger is None
 
 
+def test_message_dry_run_rate_limit_is_confirmed_no_effect_and_retryable(monkeypatch):
+    from app.dws_client import DwsClient, DwsError
+
+    provider_error = {"category": "api", "reason": "business_error", "server_error_code": "430104"}
+    calls = []
+    def reject(command, **kwargs):
+        calls.append(command)
+        raise DwsError("rate limited", code="430104", server_key="im", provider_error=provider_error)
+    client = DwsClient()
+    monkeypatch.setattr(client, "run_json", reject)
+
+    class RaisingHandler:
+        def dispatch(self, action, **kwargs):
+            return client.reply_message("conversation", "trigger", "sender", "body")
+
+    store = FakeStore(_candidate())
+    result = SystemExecutor(store, {("test", "act"): RaisingHandler()}, owner="worker").execute(
+        store.get_reply_task(1), 1, 2,
+    )
+    assert len(calls) == 1 and "--dry-run" in calls[0]
+    assert result.error.code == "external_action_no_effect"
+    assert result.error.retryable is True
+    assert store.attempts[0]["status"] == "confirmed_no_effect"
+    assert json.loads(store.attempts[0]["result_json"])["provider_error"] == provider_error
+    assert store.ledger is None
+
+
+def test_message_failure_after_dry_run_remains_uncertain(monkeypatch):
+    from app.dws_client import DwsClient, DwsError
+
+    calls = []
+    def run(command, **kwargs):
+        calls.append(command)
+        if "--dry-run" in command:
+            return {"dry_run": True}
+        raise DwsError("delivery unknown", code="430104")
+    client = DwsClient()
+    monkeypatch.setattr(client, "run_json", run)
+
+    class RaisingHandler:
+        def dispatch(self, action, **kwargs):
+            return client.reply_message("conversation", "trigger", "sender", "body")
+
+    store = FakeStore(_candidate())
+    result = SystemExecutor(store, {("test", "act"): RaisingHandler()}, owner="worker").execute(
+        store.get_reply_task(1), 1, 2,
+    )
+    assert len(calls) == 2
+    assert result.error.code == "external_action_uncertain"
+    assert store.attempts[0]["status"] == "uncertain"
+
+
 def test_prior_alternative_with_same_identity_different_body_cannot_be_reused():
     current = _candidate()
     old_plan = current.proposal.model_dump(mode="json")
