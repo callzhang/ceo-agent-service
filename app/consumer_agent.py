@@ -1178,7 +1178,11 @@ def _prepare_reviewable_candidate(parsed, *, store, task, context, proposal_revi
                 or target != {"conversation_id": task.conversation_id,
                               "message_id": task.trigger_message_id}
                 or f"message:{task.trigger_message_id}" not in parsed.purpose_output["evidence_refs"]):
-            raise ResultParseError("Operator handoff must refer to the original DingTalk message.")
+            raise ResultParseError(
+                "Operator handoff must refer to the original DingTalk message: target is its "
+                "conversation_id and message_id, and evidence_refs includes "
+                f"message:{task.trigger_message_id if task else '<message_id>'}."
+            )
     if (parsed.purpose_output or {}).get("action") == "request_access":
         from app.consumer_purpose_retry import verified_access_request_for_file
         file_id = (parsed.purpose_output or {}).get("target", {}).get("file_id")

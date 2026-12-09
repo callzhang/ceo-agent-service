@@ -212,3 +212,31 @@ def test_dingtalk_operator_handoff_has_no_outbound_plan(action):
         wire.model_validate({**request, 'payload': {'content': 'Reply to the group'}})
     with pytest.raises(ValidationError):
         consumer_wire_model('oa').model_validate(request)
+
+
+def test_handoff_contract_states_original_message_reference_format():
+    from app.agent_wire_contracts import consumer_wire_model
+
+    description = consumer_wire_model('general').model_json_schema()['$defs']['_ConsumerWire'][
+        'properties']['evidence_refs']['description']
+    assert 'message:<message_id>' in description
+
+
+def test_handoff_rejection_names_the_required_message_reference(tmp_path):
+    from test_agent_orchestrator import task_and_context
+    from app.agent_result import ResultParseError
+    from app.agent_wire_contracts import consumer_wire_model
+    from app.consumer_agent import _prepare_reviewable_candidate
+
+    store, task, context = task_and_context(tmp_path)
+    result = consumer_wire_model('general').model_validate({
+        'action': 'handoff_principal', 'reason': 'Needs the principal.',
+        'target': {'conversation_id': task.conversation_id, 'message_id': task.trigger_message_id},
+        'payload': {}, 'evidence_refs': [task.trigger_message_id],
+        'summary': 'handoff', 'risk': 'high', 'confidence': 1.0, 'rule_coverage': 1.0,
+        'information_completeness': 1.0,
+    }).to_result()
+    with pytest.raises(ResultParseError) as error:
+        _prepare_reviewable_candidate(result, store=store, task=task, context=context,
+                                       proposal_revision=1, source_client=None)
+    assert f'message:{task.trigger_message_id}' in str(error.value)

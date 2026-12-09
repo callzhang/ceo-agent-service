@@ -136,7 +136,8 @@ class ConsumerPurposeOutput(_Strict):
             "Required on every purpose output. List the source or artifact "
             "references supporting this action when available; use an empty "
             "list when none apply. For retry, include at least one reference "
-            "that verifies the access request."
+            "that verifies the access request. A handoff_* action must include "
+            "the original trigger message as message:<message_id>."
         )
     )
 
