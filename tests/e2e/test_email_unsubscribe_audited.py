@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from app import service_browser
 from app.action_storage import email_action_projection
 from app.configs_definitions import config_projection
 from app.email_canonical_storage import email_message_projection
@@ -62,6 +63,18 @@ OPEN_OPERATION_REFERENCE = (
 CONFIRM_OPERATION_REFERENCE = (
     "unsubscribe-operation:" + sha256(b"audited-e2e-confirm").hexdigest()
 )
+
+
+class _DefaultChromium:
+    """Launch Playwright's bundled Chromium instead of the Ego Lite executable."""
+
+    def __init__(self, playwright: object) -> None:
+        self.chromium = self
+        self._chromium = playwright.chromium
+
+    def launch_persistent_context(self, **kwargs: object) -> object:
+        kwargs.pop("executable_path")
+        return self._chromium.launch_persistent_context(**kwargs)
 
 
 class _LoopbackServer(ThreadingHTTPServer):
@@ -409,6 +422,10 @@ def test_direct_email_worker_unsubscribes_two_page_flow_and_preserves_evidence(
 
     def launch_for_fixture(playwright, profile, *, headless=True, **kwargs):
         assert allowed_browser_destination is not None
+        if not service_browser.EGO_EXECUTABLE.exists():
+            # Ego Lite is a macOS app; hosts without it (CI) drive the same
+            # launch path with Playwright's own headless Chromium.
+            playwright = _DefaultChromium(playwright)
         browser_launches.append(
             {
                 "headless": headless,
