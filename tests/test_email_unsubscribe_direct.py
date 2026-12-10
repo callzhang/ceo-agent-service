@@ -46,6 +46,7 @@ from app.email_unsubscribe_direct import (
     DirectEmailUnsubscribeOperation,
     opening_operation,
     run_direct_unsubscribe,
+    run_unsubscribe_in_dedicated_profile,
 )
 from app.store import AutoReplyStore
 
@@ -953,6 +954,35 @@ def test_an_unexpected_browser_exception_leaves_its_class_in_the_evidence(
     assert "session-secret" not in result["evidence"]
     assert "AbCdEf0123456789" not in result["evidence"]
     assert email_store.get_email_unsubscribe_receipt(ACTION_IDENTITY) is None
+
+
+def test_a_profile_that_will_not_open_says_why_in_the_evidence() -> None:
+    # Reply Attempt 19381 (2026-12-10) and nine earlier tasks failed as the bare
+    # email_unsubscribe_browser_session_unavailable: the exception that kept
+    # the profile from opening was discarded, so the cause was undiagnosable.
+    class RefusingManager:
+        def start(self, **_kwargs: object) -> object:
+            raise OSError(
+                "launch failed for https://mail.example.com/u?token="
+                "AbCdEf0123456789AbCdEf0123456789xyz cookie=session-secret"
+            )
+
+        def close_action(self, _action_identity: str) -> None:
+            return None
+
+    result = run_unsubscribe_in_dedicated_profile(
+        _effect(),
+        ENTRY,
+        profile=object(),
+        session_manager=RefusingManager(),
+    )
+
+    assert result.outcome is UnsubscribeOutcome.FAILED_BROWSER
+    assert result.error_code == "email_unsubscribe_browser_session_unavailable"
+    assert result.error_detail.startswith("OSError: launch failed for")
+    assert "://" not in result.error_detail
+    assert "session-secret" not in result.error_detail
+    assert "AbCdEf0123456789" not in result.error_detail
 
 
 def test_a_modelled_browser_failure_names_its_category_as_the_detail() -> None:
