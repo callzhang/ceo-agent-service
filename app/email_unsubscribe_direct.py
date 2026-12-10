@@ -405,12 +405,14 @@ def run_unsubscribe_in_dedicated_profile(
             effect_digest=effect.effect_digest,
             open_session=open_session,
         )
-    except Exception:  # noqa: BLE001 - a profile this service cannot open
+    except Exception as exc:  # noqa: BLE001 - a profile this service cannot open
         _close_session(manager, profile, effect.action_identity)
         return make_unsubscribe_result(
             UnsubscribeOutcome.FAILED_BROWSER,
             [],
             error_code="email_unsubscribe_browser_session_unavailable",
+            # Attempt 19364: the code alone cannot say which open step failed.
+            error_detail=browser_failure_detail(exc),
         )
     def execute_and_persist() -> UnsubscribeExecutionResult:
         if start_execution is not None:
