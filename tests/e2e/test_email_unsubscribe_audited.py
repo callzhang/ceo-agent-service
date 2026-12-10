@@ -10,6 +10,7 @@ import imaplib
 import json
 import os
 from pathlib import Path
+import shutil
 import smtplib
 import socket
 import sqlite3
@@ -419,11 +420,15 @@ def test_direct_email_worker_unsubscribes_two_page_flow_and_preserves_evidence(
 
         if not service_browser.EGO_EXECUTABLE.exists():
             # Ego Lite is a macOS application. On a machine without it (CI)
-            # the same launch path runs against Playwright's own Chromium.
+            # the same launch path runs against the system Chrome that the
+            # runner image provides, else Playwright's own Chromium.
+            system_chrome = shutil.which("google-chrome") or shutil.which(
+                "chromium"
+            )
             monkeypatch.setattr(
                 service_browser,
                 "EGO_EXECUTABLE",
-                Path(playwright.chromium.executable_path),
+                Path(system_chrome or playwright.chromium.executable_path),
             )
         return launch_persistent_email_context(
             playwright,
