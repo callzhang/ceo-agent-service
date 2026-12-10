@@ -112,27 +112,12 @@ def test_main_launch_agent_runs_single_keepalive_supervisor():
     assert 'CEO_DING_ROBOT_NAME="${CEO_DING_ROBOT_NAME:-磊哥}"' in command[2]
     assert "CEO_NOT_SEND_MESSAGE=0" in command[2]
     assert "CEO_LIVE_SEND_BLOCKERS_ACCEPTED=1" in command[2]
-    assert "CEO_OKR_LIVE_SOURCE_COMMAND" in command[2]
+    # The OKR source comes from the service's configured Ego Lite session
+    # (a5ee8d4e3); the launcher no longer injects the headless default.
+    assert "CEO_OKR_LIVE_SOURCE_COMMAND" not in command[2]
+    assert "dingteam_okr_headless_source.py" not in command[2]
     assert "CEO_CODEX_MODEL" not in command[2]
     assert "CEO_CODEX_MODEL_REASONING_EFFORT" not in command[2]
-    assert "dingteam_okr_headless_source.py --user-id " in command[2]
-    assert "'{user_id}'" in command[2]
-    assert "'{period_label}'" in command[2]
-    assert 'if [[ -z "${CEO_OKR_LIVE_SOURCE_COMMAND:-}" ]]' in command[2]
-    probe = subprocess.run(
-        [
-            "zsh",
-            "-fc",
-            command[2].split("\nexec ", 1)[0]
-            + '; print -r -- "$CEO_OKR_LIVE_SOURCE_COMMAND"',
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-        env={"HOME": "/tmp/ceo-test-home", "CEO_SERVICE_ROOT": "/tmp"},
-    )
-    assert probe.returncode == 0, probe.stderr
-    assert "--user-id {user_id} --period-label {period_label}" in probe.stdout
     env = plist["EnvironmentVariables"]
     assert "HTTP_PROXY" not in env
     assert "HTTPS_PROXY" not in env

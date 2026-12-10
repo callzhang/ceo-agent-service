@@ -955,6 +955,35 @@ def test_an_unexpected_browser_exception_leaves_its_class_in_the_evidence(
     assert email_store.get_email_unsubscribe_receipt(ACTION_IDENTITY) is None
 
 
+def test_a_profile_that_will_not_open_names_why_in_the_failure_detail(tmp_path: Path) -> None:
+    # Attempt 19364 (2026-12-10) ended as email_unsubscribe_browser_session_unavailable
+    # with nothing recorded about which open step raised.
+    from app.email_unsubscribe_direct import run_unsubscribe_in_dedicated_profile
+
+    class _Manager:
+        def start(self, **_kwargs):
+            raise OSError("chromium exited while opening https://x.example/p?token=abc cookie=s3cret")
+
+        def close_action(self, *_args, **_kwargs):
+            pass
+
+    class _Profile:
+        def clear_audit_session(self, *_args, **_kwargs):
+            pass
+
+    result = run_unsubscribe_in_dedicated_profile(
+        _effect(),
+        ENTRY,
+        profile=_Profile(),
+        session_manager=_Manager(),
+    )
+
+    assert result.error_code == "email_unsubscribe_browser_session_unavailable"
+    assert result.error_detail.startswith("OSError: chromium exited while opening")
+    assert "://" not in result.error_detail
+    assert "s3cret" not in result.error_detail
+
+
 def test_a_modelled_browser_failure_names_its_category_as_the_detail() -> None:
     browser = ScriptedBrowser(
         [

@@ -3745,7 +3745,7 @@ def execute_unsubscribe_in_dedicated_profile(
 
     manager = session_manager or email_browser_session_manager(profile)
 
-    def session_failure() -> UnsubscribeExecutionResult:
+    def session_failure(cause: Exception | None = None) -> UnsubscribeExecutionResult:
         journal = [
             RedactedUnsubscribeStep(
                 operation=step["operation"],
@@ -3758,6 +3758,9 @@ def execute_unsubscribe_in_dedicated_profile(
             UnsubscribeOutcome.FAILED_BROWSER,
             journal,
             error_code="email_unsubscribe_browser_session_unavailable",
+            error_detail=(
+                _browser_failure_detail(cause) if cause is not None else ""
+            ),
         )
 
     def clear_session() -> None:
@@ -3803,9 +3806,9 @@ def execute_unsubscribe_in_dedicated_profile(
                 restored_session,
                 executed_prefix_length=executed_prefix_length,
             )
-        except Exception:
+        except Exception as exc:
             clear_session()
-            return session_failure()
+            return session_failure(exc)
     else:
         try:
             profile.clear_audit_session(effect.action_identity)
@@ -3814,9 +3817,9 @@ def execute_unsubscribe_in_dedicated_profile(
                 effect_digest=effect.effect_digest,
                 open_session=open_live_session,
             )
-        except Exception:
+        except Exception as exc:
             clear_session()
-            return session_failure()
+            return session_failure(exc)
 
     result = UnsubscribeExecutor(store, browser, owner=owner).execute(
         effect,
@@ -3833,9 +3836,9 @@ def execute_unsubscribe_in_dedicated_profile(
                 ),
             )
             manager.retain(effect.action_identity, effect_digest=effect.effect_digest)
-        except (EmailBrowserProfileError, UnsubscribeBrowserError, OSError):
+        except (EmailBrowserProfileError, UnsubscribeBrowserError, OSError) as exc:
             clear_session()
-            return session_failure()
+            return session_failure(exc)
     else:
         clear_session()
     return result
