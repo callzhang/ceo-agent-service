@@ -265,3 +265,33 @@ def test_task_retry_api_continues_exact_bounded_retryable_marker(tmp_path: Path)
     assert current.execution_generation != task.execution_generation
     assert store.get_service_state(marker_key) == marker
 
+
+
+def test_task_failed_after_approved_audit_retries_in_a_new_generation(tmp_path: Path):
+    # Tasks 423015 and 423079 failed in system execution after Audit approved;
+    # their latest run is the completed Audit, and the retry refused them.
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    assert store.enqueue_reply_task(
+        conversation_id="cid-exec", conversation_title="Group", single_chat=False,
+        trigger_message_id="msg-exec", trigger_create_time="2026-12-10T00:00:00Z",
+        trigger_sender="someone", trigger_text="please reply",
+        execution_generation="generation-1",
+    )
+    task = store.claim_reply_task(store.get_reply_task_for_message("cid-exec", "msg-exec").id)
+    audit = store.claim_agent_run(
+        task.id, task.execution_generation, role=AgentRole.AUDIT, proposal_revision=0,
+        turn_attempt=0, parent_agent_run_id=None, operation_id="audit-op", owner="test-worker",
+    ).run
+    store.complete_agent_run(audit.id, {"outcome": "approve"}, owner="test-worker")
+    store.fail_reply_task(
+        task.id, "prepared Action owner is missing",
+        expected_execution_generation=task.execution_generation,
+    )
+
+    response = _client(store).post(f"/api/console/history/tasks/{task.id}/retry")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["item"]["retried_run_id"] == audit.id
+    retried = store.get_reply_task(task.id)
+    assert retried.status == "pending"
+    assert retried.execution_generation != task.execution_generation

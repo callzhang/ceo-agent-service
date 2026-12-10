@@ -1244,7 +1244,7 @@ History 的回复类记录以 task 为核心：列表行带 `task_id` 与 `run_c
 `/history/tasks/<task_id>`；该页只读取 `tasks`、`runs` 和 Attempt 投影，列出 task 的全部 run
 （含历史执行代）与 Attempt，Attempt 详情页保持原样（规则见 `docs/architecture.md` 的「History 语义」）。
 
-`POST /api/console/history/tasks/{task_id}/retry` 对 Reply Task 校验当前执行代最新 Consumer/Audit run 的可重试证据。对直接 Email 退订 Task，只有当前不可变输入精确绑定退订 action identity，且没有 AgentRun、claim、receipt、effect 或 browser step 时，才在新 generation 排队。无执行标记时可开始；已有标记只在 task/action/input 完全匹配、状态为 `retryable`、错误码属于类型化瞬时浏览器错误且 retry budget 未耗尽时接续原预算。pending、unknown、身份不符或超预算标记保持原样并要求 reconciliation；不可变失败 Attempt 保留在 History。每个 action identity 最多 3 次显式重试，预算存于 service state，不随 generation 轮换重置。API 不执行 provider 操作、不写成功状态，worker 仍使用原 ActionPlan 和现有执行围栏。
+`POST /api/console/history/tasks/{task_id}/retry` 对 Reply Task 校验当前执行代最新 Consumer/Audit run 的可重试证据。最新 run 是已通过的 Audit（失败发生在系统执行阶段）时，同样在新执行代重开，等同 Attempt 级 rerun；没有 Attempt 记录的执行失败也能恢复。对直接 Email 退订 Task，只有当前不可变输入精确绑定退订 action identity，且没有 AgentRun、claim、receipt、effect 或 browser step 时，才在新 generation 排队。无执行标记时可开始；已有标记只在 task/action/input 完全匹配、状态为 `retryable`、错误码属于类型化瞬时浏览器错误且 retry budget 未耗尽时接续原预算。pending、unknown、身份不符或超预算标记保持原样并要求 reconciliation；不可变失败 Attempt 保留在 History。每个 action identity 最多 3 次显式重试，预算存于 service state，不随 generation 轮换重置。API 不执行 provider 操作、不写成功状态，worker 仍使用原 ActionPlan 和现有执行围栏。
 
 微信 History 将草稿准备和消息发送分别投影。新草稿默认显示「待本人发送」，仅读回确认后显示「发送已核验」并提供微信消息 ID。对于历史自动投递，同一任务、会话和当前执行代的最新投递为
 `failed` 或 `send_unknown` 时，失败 Attempt 继续在列表筛选、详情、状态计数和图表中显示
