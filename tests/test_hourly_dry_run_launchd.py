@@ -112,7 +112,9 @@ def test_main_launch_agent_runs_single_keepalive_supervisor():
     assert 'CEO_DING_ROBOT_NAME="${CEO_DING_ROBOT_NAME:-磊哥}"' in command[2]
     assert "CEO_NOT_SEND_MESSAGE=0" in command[2]
     assert "CEO_LIVE_SEND_BLOCKERS_ACCEPTED=1" in command[2]
-    assert "CEO_OKR_LIVE_SOURCE_COMMAND" in command[2]
+    # The installed service reads its configured Ego Lite OKR source (a5ee8d4e3),
+    # so the launcher must not force the headless-source default over it.
+    assert "CEO_OKR_LIVE_SOURCE_COMMAND" not in command[2]
     assert "CEO_CODEX_MODEL" not in command[2]
     assert "CEO_CODEX_MODEL_REASONING_EFFORT" not in command[2]
     assert "dingteam_okr_headless_source.py --user-id " in command[2]
