@@ -429,10 +429,11 @@ def test_direct_email_worker_unsubscribes_two_page_flow_and_preserves_evidence(
 
     def bundled_chromium(playwright, profile_dir, *, headless=True, **kwargs):
         # Ego Lite is a macOS app absent from CI; this test exercises the
-        # unsubscribe flow, so it drives Playwright's own Chromium instead.
+        # unsubscribe flow, so it drives the runner's installed Chrome (the
+        # python-tests job does not install Playwright's own Chromium).
         assert headless is True
         return playwright.chromium.launch_persistent_context(
-            user_data_dir=str(profile_dir), headless=True, **kwargs
+            user_data_dir=str(profile_dir), channel="chrome", headless=True, **kwargs
         )
 
     monkeypatch.setattr("app.service_browser.launch_service_browser", bundled_chromium)
