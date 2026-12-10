@@ -44,6 +44,13 @@ jobs:
           cache: pip
       - run: |
           command -v zsh >/dev/null && exit 0
+          # Some runners come up with only the Microsoft apt repository, so zsh
+          # has no candidate (seen on python-tests (8)): add the Ubuntu archive.
+          if ! apt-cache policy zsh | grep -q 'Candidate: [0-9]'; then
+            codename="$(. /etc/os-release && echo "$VERSION_CODENAME")"
+            echo "deb http://archive.ubuntu.com/ubuntu ${codename} main universe" |
+              sudo tee /etc/apt/sources.list.d/ci-ubuntu-archive.list >/dev/null
+          fi
           for attempt in 1 2 3; do
             sudo apt-get update && sudo apt-get install -y zsh && exit 0
             echo "apt attempt $attempt failed" >&2
@@ -80,6 +87,13 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: |
           command -v zsh >/dev/null && exit 0
+          # Some runners come up with only the Microsoft apt repository, so zsh
+          # has no candidate (seen on python-tests (8)): add the Ubuntu archive.
+          if ! apt-cache policy zsh | grep -q 'Candidate: [0-9]'; then
+            codename="$(. /etc/os-release && echo "$VERSION_CODENAME")"
+            echo "deb http://archive.ubuntu.com/ubuntu ${codename} main universe" |
+              sudo tee /etc/apt/sources.list.d/ci-ubuntu-archive.list >/dev/null
+          fi
           for attempt in 1 2 3; do
             sudo apt-get update && sudo apt-get install -y zsh && exit 0
             echo "apt attempt $attempt failed" >&2
