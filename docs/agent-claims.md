@@ -58,7 +58,6 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| claude-failed-retry-route-20261210 | app/agent_turn_runner.py route selection for a new turn; app/consumer_agent.py operator-handoff check; app/agent_contracts.py OA decision remark; app/system_action_handlers.py OA remark; focused tests; docs/runtime-mechanism.md retry paragraph | Retry a failed turn on a route that has not failed it; drop the evidence-ref format check; validate OA remark before Audit | 2026-12-10 |
 
 
 
