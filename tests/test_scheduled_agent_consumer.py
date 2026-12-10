@@ -1710,3 +1710,44 @@ def test_scheduled_context_lists_current_task_artifacts_without_their_contents(
         {"name": "plan.json", "sha256": hashlib.sha256(b'{"step":"analyze"}').hexdigest()},
     ]
     assert "do not expose" not in json.dumps(context)
+
+
+def test_scheduled_roles_fall_back_on_the_service_route_health(tmp_path):
+    from types import SimpleNamespace
+
+    from app.agent_runtime_contracts import RuntimeCapabilitySnapshot
+    from app.agent_runtime_router import AgentRuntimeRouter
+
+    store, run, options = fixture(tmp_path)
+    built = ScheduledAgentContextBuilder(options).build(run, reply_task_id=7)
+    runtime_config = load_runtime_config(
+        {"CEO_AGENT_RUNTIME_ROUTES": "claude_oauth,codex_oauth"}
+    )
+    built = replace(
+        built,
+        route=next(route for route in runtime_config.routes if route.name == "codex_oauth"),
+    )
+    now = datetime.now(UTC)
+    health = {"claude_oauth": RuntimeCapabilitySnapshot(
+        route_name="claude_oauth", healthy=True,
+        capabilities=frozenset({"structured_output", "local_schema_validation"}),
+        checked_at=now.isoformat(), expires_at=(now + timedelta(hours=1)).isoformat(),
+    )}
+    service = SimpleNamespace(router=AgentRuntimeRouter(
+        routes=runtime_config.routes, store=store, snapshots=health,
+    ))
+
+    orchestrator = build_scheduled_orchestrator(
+        store=store, built=built, runtime_config=runtime_config, runtime=service,
+    )
+
+    for role in (orchestrator.consumer, orchestrator.audit):
+        router = role.runtime_router
+        assert router._snapshots is health
+        assert [route.name for route in router._routes] == ["codex_oauth", "claude_oauth"]
+        # codex_oauth failed this turn: the next route is the healthy one,
+        # not "no eligible route" from an empty, never-refreshed registry.
+        decision = router.first_route_decision(
+            required_capabilities=frozenset(), excluded_routes=frozenset({"codex_oauth"}),
+        )
+        assert decision.route is not None and decision.route.name == "claude_oauth"

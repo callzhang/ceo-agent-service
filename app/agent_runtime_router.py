@@ -666,6 +666,12 @@ class AgentRuntimeRouter:
         self._snapshots = snapshots
         self._now = now or (lambda: datetime.now(UTC))
 
+    def with_routes(self, routes: Sequence[RuntimeRoute]) -> "AgentRuntimeRouter":
+        """The same live health evidence, tried in another route order."""
+        return AgentRuntimeRouter(
+            routes=routes, store=self._store, snapshots=self._snapshots, now=self._now,
+        )
+
     def first_eligible_route(
         self,
         *,

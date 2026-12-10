@@ -393,11 +393,14 @@ def build_scheduled_orchestrator(
     *, store: AutoReplyStore, built: ScheduledAgentContext, runtime_config,
     codex_bin: str = "codex", dry_run: bool = False,
     refresh_runtime_capabilities=None,
+    runtime=None,
 ):
     """Build both roles in the saved workdir, starting on the saved route.
 
     The saved route is tried first; a failure there takes the same fallback as
-    every other Agent turn, through the rest of the configured routes.
+    every other Agent turn, through the rest of the configured routes. The
+    fallback needs the service's live route health: a role built without the
+    service runtime judges every other route unproven and has no fallback.
     """
     from app.agent_orchestrator import AgentOrchestrator
     from app.audit_agent import AuditAgentRunner
@@ -418,6 +421,10 @@ def build_scheduled_orchestrator(
         "refresh_runtime_capabilities": refresh_runtime_capabilities,
         "execution_environment": execution_environment,
     }
+    if runtime is not None:
+        # Only the route health is shared; the adapters stay bound to the
+        # task's own workdir.
+        common["runtime_router"] = runtime.router.with_routes(scoped_config.routes)
     return AgentOrchestrator(
         store=store, consumer=ConsumerAgentRunner(**common, source_client=DwsClient()),
         audit=AuditAgentRunner(**common),

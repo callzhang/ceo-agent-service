@@ -297,8 +297,15 @@ def test_unknown_dingtalk_send_is_read_back_with_its_own_text_then_released(tmp_
 
     store = AutoReplyStore(tmp_path/'unknown-send.sqlite3')
     task, candidate, review, _ = _reviewed(store, result=reply("Earlier text"))
+    from app.service_message_sender import ServiceMessageSender
+
+    ServiceMessageSender(store=store, dingtalk=None).prepare(
+        channel='dingtalk', delivery_key='earlier-delivery', body='Earlier text',
+        feedback_base_url='',
+    )
     first = store.claim_candidate_execution(candidate['id'], review['id'], 'first', 60)
-    store.begin_candidate_action(first['id'], 'first', 0, 'reply-key')
+    store.begin_candidate_action(first['id'], 'first', 0, 'reply-key',
+        preparation_owner={'channel': 'dingtalk', 'delivery_key': 'earlier-delivery'})
     store.record_candidate_action_outcome(first['id'], 'first', 0, 'uncertain',
         {'reason': 'provider_exception'})
     store.finish_candidate_execution(first['id'], 'first', 'uncertain', {})
@@ -333,3 +340,21 @@ def test_unknown_dingtalk_send_is_read_back_with_its_own_text_then_released(tmp_
         'reply-key', 'confirmed_no_effect', {'verification': {'readback_verification': {
             'completeWindowReadback': True, 'exactMatchCount': 0}}})
     assert store.begin_candidate_action(current['id'], 'later', 0, 'reply-key')['status'] == 'dispatched'
+    # The earlier body was never sent; the revised reply is what this Action
+    # delivered, so the sent projection takes the revised body.
+    store.record_candidate_external_action(current['id'], 'later', 0, 'reply-key',
+        'reply_to_message', {'conversation_id': 'c', 'message_id': 'm'},
+        {'provider_result': {'id': 'sent'}, 'verification': {'state': 'sent'}})
+    sent = store.record_completed_agent_message_delivery(
+        agent_run_id=audit.id, external_action_key='reply-key',
+        business_object_key=task.business_object_key, action_identity='a',
+        operation='reply_to_message', target_identifiers={'conversation_id': 'c', 'message_id': 'm'},
+        conversation_id=task.conversation_id, trigger_message_id=task.trigger_message_id,
+        reply_text='Revised text',
+        provider_result={'provider_result': {'id': 'sent'}, 'verification': {'state': 'sent'}},
+    )
+    assert sent.reply_text == 'Revised text'
+    with store._connect() as connection:
+        bodies = [row[0] for row in connection.execute(
+            "select action_prepared_body from actions where action_external_action_key='reply-key'")]
+    assert bodies == ['Revised text']

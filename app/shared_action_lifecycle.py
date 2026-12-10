@@ -243,6 +243,24 @@ def record_direct_email_action_outcome(db, *, action_id, expected_status, expect
     return receipt_id
 
 
+def _earlier_body_was_never_sent(db, action_id):
+    """Whether readback proved the body stored on this Action never went out.
+
+    The Action keeps the first prepared body for its key. When an earlier
+    attempt was read back as not sent and a later approved revision was sent
+    instead, the sent body is the one this Action delivered.
+    """
+    receipts = db.execute(
+        'select status,provider_result_json from action_receipts where action_id=?',
+        (action_id,),
+    ).fetchall()
+    return (
+        any(row['status'] == 'confirmed_no_effect' for row in receipts)
+        # The only provider result is the send being recorded now.
+        and sum(row['provider_result_json'] is not None for row in receipts) <= 1
+    )
+
+
 def record_sent_action(db, *, operation=None, target_json=None, provider_json, result_digest,
                        external_action_key, business_object_key, action_identity,
                        channel, conversation_id, trigger_message_id, reply_text,
@@ -278,7 +296,13 @@ def record_sent_action(db, *, operation=None, target_json=None, provider_json, r
         })
     else:
         action = get_action(db, int(match['id']))
-        if action is not None and action['prepared_body'] not in (None, reply_text):
+        replaces_unsent_body = (
+            action is not None
+            and action['prepared_body'] not in (None, reply_text)
+            and _earlier_body_was_never_sent(db, action['id'])
+        )
+        if (action is not None and action['prepared_body'] not in (None, reply_text)
+                and not replaces_unsent_body):
             raise ValueError('conflicting message delivery projection')
         if action is None or (
             action['external_action_key'] != (external_action_key or None)
@@ -300,6 +324,8 @@ def record_sent_action(db, *, operation=None, target_json=None, provider_json, r
         ):
             if action[field] in (None, '') and value not in (None, ''):
                 changes[field] = value
+        if replaces_unsent_body:
+            changes['prepared_body'] = reply_text
         if action['operation'] is None and operation is not None:
             changes['operation'] = operation
         if action['agent_run_id'] is None and agent_run_id is not None:

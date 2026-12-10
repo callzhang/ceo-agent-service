@@ -1232,6 +1232,7 @@ def run_agent_cron_dispatcher_loop(
             store=store, built=built, runtime_config=runtime.config,
             dry_run=settings.dry_run,
             refresh_runtime_capabilities=runtime.refresh_runtime_capabilities,
+            runtime=runtime,
         ),
     )
     def consume_reply(envelope, guard) -> None:
