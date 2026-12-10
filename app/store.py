@@ -11154,7 +11154,8 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
         recovery_code: str = "",
         reset_runtime_sessions: bool = False,
     ) -> ReplyTask:
-        """Reopen a failed Consumer or Audit turn in a new runtime generation.
+        """Reopen a failed Consumer or Audit turn, or a failed execution of an
+        approved Audit, in a new runtime generation.
 
         The generation isolates immutable run history; it is not a new
         conversation.  A repaired turn resumes a still-accessible route
@@ -11174,8 +11175,10 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                 (task_id, task["execution_generation"] if task else None),
             ).fetchone()
             if not task or task["kind"] != "reply" or task["status"] != "failed" or not row \
-                    or int(row["id"]) != run_id or row["status"] != "failed" \
-                    or row["role"] not in {AgentRole.CONSUMER.value, AgentRole.AUDIT.value}:
+                    or int(row["id"]) != run_id \
+                    or row["role"] not in {AgentRole.CONSUMER.value, AgentRole.AUDIT.value} \
+                    or not (row["status"] == "failed"
+                            or (row["role"] == AgentRole.AUDIT.value and row["status"] == "completed")):
                 raise ValueError("failed reply task is not retryable")
             if reset_runtime_sessions:
                 input_id = task["claimed_input_id"] or task["current_input_id"]

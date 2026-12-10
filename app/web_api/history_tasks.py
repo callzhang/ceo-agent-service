@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.action_storage import REPLY_ATTEMPT_COMMON_SQL
+from app.store import AgentRole
 from app.web_api.common import json_safe, normalize_display_value, snapshot_at
 from app.wechat.reply_drafts import reply_drafts_for_tasks
 
@@ -286,7 +287,12 @@ def register_history_task_routes(app: FastAPI, store_factory: Any, *, dws_factor
             task.id, task.execution_generation, load_events=False
         )
         latest = runs[-1] if runs else None
-        if latest is None or latest.status != "failed":
+        # A task whose latest run is an approved Audit failed in system
+        # execution; it reopens like a failed turn, as an Attempt rerun does.
+        execution_failed = (
+            latest is not None and latest.role is AgentRole.AUDIT and latest.status == "completed"
+        )
+        if latest is None or (latest.status != "failed" and not execution_failed):
             return JSONResponse(
                 {
                     "ok": False,
@@ -301,6 +307,8 @@ def register_history_task_routes(app: FastAPI, store_factory: Any, *, dws_factor
         except (TypeError, json.JSONDecodeError):
             error = {}
         code = str(error.get("code") or "").strip() if isinstance(error, dict) else ""
+        if execution_failed:
+            code, error = "system_execution_failed", {"retryable": True}
         fresh_source_retry = code == "dependency_read_unavailable"
         if not code or (error.get("retryable") is not True and not fresh_source_retry):
             return JSONResponse(

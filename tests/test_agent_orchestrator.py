@@ -485,7 +485,7 @@ def test_uncertain_dingtalk_send_returns_to_consumer_for_receipt_followup(tmp_pa
                 "capability": "dingtalk-chat",
                 "operation": "send_group_message",
                 "target": {"conversation_id": "conversation"},
-                "payload": {"body": "Approved update"},
+                "payload": {"content": "Approved update"},
             }],
             "sourced_facts": [],
             "authored_judgment": "Supported",

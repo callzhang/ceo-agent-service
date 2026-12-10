@@ -149,7 +149,7 @@ action-specific target/payload 合同校验。已完成运行结果的 schema id
 
 Consumer 新结果中的每个 proposal action（包括 needs_human 选项内的 plan）都必须使用 `docs/system-action-contracts.md` 注册的 capability/operation pair。typed-result parser 在 Audit 前拒绝未注册 pair，并交由现有同会话结果修正处理；历史已持久化候选保持原样读取。该校验只确认动作名称已注册，不改变 Audit 判断、System Executor 分派或外部动作授权。
 
-Consumer 的动作专属合同在 `target`、`payload` 各自字段上校验，嵌套错误保留完整字段路径和数组位置，例如 `payload.remark`、`payload.actions.0.payload`。既有有界重试收到这些路径与合同说明，不包含被拒绝的输入值；原生 Schema、合法输入范围及审核、执行规则不变。
+Consumer 的动作专属合同在 `target`、`payload` 各自字段上校验，嵌套错误保留完整字段路径和数组位置，例如 `payload.remark`、`payload.actions.0.payload`。既有有界重试收到这些路径与合同说明，不包含被拒绝的输入值；原生 Schema、合法输入范围及审核、执行规则不变。钉钉消息类动作（`reply_to_message`、`send_message`、`send_group_message`、`send_direct_message`）必须在 `payload.content`（或 `text`、`reply_text`）带非空正文，否则在方案校验时退回 Consumer；不发消息就不提消息动作。
 
 Codex Audit 原生输出 Schema 的每个 `decision.anyOf` 分支都会为 `outcome` 同时声明字符串类型和固定值。虽然通用 JSON Schema 允许只写 `const`，Codex 的结构化输出校验要求显式 `type`；省略会在模型运行前被拒绝为无效 Schema。
 
@@ -1133,6 +1133,7 @@ Reply Task。它独立于同步业务 worker，因此即使该 worker 卡在单�
 - 周 OKR 分析任务每次获得新的租约时使用新的 runtime 执行代次。单次执行中的结果格式修正保持有界；已终态的旧代次不得阻断同一分析任务在后续租约中的重新执行。
 - 周 OKR runtime 租约过期并已记录为技术失败时，启动恢复必须同步关闭仍为 `running` 的父分析任务；父任务不得在没有有效 runtime 所有者时继续显示执行中。
 - 所有需要 `BEGIN IMMEDIATE` 的 Store 写路径统一经过同一个有界重试事务。短暂的 SQLite 写锁在 Store 内等待并重试；只有超过上限的持续锁才上升为服务错误。队列 claim、反馈批处理和恢复路径不得绕过这一规则。
+- 图片下载失败的服务错误记在需要这张图的 Task 的触发消息上（详情写明图片所在消息），该 Task 完成后随之关闭；图片在被引用的上下文消息里时也一样。
 
 ### Cron trigger 与 Consumer Dispatcher
 
@@ -1244,7 +1245,7 @@ History 的回复类记录以 task 为核心：列表行带 `task_id` 与 `run_c
 `/history/tasks/<task_id>`；该页只读取 `tasks`、`runs` 和 Attempt 投影，列出 task 的全部 run
 （含历史执行代）与 Attempt，Attempt 详情页保持原样（规则见 `docs/architecture.md` 的「History 语义」）。
 
-`POST /api/console/history/tasks/{task_id}/retry` 对 Reply Task 校验当前执行代最新 Consumer/Audit run 的可重试证据。对直接 Email 退订 Task，只有当前不可变输入精确绑定退订 action identity，且没有 AgentRun、claim、receipt、effect 或 browser step 时，才在新 generation 排队。无执行标记时可开始；已有标记只在 task/action/input 完全匹配、状态为 `retryable`、错误码属于类型化瞬时浏览器错误且 retry budget 未耗尽时接续原预算。pending、unknown、身份不符或超预算标记保持原样并要求 reconciliation；不可变失败 Attempt 保留在 History。每个 action identity 最多 3 次显式重试，预算存于 service state，不随 generation 轮换重置。API 不执行 provider 操作、不写成功状态，worker 仍使用原 ActionPlan 和现有执行围栏。
+`POST /api/console/history/tasks/{task_id}/retry` 对 Reply Task 校验当前执行代最新 Consumer/Audit run 的可重试证据。最新 run 是已通过的 Audit（失败发生在系统执行阶段）时，同样在新执行代重开，等同 Attempt 级 rerun；没有 Attempt 记录的执行失败也能恢复。对直接 Email 退订 Task，只有当前不可变输入精确绑定退订 action identity，且没有 AgentRun、claim、receipt、effect 或 browser step 时，才在新 generation 排队。无执行标记时可开始；已有标记只在 task/action/input 完全匹配、状态为 `retryable`、错误码属于类型化瞬时浏览器错误且 retry budget 未耗尽时接续原预算。pending、unknown、身份不符或超预算标记保持原样并要求 reconciliation；不可变失败 Attempt 保留在 History。每个 action identity 最多 3 次显式重试，预算存于 service state，不随 generation 轮换重置。API 不执行 provider 操作、不写成功状态，worker 仍使用原 ActionPlan 和现有执行围栏。
 
 微信 History 将草稿准备和消息发送分别投影。新草稿默认显示「待本人发送」，仅读回确认后显示「发送已核验」并提供微信消息 ID。对于历史自动投递，同一任务、会话和当前执行代的最新投递为
 `failed` 或 `send_unknown` 时，失败 Attempt 继续在列表筛选、详情、状态计数和图表中显示

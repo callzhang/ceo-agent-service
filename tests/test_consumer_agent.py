@@ -67,6 +67,7 @@ from app.store import (
 from tests.runtime_route_env import claude_api_env, codex_api_env, set_env
 from tests.support.native_protocol import install_protocol_native_trajectories
 from tests.support.native_consumer_output_fixture import native_consumer_stream_for_command
+from app.codex_runner import output_schema_instructions
 
 
 @pytest.fixture(autouse=True)
@@ -3264,7 +3265,7 @@ def test_authored_reference_still_has_short_field_bound(store, task, context):
     with pytest.raises(ValueError, match="runtime_result_reference_text_too_large"):
         ConsumerAgentRunner(
             store=store, workspace=Path("/workspace"),
-            executor=CapturingExecutor(_proposal_jsonl({"reference": "x" * 513})),
+            executor=CapturingExecutor(_proposal_jsonl({"content": "Done.", "reference": "x" * 513})),
         ).run(task, context, proposal_revision=0, parent_agent_run_id=None)
 
 
@@ -3569,7 +3570,7 @@ def test_consumer_rejects_sensitive_result_payload(store, task, context, payload
         ConsumerAgentRunner(
             store=store,
             workspace=Path("/workspace"),
-            executor=CapturingExecutor(_proposal_jsonl(payload)),
+            executor=CapturingExecutor(_proposal_jsonl({"content": "Done.", **payload})),
         ).run(task, context, proposal_revision=0, parent_agent_run_id=None)
 
 
@@ -3988,6 +3989,10 @@ def _expected_empty_skill_session_contract(executor, context):
         "\n\n## 运行环境与能力说明（Runtime Context）"
     )
     assert marker
+    # The schema an API route carries as text is covered by the wire contract hash.
+    developer = developer.removesuffix(
+        "\n\n" + output_schema_instructions(native_output_schema_path("consumer", purpose="general"))
+    )
     contract = {
         "conversation_contract_hash": consumer_wire_contract_hash(),
         "developer_instructions_sha256": hashlib.sha256(

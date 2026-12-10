@@ -164,6 +164,10 @@ _OA_ACTION_TARGET_FIELDS = {
     "request_review": ("process_instance_id",),
 }
 
+DINGTALK_MESSAGE_OPERATIONS = frozenset({
+    "reply_to_message", "send_message", "send_group_message", "send_direct_message",
+})
+
 DINGTALK_MESSAGE_IDENTIFIER_FIELDS = (
     "conversation_id", "message_id", "source_message_id", "open_dingtalk_id",
     "user_id", "recipient_open_dingtalk_id", "sender_open_dingtalk_id",
@@ -291,6 +295,17 @@ class ProposedAction(BaseModel):
                 raise ValueError("dingtalk-doc create_document requires payload.content")
         if self.capability != "dingtalk-chat":
             return self
+        if self.operation in DINGTALK_MESSAGE_OPERATIONS and not any(
+            isinstance(self.payload.get(key), str) and self.payload[key].strip()
+            for key in ("content", "text", "reply_text")
+        ):
+            # Tasks 423015 and 422820: a reply_to_message carrying
+            # {"no_reply": true} passed Audit and failed only when the
+            # executor found no prepared message to send.
+            raise ValueError(
+                f"dingtalk-chat {self.operation} requires the message text in payload.content; "
+                "to send nothing, propose no message action"
+            )
         if self.operation == "send_file":
             if (len(self.target) != 1
                     or not set(self.target) <= {"conversation_id", "user_id", "open_dingtalk_id"}
