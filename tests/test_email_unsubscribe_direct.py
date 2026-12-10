@@ -1553,3 +1553,26 @@ def test_settlement_failure_keeps_the_recorded_attempt_without_a_duplicate(tmp_p
     assert result["attempt_id"] == rows[0]["id"]
     assert rows[0]["send_status"] == "completed"
     assert "Observed confirmation." in json.loads(rows[0]["mail_action_result_json"])["result_text"]
+
+
+def test_direct_session_open_failure_keeps_bounded_diagnosis(tmp_path):
+    """The profile failing to open must say why, not only the bare code (reply attempt 19365)."""
+    from app.email_browser_profile import EmailBrowserProfile
+    from app.email_unsubscribe_direct import run_unsubscribe_in_dedicated_profile
+
+    class BrokenManager:
+        def start(self, **_kwargs):
+            raise RuntimeError("profile locked at https://x.test/u?token=" + "a" * 40)
+
+        def close_action(self, _identity):
+            pass
+
+    entry = ENTRY
+    result = run_unsubscribe_in_dedicated_profile(
+        _effect(), entry, profile=EmailBrowserProfile(tmp_path / "runtime"),
+        session_manager=BrokenManager(),
+    )
+    assert result.error_code == "email_unsubscribe_browser_session_unavailable"
+    assert result.error_detail.startswith("RuntimeError")
+    assert "profile locked" in result.error_detail
+    assert "://" not in result.error_detail and "a" * 32 not in result.error_detail
