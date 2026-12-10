@@ -4899,7 +4899,7 @@ def test_browser_notifications_page_is_available(tmp_path: Path):
     response = client.get("/notifications")
 
     assert response.status_code == 200
-    assert "Chrome 通知" in response.text
+    assert "浏览器通知" in response.text
     assert "Notification.requestPermission" in response.text
     assert 'new EventSource("/notifications/events")' in response.text
     assert "navigator.serviceWorker" in response.text
