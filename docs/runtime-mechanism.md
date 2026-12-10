@@ -149,7 +149,7 @@ action-specific target/payload 合同校验。已完成运行结果的 schema id
 
 Consumer 新结果中的每个 proposal action（包括 needs_human 选项内的 plan）都必须使用 `docs/system-action-contracts.md` 注册的 capability/operation pair。typed-result parser 在 Audit 前拒绝未注册 pair，并交由现有同会话结果修正处理；历史已持久化候选保持原样读取。该校验只确认动作名称已注册，不改变 Audit 判断、System Executor 分派或外部动作授权。
 
-Consumer 的动作专属合同在 `target`、`payload` 各自字段上校验，嵌套错误保留完整字段路径和数组位置，例如 `payload.remark`、`payload.actions.0.payload`。既有有界重试收到这些路径与合同说明，不包含被拒绝的输入值；原生 Schema、合法输入范围及审核、执行规则不变。
+Consumer 的动作专属合同在 `target`、`payload` 各自字段上校验，嵌套错误保留完整字段路径和数组位置，例如 `payload.remark`、`payload.actions.0.payload`。既有有界重试收到这些路径与合同说明，不包含被拒绝的输入值；原生 Schema、合法输入范围及审核、执行规则不变。钉钉消息类动作（`reply_to_message`、`send_message`、`send_group_message`、`send_direct_message`）必须在 `payload.content`（或 `text`、`reply_text`）带非空正文，否则在方案校验时退回 Consumer；不发消息就不提消息动作。
 
 Codex Audit 原生输出 Schema 的每个 `decision.anyOf` 分支都会为 `outcome` 同时声明字符串类型和固定值。虽然通用 JSON Schema 允许只写 `const`，Codex 的结构化输出校验要求显式 `type`；省略会在模型运行前被拒绝为无效 Schema。
 

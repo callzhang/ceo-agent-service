@@ -1446,3 +1446,15 @@ def test_oa_decision_without_remark_is_returned_before_review():
         ProposedAction.model_validate(action)
     action["payload"] = {"remark": "Receipt and budget verified."}
     assert ProposedAction.model_validate(action).payload["remark"]
+
+
+@pytest.mark.parametrize("payload", [{"no_reply": True}, {"stage": "read skill pages first"}, {"content": "  "}])
+def test_dingtalk_message_action_without_text_is_returned_before_review(payload):
+    action = {
+        **_proposal()["actions"][0], "capability": "dingtalk-chat", "operation": "reply_to_message",
+        "target": {"conversation_id": "cid-1", "message_id": "msg-1"}, "payload": payload,
+    }
+    with pytest.raises(ValidationError, match="requires the message text"):
+        ProposedAction.model_validate(action)
+    action["payload"] = {"content": "收到，我来看。"}
+    assert ProposedAction.model_validate(action).payload["content"]
