@@ -424,9 +424,13 @@ def test_direct_email_worker_unsubscribes_two_page_flow_and_preserves_evidence(
 
     def launch_bundled_chromium(playwright, profile_dir, *, headless=True, **kwargs):
         # Ego Lite is a macOS application; the fixture drives the same
-        # persistent-profile launch with the Chromium this suite installs.
+        # persistent-profile launch with the Chrome the runner image ships
+        # (python-tests does not install Playwright's bundled Chromium).
         return playwright.chromium.launch_persistent_context(
-            user_data_dir=str(profile_dir), headless=headless, **kwargs
+            user_data_dir=str(profile_dir),
+            headless=headless,
+            channel="chrome",
+            **kwargs
         )
 
     monkeypatch.setattr(
