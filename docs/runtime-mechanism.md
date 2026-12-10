@@ -2351,6 +2351,8 @@ ASR Agent 的工作文件是本次原始录音及其真实下载回执，操作�
 
 服务托管的 Codex 调用使用内置 OpenAI provider 且未声明 direct-only MCP 命名空间时，启用原生 Code Mode 的强制工具延后加载和搜索，避免在首个模型请求一次性给出第三方工具的完整定义。显式要求直接调用的命令以及 Consumer/Audit 角色命令，优先保留原有直调和角色工具范围，角色可按模型的原生能力搜索其余工具。需要部署这一模式的 provider 必须能往返 Responses 自定义工具调用；兼容 Responses 普通函数和通过纯文本探测均不足以验证。冷启动对照以首个请求的输入 token 为准，多次工具调用后的整轮累计值另计。
 
+输出 JSON Schema 同样只按原生方式交给 OpenAI 自家的 Responses 服务（与上段 Code Mode 同一判断）（2026-12-10）。其他 OpenAI-compatible provider（如网关后的 vLLM）会把整轮输出都约束成该 schema，模型因此无法调用任何工具：12-09 qwen3.8-27b 的 52 次 Consumer 调用一次工具都没调，直接编出占位结果。这类线路不传 `--output-schema`，由 Codex 适配器把 schema 以文字附在开发者说明末尾；结果照常由服务本地校验，不合格走同一个结果纠错。
+
 通过 `CEO_RUNTIME_<大写名>_APPS=false` 可让任意新增的 Codex 线路使用原生 `features.apps=false`。服务探测、工作台和 Consumer 共用这一线路设置，原生服务 MCP 和现有工具约束照常生效。例如不支持 Code Mode 自定义调用的 Qwen 可以选择这个更小的启动目录，并继续使用普通直接 MCP 调用。
 
 ### Automatic error-to-PR continuation

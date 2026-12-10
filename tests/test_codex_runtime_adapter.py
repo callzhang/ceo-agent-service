@@ -291,6 +291,7 @@ def test_added_codex_route_disables_desktop_apps_through_role_command(
 
 @pytest.mark.parametrize("session_id", [None, "session-1"])
 def test_adapter_builds_equivalent_route_command_options(adapter, config, tmp_path, session_id):
+    (tmp_path / "result.schema.json").write_text('{"type":"object"}')
     command = adapter.build_command(
         route(config, "codex_api"),
         prompt="hello",
@@ -319,7 +320,8 @@ def test_adapter_builds_equivalent_route_command_options(adapter, config, tmp_pa
     assert all("service-secret" not in item for item in command)
     assert "--image" in command
     assert str(tmp_path / "image.png") in command
-    assert str(tmp_path / "result.schema.json") in command
+    assert "--output-schema" not in command
+    assert "# Output JSON Schema" in " ".join(command)
     assert "Follow the contract." in " ".join(command)
     assert 'features.multi_agent=false' in command
     assert not any(option.startswith('features.apps=') for option in command)
@@ -969,3 +971,34 @@ def test_run_without_a_task_skill_list_leaves_codex_skills_untouched(
     )
 
     assert _skill_config_override(command) == ""
+
+
+def test_api_route_gets_the_output_schema_as_instructions_so_tools_stay_callable(
+    adapter, config, tmp_path
+):
+    # An OpenAI-compatible server (vLLM behind the gateway) constrains every
+    # token to the schema, so a turn with --output-schema cannot call a tool.
+    schema_path = tmp_path / "result.schema.json"
+    schema_path.write_text(json.dumps({
+        "type": "object", "properties": {"ok": {"type": "boolean"}},
+        "required": ["ok"], "additionalProperties": False,
+    }))
+
+    def build(route_name):
+        return adapter.build_command(
+            route(config, route_name), prompt="hello", session_id=None,
+            image_paths=None, output_schema_path=schema_path, use_output_schema=True,
+            approval_policy="never", developer_instructions="Do the task.",
+            use_approval_bypass=False,
+        )
+
+    api_command = build("codex_api")
+    assert "--output-schema" not in api_command
+    instructions = next(item for item in api_command if item.startswith("developer_instructions="))
+    assert "Do the task." in instructions
+    assert "# Output JSON Schema" in instructions
+    assert '\\"required\\":[\\"ok\\"]' in instructions or '"required":["ok"]' in instructions
+
+    oauth_command = build("codex_oauth")
+    assert oauth_command[oauth_command.index("--output-schema") + 1] == str(schema_path)
+    assert not any("# Output JSON Schema" in item for item in oauth_command)

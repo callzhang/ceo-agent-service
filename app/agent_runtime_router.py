@@ -28,7 +28,7 @@ from app.agent_runtime_contracts import (
     runtime_route_surface_capabilities,
 )
 from app.codex_decision import extract_codex_session_id
-from app.codex_runner import CODEX_DECISION_SCHEMA_PATH
+from app.codex_runner import CODEX_DECISION_SCHEMA_PATH, output_schema_instructions
 from app.codex_failure import CODEX_PROVIDER_AUTH_FAILED
 from app.codex_history import count_codex_session_lines
 from app.codex_runtime_adapter import CodexRuntimeAdapter
@@ -272,13 +272,7 @@ def _out_of_band_instructions(command_factory: CodexCommandFactory) -> str:
     """
     parts = [command_factory.developer_instructions.strip()]
     if command_factory.use_output_schema and command_factory.output_schema_path is not None:
-        schema = json.dumps(json.loads(command_factory.output_schema_path.read_text(encoding="utf-8")),
-                            ensure_ascii=False, separators=(",", ":"))
-        parts.append(
-            "# Output JSON Schema\n\n"
-            "Return exactly one JSON object that validates against this schema.\n\n"
-            f"```json\n{schema}\n```"
-        )
+        parts.append(output_schema_instructions(command_factory.output_schema_path))
     return "\n\n".join(part for part in parts if part)
 
 

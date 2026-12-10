@@ -32,6 +32,7 @@ from app.codex_failure import (
 )
 from app.codex_runner import (
     CODEX_MODEL_PROVIDER_ENV,
+    output_schema_instructions,
     CodexRunner,
     resolved_codex_home,
 )
@@ -156,6 +157,21 @@ class CodexRuntimeAdapter:
     ) -> list[str]:
         configured_route = self._configured_route(route)
         provider = self._provider_for(configured_route)
+        # Only OpenAI's own Responses service applies the output schema to the
+        # final message alone. An OpenAI-compatible server such as vLLM
+        # constrains every token of the turn to it, so the model can never
+        # call a tool: on 2026-12-09 qwen3.8-27b answered all 52 Consumer turns
+        # without one. Those routes get the schema as instruction text; the
+        # service validates the result as it does for every route.
+        openai_responses = provider in {"", "openai"}
+        if use_output_schema and not openai_responses:
+            developer_instructions = "\n\n".join(
+                part for part in (
+                    (developer_instructions or "").strip(),
+                    output_schema_instructions(output_schema_path),
+                ) if part
+            )
+            use_output_schema = False
         command = self.runner.build_command(
             prompt=prompt,
             session_id=session_id,
@@ -196,7 +212,7 @@ class CodexRuntimeAdapter:
             direct_mcp_namespaces=direct_mcp_namespaces,
             # Native Code Mode needs custom tool calls on the Responses wire.
             # An OpenAI-compatible endpoint does not imply support for them.
-            defer_tool_discovery=provider in {"", "openai"},
+            defer_tool_discovery=openai_responses,
         )
         return command
 
