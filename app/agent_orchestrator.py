@@ -353,6 +353,12 @@ class AgentOrchestrator:
                 )
                 if executed.error.code == "business_state_changed":
                     state = self._business_revision(state)
+                elif executed.error.code == "external_action_reconciliation_incomplete":
+                    # Readback could not tell whether the earlier attempt took
+                    # effect; sending again could duplicate it.
+                    return self._candidate_terminal(
+                        state, "needs_human", executed.error, executed
+                    )
                 elif executed.error.code == "external_action_input_invalid":
                     # Derive the correction from persisted execution evidence,
                     # including after a process restart.

@@ -401,33 +401,37 @@ class SystemExecutor:
                 return result
             prior_attempt_reader = getattr(self.store, "get_prior_candidate_action_attempt", None)
             prior_attempt = prior_attempt_reader(action_key, execution_id) if callable(prior_attempt_reader) else None
-            if prior_attempt is not None and prior_attempt.get("status") == "failed":
-                prior_result = json.loads(prior_attempt.get("result_json", "{}"))
-                if (prior_result.get("reason") == "reviewed_message_preparation_mismatch"
-                        or (action.capability == "wechat" and action.operation == "send_message")):
-                    try:
-                        reconciliation = handler.reconcile(
-                            action, action_key=action_key,
-                            candidate={**row, "action_attempt": prior_attempt},
-                        )
-                    except Exception as exc:
-                        reconciliation = None
-                        reconciliation_error = type(exc).__name__
-                    else:
-                        reconciliation_error = ""
-                    if reconciliation is None or reconciliation.status not in ("verified", "confirmed_no_effect"):
-                        result = self._failure(
-                            "external_action_reconciliation_incomplete",
-                            "Provider readback did not establish the prior message outcome",
-                            completed, retryable=True,
-                            source_code=reconciliation_error,
-                        )
-                        self.store.finish_candidate_execution(execution_id, self.owner, "failed", result)
-                        return result
-                    self.store.record_prior_candidate_action_reconciliation(
-                        execution_id, self.owner, index, action_key,
-                        reconciliation.status, reconciliation.provider_result,
+            if prior_attempt is not None and prior_attempt.get("status") in ("failed", "uncertain"):
+                # An earlier execution left this effect unknown. Read it back
+                # with the text that attempt was approved to send: not sent
+                # lets this execution send, sent completes it, anything else
+                # goes to a person. A prior attempt still marked dispatched
+                # may be in flight and is not read back.
+                try:
+                    prior_action = (ProposedAction.model_validate(prior_attempt["action"])
+                                    if isinstance(prior_attempt.get("action"), dict) else action)
+                    reconciliation = handler.reconcile(
+                        prior_action, action_key=action_key,
+                        candidate={**row, **(prior_attempt.get("candidate") or {}),
+                                   "action_attempt": prior_attempt, "earlier_execution": True},
                     )
+                except Exception as exc:
+                    reconciliation = None
+                    reconciliation_error = type(exc).__name__
+                else:
+                    reconciliation_error = ""
+                if reconciliation is None or reconciliation.status not in ("verified", "confirmed_no_effect"):
+                    result = self._failure(
+                        "external_action_reconciliation_incomplete",
+                        f"读回未能确认上次是否已执行：{action.description}",
+                        completed, source_code=reconciliation_error,
+                    )
+                    self.store.finish_candidate_execution(execution_id, self.owner, "failed", result)
+                    return result
+                self.store.record_prior_candidate_action_reconciliation(
+                    execution_id, self.owner, index, action_key,
+                    reconciliation.status, reconciliation.provider_result,
+                )
             preparation_reference = getattr(handler, "prepared_owner_reference", None)
             preparation_owner = (
                 preparation_reference(action, row)

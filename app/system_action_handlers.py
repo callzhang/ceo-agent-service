@@ -1,7 +1,7 @@
 """Native, typed handlers for reviewed service-owned actions."""
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 
 from app.agent_contracts import ProposedAction
@@ -11,6 +11,9 @@ from app.oa_return_target import OA_REVERT_FOR_APPROVAL, previous_approval_activ
 from app.service_message_sender import ServiceMessageSender, agent_message_delivery_key
 from app.system_executor import ActionOutcome
 
+# How long an accepted DingTalk message may take to appear in a readback.
+READBACK_SETTLE = timedelta(minutes=10)
+
 
 class DingTalkMessageHandler:
     def __init__(self, store: object, dws: object, *, sender: ServiceMessageSender | None = None) -> None:
@@ -18,8 +21,10 @@ class DingTalkMessageHandler:
         self.dws = dws
         self.sender = sender or ServiceMessageSender(store=store, dingtalk=dws)
 
-    def _prepared(self, action: ProposedAction, candidate: dict[str, object]):
-        task, delivery_key = self.prepared_owner_reference(action, candidate)
+    def _prepared(self, action: ProposedAction, candidate: dict[str, object], *, earlier_generation: bool = False):
+        task, delivery_key = self.prepared_owner_reference(
+            action, candidate, earlier_generation=earlier_generation,
+        )
         if task is None or delivery_key is None:
             return task, None
         prepared = self.store.get_outbound_postfix("dingtalk", delivery_key)
@@ -28,11 +33,17 @@ class DingTalkMessageHandler:
             return task, None
         return task, prepared
 
-    def prepared_owner_reference(self, action: ProposedAction, candidate: dict[str, object]):
-        """Return the exact source delivery identity for this reviewed message."""
+    def prepared_owner_reference(self, action: ProposedAction, candidate: dict[str, object], *, earlier_generation: bool = False):
+        """Return the exact source delivery identity for this reviewed message.
+
+        Reading back an attempt from an earlier generation of the same Task
+        uses that attempt's generation in the delivery identity.
+        """
         task = self.store.get_reply_task_for_execution(
             candidate["task_id"], candidate["execution_generation"]
         )
+        if task is None and earlier_generation:
+            task = self.store.get_reply_task(candidate["task_id"])
         if task is None:
             return None, None
         delivery_key = agent_message_delivery_key(
@@ -41,7 +52,7 @@ class DingTalkMessageHandler:
                 action.action_identity + ":" + str(candidate["option_key"])
                 if candidate.get("selection_id") is not None else action.action_identity
             ),
-            execution_generation=task.execution_generation,
+            execution_generation=candidate["execution_generation"],
             proposal_revision=candidate["proposal_revision"],
         )
         return task, delivery_key
@@ -101,7 +112,7 @@ class DingTalkMessageHandler:
         return self._verified(receipt.provider_result)
 
     def reconcile(self, action: ProposedAction, *, action_key: str, candidate: dict[str, object]) -> ActionOutcome | None:
-        task, prepared = self._prepared(action, candidate)
+        task, prepared = self._prepared(action, candidate, earlier_generation=True)
         if task is None:
             return ActionOutcome("failed", {"reason": "reply_task_missing"})
         body = action.payload.get("content", action.payload.get("text", action.payload.get("reply_text")))
@@ -113,7 +124,7 @@ class DingTalkMessageHandler:
                 action.action_identity + ":" + str(candidate["option_key"])
                 if candidate.get("selection_id") is not None else action.action_identity
             ),
-            execution_generation=task.execution_generation,
+            execution_generation=candidate["execution_generation"],
             proposal_revision=candidate["proposal_revision"],
         )
         receipt = self.store.get_outbound_postfix_receipt("dingtalk", delivery_key)
@@ -162,7 +173,7 @@ class DingTalkMessageHandler:
             receipt = self.dws.reconcile_reply_to_trigger(conversation, trigger, prepared.final_body)
             if receipt is None:
                 return None
-            result = self._verified(receipt)
+            result = self._readback(receipt, candidate, prepared)
             if result.status == "verified":
                 self.store.record_outbound_postfix_receipt(
                     "dingtalk", prepared.delivery_key, receipt,
@@ -205,24 +216,42 @@ class DingTalkMessageHandler:
         receipt = self.dws.reconcile_message_send(conversation, body, not_before=boundary)
         if receipt is None:
             return None
+        result = self._readback(receipt, candidate, prepared)
+        if result.status == "verified" and prepared is not None:
+            self.store.record_outbound_postfix_receipt(
+                "dingtalk", prepared.delivery_key, receipt,
+                operation="send_message",
+            )
+        return result
+
+    def _readback(self, receipt: object, candidate: dict[str, object], prepared: object) -> ActionOutcome:
+        """Read a complete provider window back.
+
+        An accepted message can take a while to appear in the provider's
+        list, so an empty window proves nothing was sent only for an attempt
+        an earlier execution made at least READBACK_SETTLE ago.
+        """
         result = self._verified(receipt)
-        if result.status == "verified":
-            if prepared is not None:
-                self.store.record_outbound_postfix_receipt(
-                    "dingtalk", prepared.delivery_key, receipt,
-                    operation="send_message",
-                )
-            return result
         verification = result.provider_result.get("verification")
-        if (result.status == "failed" and isinstance(verification, dict)
+        if not (result.status == "failed" and isinstance(verification, dict)
                 and verification.get("reason") == "complete_readback_no_exact_match"
                 and verification.get("readback_verification", {}).get("completeWindowReadback") is True):
-            prior_attempt = candidate.get("action_attempt") or {}
-            prior_result = json.loads(prior_attempt.get("result_json", "{}"))
-            if (prepared is None
-                    and prior_result.get("reason") == "reviewed_message_preparation_mismatch"):
-                return ActionOutcome("confirmed_no_effect", result.provider_result)
-        return result
+            return result
+        attempt = candidate.get("action_attempt") or {}
+        prior_result = json.loads(attempt.get("result_json", "{}"))
+        if prepared is None and prior_result.get("reason") == "reviewed_message_preparation_mismatch":
+            return ActionOutcome("confirmed_no_effect", result.provider_result)
+        if candidate.get("earlier_execution") is not True:
+            return result
+        try:
+            started = datetime.fromisoformat(str(attempt.get("created_at") or ""))
+        except ValueError:
+            started = None
+        if started is None or started.tzinfo is None:
+            return ActionOutcome("uncertain", {**result.provider_result, "reason": "readback_attempt_time_unknown"})
+        if datetime.now(timezone.utc) - started < READBACK_SETTLE:
+            return ActionOutcome("uncertain", {**result.provider_result, "reason": "readback_not_settled"})
+        return ActionOutcome("confirmed_no_effect", result.provider_result)
 
 
 def native_dingtalk_message_handlers(store: object, dws: object) -> dict[tuple[str, str], DingTalkMessageHandler]:

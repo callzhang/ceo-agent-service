@@ -606,3 +606,5 @@ reverts committed work they did not author.
 
 
 
+
+| claude-unknown-effect-readback-20261210 | `app/system_executor.py` prior-attempt reconciliation; `app/system_action_handlers.py` DingTalk message reconcile; `app/reviewed_candidate_store.py` prior attempt read/record; `app/agent_orchestrator.py` unresolved readback → needs_human; `tests/test_system_executor.py`; docs reconciliation sentences; this row | Derek 2026-12-10 approved automatic readback of an unknown DingTalk message send: read the earlier attempt's exact text back; not sent → send, sent → done, unclear → needs_human. Separate change from the failure fixes. | Active in `.worktrees/fix-failed-retry-route`. |

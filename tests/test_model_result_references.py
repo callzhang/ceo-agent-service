@@ -280,3 +280,56 @@ def test_existing_receipt_reuse_references_receipt_and_failed_outcome_keeps_own_
     assert store.begin_candidate_action(execution['id'], 'worker', 0, 'receipt')['result_json'] == '{}'
     with store._connect() as connection:
         assert _stored_attempt_outcome(connection, attempt['id']) == '{}'
+
+
+def test_unknown_dingtalk_send_is_read_back_with_its_own_text_then_released(tmp_path):
+    from app.store import AgentRole, AutoReplyStore
+    from tests.test_reviewed_candidate_store import _reviewed
+
+    def reply(text):
+        return {"outcome": "proposal", "summary": "reply", "stage_index": 0,
+                "predecessor_review_id": None, "decision_options": [],
+                "proposal": {"actions": [{
+                    "action_identity": "a", "capability": "dingtalk-chat",
+                    "operation": "reply_to_message",
+                    "target": {"conversation_id": "c", "message_id": "m"},
+                    "payload": {"content": text}}]}}
+
+    store = AutoReplyStore(tmp_path/'unknown-send.sqlite3')
+    task, candidate, review, _ = _reviewed(store, result=reply("Earlier text"))
+    first = store.claim_candidate_execution(candidate['id'], review['id'], 'first', 60)
+    store.begin_candidate_action(first['id'], 'first', 0, 'reply-key')
+    store.record_candidate_action_outcome(first['id'], 'first', 0, 'uncertain',
+        {'reason': 'provider_exception'})
+    store.finish_candidate_execution(first['id'], 'first', 'uncertain', {})
+
+    later = store.claim_agent_run(task.id, task.execution_generation, role=AgentRole.CONSUMER,
+        proposal_revision=1, turn_attempt=0, parent_agent_run_id=review['audit_run_id'],
+        operation_id='', owner='later').run
+    body = reply("Revised text")
+    store.complete_agent_run(later.id, body, owner='later')
+    later_candidate = store.persist_review_candidate(task, later, body)
+    audit = store.claim_agent_run(task.id, task.execution_generation, role=AgentRole.AUDIT,
+        proposal_revision=1, turn_attempt=0, parent_agent_run_id=later.id,
+        operation_id='later-audit', owner='audit').run
+    verdict = {'outcome': 'approve', 'candidate_digest': later_candidate['candidate_digest']}
+    store.complete_agent_run(audit.id, verdict, owner='audit')
+    later_review = store.record_candidate_review(later_candidate['id'], audit.id, verdict)
+    current = store.claim_candidate_execution(later_candidate['id'], later_review['id'], 'later', 60)
+
+    prior = store.get_prior_candidate_action_attempt('reply-key', current['id'])
+    assert prior['status'] == 'uncertain'
+    assert prior['action']['payload'] == {'content': 'Earlier text'}
+    assert prior['candidate']['execution_generation'] == task.execution_generation
+    assert prior['candidate']['proposal_revision'] == 0
+
+    with pytest.raises(ValueError, match="no-send readback"):
+        store.record_prior_candidate_action_reconciliation(current['id'], 'later', 0,
+            'reply-key', 'confirmed_no_effect', {'verification': {}})
+    with pytest.raises(ValueError, match='action_key_requires_reconciliation'):
+        store.begin_candidate_action(current['id'], 'later', 0, 'reply-key')
+
+    store.record_prior_candidate_action_reconciliation(current['id'], 'later', 0,
+        'reply-key', 'confirmed_no_effect', {'verification': {'readback_verification': {
+            'completeWindowReadback': True, 'exactMatchCount': 0}}})
+    assert store.begin_candidate_action(current['id'], 'later', 0, 'reply-key')['status'] == 'dispatched'

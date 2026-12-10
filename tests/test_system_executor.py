@@ -1441,3 +1441,174 @@ def test_selected_stop_remains_skippable_after_historical_provider_risk_refusal(
     )
     assert execution.outcome == "skipped"
     assert store.get_candidate_execution(reviewed["id"])["status"] == "skipped"
+
+
+def _unknown_prior_send(store, *, prior_text="Earlier text"):
+    from app.system_executor import expected_external_action
+
+    key = expected_external_action(
+        store.candidate.proposal.actions[0], action_index=0, business_object_key="object:1",
+    )["external_action_key"]
+    store.prior_action = {
+        "status": "uncertain", "external_action_key": key, "execution_id": 1,
+        "created_at": "2026-12-10T10:11:49+00:00",
+        "result_json": json.dumps({"reason": "provider_exception",
+                                   "provider_error": {"message": "操作频繁，请稍后再试"}}),
+        "action": {"description": "Reply", "action_identity": "first",
+                   "capability": "dingtalk-chat", "operation": "reply_to_message",
+                   "target": {"conversation_id": "cid", "message_id": "trigger"},
+                   "payload": {"content": prior_text}},
+        "candidate": {"task_id": 1, "execution_generation": "initial",
+                      "proposal_revision": 0, "selection_id": None, "option_key": None},
+    }
+
+
+def _reply_candidate():
+    return _candidate(actions=[{
+        "description": "Reply", "action_identity": "first", "capability": "dingtalk-chat",
+        "operation": "reply_to_message",
+        "target": {"conversation_id": "cid", "message_id": "trigger"},
+        "payload": {"content": "Revised text"},
+    }])
+
+
+class ReadbackHandler(Handler):
+    def __init__(self, outcome):
+        super().__init__()
+        self.outcome = outcome
+        self.read_back = []
+
+    def reconcile(self, action, *, action_key, candidate):
+        self.read_back.append((action.payload["content"], candidate["execution_generation"]))
+        return self.outcome
+
+
+def test_unknown_earlier_send_read_back_as_not_sent_lets_the_new_reply_go_out():
+    store = FakeStore(_reply_candidate())
+    _unknown_prior_send(store)
+    handler = ReadbackHandler(ActionOutcome("confirmed_no_effect", {"verification": {
+        "readback_verification": {"completeWindowReadback": True, "exactMatchCount": 0}}}))
+
+    result = SystemExecutor(store, {("dingtalk-chat", "reply_to_message"): handler},
+                            owner="worker").execute(store.get_reply_task(1), 1, 2)
+
+    assert result.outcome == "executed"
+    assert handler.read_back == [("Earlier text", "initial")]
+    assert handler.calls == ["first"]
+    assert store.events.index("reconcile_prior:confirmed_no_effect") < store.events.index("begin:0")
+
+
+def test_unknown_earlier_send_read_back_as_sent_is_recorded_without_sending_again():
+    store = FakeStore(_reply_candidate())
+    _unknown_prior_send(store)
+    handler = ReadbackHandler(ActionOutcome("verified", {"verification": {"state": "sent"}}))
+
+    SystemExecutor(store, {("dingtalk-chat", "reply_to_message"): handler},
+                   owner="worker").execute(store.get_reply_task(1), 1, 2)
+
+    assert "reconcile_prior:verified" in store.events
+    assert handler.read_back == [("Earlier text", "initial")]
+
+
+@pytest.mark.parametrize("outcome", [None, ActionOutcome("uncertain", {"reason": "ambiguous"})])
+def test_unknown_earlier_send_that_readback_cannot_settle_stops_without_sending(outcome):
+    store = FakeStore(_reply_candidate())
+    _unknown_prior_send(store)
+    handler = ReadbackHandler(outcome)
+
+    result = SystemExecutor(store, {("dingtalk-chat", "reply_to_message"): handler},
+                            owner="worker").execute(store.get_reply_task(1), 1, 2)
+
+    assert result.outcome == "failed"
+    assert result.error.code == "external_action_reconciliation_incomplete"
+    assert result.error.retryable is False
+    assert handler.calls == []
+    assert "begin:0" not in store.events
+
+
+def test_dispatched_earlier_attempt_is_not_read_back_while_it_may_be_in_flight():
+    store = FakeStore(_reply_candidate())
+    _unknown_prior_send(store)
+    store.prior_action["status"] = "dispatched"
+    handler = ReadbackHandler(ActionOutcome("confirmed_no_effect", {}))
+
+    SystemExecutor(store, {("dingtalk-chat", "reply_to_message"): handler},
+                   owner="worker").execute(store.get_reply_task(1), 1, 2)
+
+    assert handler.read_back == []
+
+
+def test_reply_readback_of_an_earlier_generation_proves_no_send_from_a_complete_window():
+    from app.dingtalk_models import DingTalkMessage
+    from app.outbound_postfix import PreparedOutboundMessage
+    from app.service_message_sender import agent_message_delivery_key
+    from app.system_action_handlers import DingTalkMessageHandler
+
+    trigger = DingTalkMessage(
+        open_conversation_id="cid", open_message_id="trigger", conversation_title="HR",
+        single_chat=False, sender_name="Mina", sender_user_id="user-1",
+        create_time="2026-12-09 09:37:00", content="Question?",
+    )
+
+    class Task:
+        id = 1
+        business_object_key = "object:1"
+        execution_generation = "current"
+        conversation_id = "cid"
+        conversation_title = "HR"
+        single_chat = False
+        trigger_message_id = "trigger"
+        trigger_message_json = trigger.model_dump_json()
+
+    earlier_key = agent_message_delivery_key(
+        business_object_key="object:1", action_identity="first",
+        execution_generation="initial", proposal_revision=0,
+    )
+
+    class Store:
+        def get_reply_task_for_execution(self, task_id, generation):
+            return None
+
+        def get_reply_task(self, task_id):
+            return Task()
+
+        def get_outbound_postfix(self, channel, delivery_key):
+            assert delivery_key == earlier_key
+            return PreparedOutboundMessage("dingtalk", delivery_key, "Earlier text", "", "v1")
+
+        def get_outbound_postfix_receipt(self, channel, delivery_key):
+            return None
+
+    class Dws:
+        def reconcile_reply_to_trigger(self, conversation, trigger, text):
+            assert text == "Earlier text"
+            return {"success": False, "errorCode": "complete_readback_no_exact_match",
+                    "readbackVerification": {"completeWindowReadback": True, "exactMatchCount": 0}}
+
+        def verify_message_send_result(self, receipt):
+            return {"state": "failed", "reason": "complete_readback_no_exact_match",
+                    "readback_verification": receipt["readbackVerification"]}
+
+    action = _candidate(actions=[{
+        "description": "Reply", "action_identity": "first", "capability": "dingtalk-chat",
+        "operation": "reply_to_message",
+        "target": {"conversation_id": "cid", "message_id": "trigger"},
+        "payload": {"content": "Earlier text"},
+    }]).proposal.actions[0]
+
+    def read_back(attempted_at, *, earlier_execution=True):
+        return DingTalkMessageHandler(Store(), Dws()).reconcile(action, action_key="key", candidate={
+            "task_id": 1, "execution_generation": "initial", "proposal_revision": 0,
+            "earlier_execution": earlier_execution,
+            "action_attempt": {"created_at": attempted_at.isoformat(), "result_json": "{}"},
+        })
+
+    from datetime import UTC, datetime, timedelta
+
+    settled = datetime.now(UTC) - timedelta(hours=1)
+    assert read_back(settled).status == "confirmed_no_effect"
+    # A just-accepted message may not be listed yet, and the execution that
+    # sent it never treats its own empty readback as proof.
+    fresh = read_back(datetime.now(UTC) - timedelta(minutes=1))
+    assert (fresh.status, fresh.provider_result["reason"]) == ("uncertain", "readback_not_settled")
+    assert read_back(settled, earlier_execution=False).status == "failed"
