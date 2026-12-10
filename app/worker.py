@@ -3275,9 +3275,11 @@ class DingTalkAutoReplyWorker:
                     path = self._resolve_message_image(task_id, message, payload)
                 except Exception as exc:
                     failed_sources.add(source_key)
+                    # Keyed to the task's trigger so the error closes when
+                    # that task completes; the detail names the image message.
                     self.store.record_error(
-                        message.open_conversation_id,
-                        message.open_message_id,
+                        trigger.open_conversation_id,
+                        trigger.open_message_id,
                         "image_download",
                         self._image_download_error_detail(message, payload, str(exc)),
                     )
@@ -3285,8 +3287,8 @@ class DingTalkAutoReplyWorker:
                 if path is None:
                     failed_sources.add(source_key)
                     self.store.record_error(
-                        message.open_conversation_id,
-                        message.open_message_id,
+                        trigger.open_conversation_id,
+                        trigger.open_message_id,
                         "image_download",
                         self._image_download_error_detail(
                             message,

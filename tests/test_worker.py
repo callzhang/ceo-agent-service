@@ -11879,6 +11879,36 @@ def test_image_download_failure_is_passed_to_codex_prompt(tmp_path: Path, monkey
     assert "resource download unavailable" in errors[0].detail
 
 
+def test_quoted_image_download_failure_is_recorded_on_the_trigger(tmp_path: Path, monkeypatch):
+    # Error 16713: the failure was keyed to the quoted image message, which
+    # has no task of its own, so it stayed open after the task finished.
+    monkeypatch.setattr(
+        "app.notification.request.urlopen",
+        lambda *_args, **_kwargs: pytest.fail("no live notification bridge"),
+    )
+    quoted = message("[图片消息](mediaId=@img-token-q)", message_id="quoted-1")
+    trigger = message(
+        "@Alex Chen(明哥) 看下这个图", message_id="msg-trigger-q", quoted_content="[图片]",
+    )
+    dws = FakeDws([conversation()], {"cid-1": [quoted, trigger]})
+    dws.resource_download_urls[("cid-1", "quoted-1", "@img-token-q", "mediaId")] = (
+        DwsError("resource visibility temporarily unavailable")
+    )
+    worker = make_worker(tmp_path, dws, FakeCodex(CodexDecision(
+        action=CodexAction.NO_REPLY, reply_text="",
+    )), monkeypatch)
+    script_agent_result(worker, explicit_agent_result(
+        ScriptOutcome.FAILED, "image unavailable", code="image_read_required",
+    ))
+
+    worker.run_once()
+
+    errors = [error for error in worker.store.list_errors() if error.kind == "image_download"]
+    assert len(errors) == 1
+    assert errors[0].message_id == "msg-trigger-q"
+    assert "quoted-1" in errors[0].detail
+
+
 def test_unavailable_supplemental_image_does_not_block_text_only_result(
     tmp_path: Path, monkeypatch
 ):
