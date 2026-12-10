@@ -259,6 +259,11 @@ class ProposedAction(BaseModel):
                 value = self.target.get(field)
                 if not isinstance(value, str) or not value.strip():
                     raise ValueError(f"dingtalk-oa {self.operation} requires target.{field} as a nonempty string")
+            remark = self.payload.get("remark")
+            if self.operation in {"approve", "reject"} and (
+                not isinstance(remark, str) or not remark.strip()
+            ):
+                raise ValueError(f"dingtalk-oa {self.operation} requires payload.remark as a nonempty string")
             if self.operation == "append_task" and self.payload.get("type") not in ("before", "parallel"):
                 raise ValueError("dingtalk-oa append_task requires payload.type of before or parallel")
             reason = self.payload.get("reason")

@@ -341,9 +341,6 @@ class OaDecisionHandler:
     def dispatch(self, action: ProposedAction, *, action_key: str, candidate: dict[str, object]) -> ActionOutcome:
         if action.operation not in self._decisions:
             return ActionOutcome("failed", {"reason": "unsupported_oa_decision"})
-        remark = action.payload.get("remark")
-        if not isinstance(remark, str) or not remark.strip():
-            return ActionOutcome("failed", {"reason": "oa_remark_missing"})
         state, task = self._task_state(action)
         if state == "verified":
             return ActionOutcome("verified", {"readback": task})
@@ -360,7 +357,7 @@ class OaDecisionHandler:
             })
         receipt = self.dws.execute_oa_approval_action(
             action.target["process_instance_id"], action.target["task_id"],
-            self._decisions[action.operation][0], remark,
+            self._decisions[action.operation][0], action.payload["remark"],
         )
         if not isinstance(receipt, dict) or receipt.get("success") is False:
             return ActionOutcome("failed", {"reason": "oa_provider_rejected"})

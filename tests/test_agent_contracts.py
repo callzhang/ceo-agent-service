@@ -238,7 +238,7 @@ def test_registered_oa_action_target_identifiers_are_nonempty_strings(operation,
         "capability": "dingtalk-oa",
         "operation": operation,
         "target": target,
-        "payload": {},
+        "payload": {"remark": "Verified."},
     }
     schema = ProposedAction.model_json_schema()
     validator = Draft202012Validator(schema)
@@ -1433,3 +1433,16 @@ def test_pinned_consumer_schema_rejects_unbound_human_question_and_option():
     }]}
     with pytest.raises(JsonSchemaValidationError):
         Draft202012Validator(schema).validate(invalid_option)
+
+
+def test_oa_decision_without_remark_is_returned_before_review():
+    # Task 423071: an approve without remark passed Audit and then failed at
+    # execution with oa_remark_missing; the proposal itself must be corrected.
+    action = {
+        **_proposal()["actions"][0], "capability": "dingtalk-oa", "operation": "approve",
+        "target": {"process_instance_id": "P-101", "task_id": "801"}, "payload": {},
+    }
+    with pytest.raises(ValidationError, match="payload.remark"):
+        ProposedAction.model_validate(action)
+    action["payload"] = {"remark": "Receipt and budget verified."}
+    assert ProposedAction.model_validate(action).payload["remark"]
