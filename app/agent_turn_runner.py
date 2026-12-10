@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import tomllib
 import logging
 import os
 import time
@@ -1359,8 +1360,16 @@ class AgentTurnProcess(Generic[ResultT]):
                     role=run.role.value, route=route, command=command, task=self.task,
                     current_time=rendered_at, invocation_facts=context_facts,
                 )
+                # The Codex adapter may have added to the instructions (the
+                # output schema on an OpenAI-compatible route), so the runtime
+                # context is appended to what the command already carries.
+                built_developer_instructions = next(
+                    (tomllib.loads(value)["developer_instructions"] for value in command
+                     if value.startswith("developer_instructions=")),
+                    developer_instructions_for(route.runtime_kind),
+                ) if route.runtime_kind is RuntimeKind.CODEX_CLI else developer_instructions_for(route.runtime_kind)
                 submitted_developer_instructions = append_runtime_context(
-                    developer_instructions_for(route.runtime_kind), runtime_context
+                    built_developer_instructions, runtime_context
                 )
                 if route.runtime_kind is RuntimeKind.CODEX_CLI:
                     command = [

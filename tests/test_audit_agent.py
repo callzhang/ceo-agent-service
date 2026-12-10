@@ -6,6 +6,10 @@ system execution and receipts are covered by test_system_executor.py.
 from tests.support.native_run_rows import find_run_for_turn
 
 import json
+import tomllib
+
+from app.codex_runner import output_schema_instructions
+from app.native_agent_output import native_output_schema_path
 from dataclasses import replace
 from pathlib import Path
 
@@ -133,6 +137,11 @@ def test_audit_rejects_legacy_current_instance_question_as_needs_human():
         validate_audit_candidate_decision_quality(candidate)
 
 
+def _decoded_instructions(command):
+    return [tomllib.loads(part)["developer_instructions"]
+            for part in command if part.startswith("developer_instructions=")]
+
+
 def _wire(*, outcome: str = "approve") -> str:
     result = {
         "outcome": outcome, "summary": "Reviewed whole candidate",
@@ -165,7 +174,8 @@ class CapturingExecutor:
         self.prompts.append(kwargs["prompt"])
         self.environments.append(dict(kwargs["env"]))
         stdout = self.stdout
-        if any("audit_agent_native_output.schema.json" in str(part) for part in command):
+        if any("audit_agent_native_output.schema.json" in str(part)
+               or "# Output JSON Schema" in str(part) for part in command):
             lines = stdout.splitlines()
             for index, line in enumerate(lines):
                 event = json.loads(line)
@@ -873,8 +883,10 @@ def test_service_api_audit_uses_native_schema_and_bound_decoder(setup, outcome):
     runner.forced_runtime_route = next(route for route in config.routes if route.name == "codex_api")
     result = runner.run(task, context, turn_attempt=0, parent_agent_run_id=parent.id)
     command = executor.commands[0]
-    assert "--output-schema" in command
-    assert command[command.index("--output-schema") + 1].endswith("audit_agent_native_output.schema.json")
+    # An OpenAI-compatible route carries the native schema in its instructions.
+    assert "--output-schema" not in command
+    assert any(output_schema_instructions(native_output_schema_path("audit")) in part
+               for part in _decoded_instructions(command))
     assert result.result.outcome.value == outcome
     assert result.result.proposal_revision == context.proposal_revision
     assert result.result.candidate_digest == context.candidate_digest
