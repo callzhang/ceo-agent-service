@@ -243,7 +243,7 @@ def record_direct_email_action_outcome(db, *, action_id, expected_status, expect
     return receipt_id
 
 
-def _earlier_body_was_never_sent(db, action_id):
+def _earlier_body_was_never_sent(db, action_id, agent_run_id):
     """Whether readback proved the body stored on this Action never went out.
 
     The Action keeps the first prepared body for its key. When an earlier
@@ -251,13 +251,16 @@ def _earlier_body_was_never_sent(db, action_id):
     instead, the sent body is the one this Action delivered.
     """
     receipts = db.execute(
-        'select status,provider_result_json from action_receipts where action_id=?',
+        'select status,provider_result_json,agent_run_id from action_receipts where action_id=?',
         (action_id,),
     ).fetchall()
+    sent = [row for row in receipts if row['provider_result_json'] is not None]
+    # The recording Audit run approved the Consumer run whose send this is.
+    approved = db.execute('select parent_id from runs where id=?', (agent_run_id,)).fetchone()
     return (
         any(row['status'] == 'confirmed_no_effect' for row in receipts)
-        # The only provider result is the send being recorded now.
-        and sum(row['provider_result_json'] is not None for row in receipts) <= 1
+        and len(sent) == 1 and approved is not None
+        and sent[0]['agent_run_id'] == approved['parent_id']
     )
 
 
@@ -299,7 +302,7 @@ def record_sent_action(db, *, operation=None, target_json=None, provider_json, r
         replaces_unsent_body = (
             action is not None
             and action['prepared_body'] not in (None, reply_text)
-            and _earlier_body_was_never_sent(db, action['id'])
+            and _earlier_body_was_never_sent(db, action['id'], agent_run_id)
         )
         if (action is not None and action['prepared_body'] not in (None, reply_text)
                 and not replaces_unsent_body):
