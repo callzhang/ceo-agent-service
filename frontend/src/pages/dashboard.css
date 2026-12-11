@@ -69,17 +69,12 @@
   border-bottom-color: var(--accent);
   font-weight: 600;
 }
-.dashboard-count,
-.dashboard-count-failed {
+.dashboard-count {
   padding: 1px 6px;
   border-radius: 5px;
   background: var(--surface-muted);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
-}
-.dashboard-count-failed {
-  background: var(--status-danger-surface);
-  color: var(--status-danger-ink);
 }
 .dashboard-queue-caption {
   display: flex;

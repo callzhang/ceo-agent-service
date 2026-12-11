@@ -58,7 +58,6 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-dashboard-attention-count-20261211 | `frontend/src/pages/DashboardPage.tsx`, `frontend/src/pages/DashboardPage.test.tsx`, `frontend/src/pages/dashboard.css`, matching Console Attention sentences in `docs/architecture.md` and `docs/runtime-mechanism.md`; this row | Dashboard labels all Attention records Failed. Align the tab and its count with the Attention source and preserve the individual states. | 2026-12-11, codex/dashboard-attention-count. |
 
 
 

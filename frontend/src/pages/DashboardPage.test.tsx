@@ -85,10 +85,10 @@ afterEach(() => {
   vi.useRealTimers();
 });
 describe("Dashboard", () => {
-  it("shows Service first, defaults to Failed and retains History without a visible page heading", async () => {
+  it("shows Service first, defaults to Attention and retains History without a visible page heading", async () => {
     show();
     expect(
-      await screen.findByRole("tab", { name: "Failed 1" }),
+      await screen.findByRole("tab", { name: "Attention 1" }),
     ).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("Service 运行中")).toBeInTheDocument();
     expect(screen.getByLabelText("保留执行历史")).toBeInTheDocument();
@@ -97,11 +97,35 @@ describe("Dashboard", () => {
     );
     expect(screen.getByText("结论未写入")).toBeInTheDocument();
   });
+  it("labels the complete Attention count when most records are pending", async () => {
+    vi.mocked(api.listAttention).mockResolvedValue({
+      items: [
+        attention,
+        {
+          ...attention,
+          id: "approvals",
+          category: "OA approval",
+          statuses: ["pending"],
+          severity: "warning",
+          count: 37,
+          summary: "等待审批",
+        },
+      ],
+      meta: { ...meta, total: 38 },
+    });
+    show();
+    expect(
+      await screen.findByRole("tab", { name: "Attention 38" }),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("tab", { name: /Failed/ })).not.toBeInTheDocument();
+    expect(screen.getByText("等待审批")).toBeVisible();
+    expect(screen.getByText("结论未写入")).toBeVisible();
+  });
   it("selects Active only after a successful empty Attention read", async () => {
     vi.mocked(api.listAttention).mockResolvedValue({ items: [], meta });
     show();
     expect(
-      await screen.findByRole("tab", { name: "Failed 0" }),
+      await screen.findByRole("tab", { name: "Attention 0" }),
     ).toHaveAttribute("aria-selected", "false");
     expect(screen.getByRole("tab", { name: "Active tasks 0" })).toHaveAttribute(
       "aria-selected",
@@ -111,7 +135,7 @@ describe("Dashboard", () => {
   it("retains an explicit Queued selection on refresh, shows retry ordinal and opens metadata details", async () => {
     const user = userEvent.setup();
     show();
-    await screen.findByRole("tab", { name: "Failed 1" });
+    await screen.findByRole("tab", { name: "Attention 1" });
     await user.click(screen.getByRole("tab", { name: "Queued 1" }));
     expect(await screen.findByText("即将第 2 次 retry")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "处理申请" }));
@@ -119,7 +143,7 @@ describe("Dashboard", () => {
     vi.mocked(api.listAttention).mockResolvedValue({ items: [], meta });
     await user.click(screen.getByRole("button", { name: "刷新 Dashboard" }));
     expect(
-      await screen.findByRole("tab", { name: "Failed 0" }),
+      await screen.findByRole("tab", { name: "Attention 0" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Queued 1" })).toHaveAttribute(
       "aria-selected",
@@ -134,7 +158,7 @@ describe("Dashboard", () => {
     expect(
       await screen.findByText("Attention unavailable"),
     ).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Failed —" })).toHaveAttribute(
+    expect(screen.getByRole("tab", { name: "Attention —" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -196,7 +220,7 @@ it("does not present creation time as an unrecorded eligible time", async () => 
   });
   const user = userEvent.setup();
   show();
-  await screen.findByRole("tab", { name: "Failed 1" });
+  await screen.findByRole("tab", { name: "Attention 1" });
   await user.click(screen.getByRole("tab", { name: "Queued 1" }));
   expect(await screen.findByText("尚未安排时间")).toBeInTheDocument();
   expect(screen.queryByText(row.id)).not.toBeInTheDocument();
