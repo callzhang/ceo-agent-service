@@ -11,6 +11,7 @@ import imaplib
 from dataclasses import dataclass
 from typing import Any, Callable, Collection, Literal, Mapping, Protocol
 
+from app.failure_recovery import RecoveryAction, external_effect_recovery
 from app.email_classifier_contracts import (
     DIRECT_ACTIONS,
     EmailAction,
@@ -405,7 +406,13 @@ class DeterministicEmailActionExecutor:
             return None
         if finding.state is None:
             return None
+        evidence = "uncertain"
         if finding.outcome == VERIFIED:
+            evidence = "verified"
+        elif rejected and finding.outcome == IN_SOURCE:
+            evidence = "confirmed_no_effect"
+        decision = external_effect_recovery(evidence)
+        if decision.action is RecoveryAction.RECORD_EFFECT:
             return ProviderActionResult(
                 status="done",
                 provider_operation=RECONCILED_OPERATION,
@@ -413,7 +420,7 @@ class DeterministicEmailActionExecutor:
                 provider_result_id=RECONCILED_RESULT_PREFIX + finding.state.revision,
                 updated_locator=_changed_locator(action.locator, finding.state.locator),
             )
-        if rejected and finding.outcome == IN_SOURCE:
+        if decision.action is RecoveryAction.RESUME_ACTION:
             return ProviderActionResult(
                 status="failed",
                 provider_operation=RECONCILED_OPERATION,

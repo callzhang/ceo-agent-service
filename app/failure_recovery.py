@@ -24,6 +24,10 @@ class RecoveryAction(StrEnum):
     RETRY = "retry"
     OPERATOR = "operator"
     STOP = "stop"
+    RECORD_EFFECT = "record_effect"
+    RESUME_ACTION = "resume_action"
+    RECONCILE_EFFECT = "reconcile_effect"
+    REFRESH_INPUT = "refresh_input"
 
 
 @dataclass(frozen=True)
@@ -31,6 +35,31 @@ class RecoveryDecision:
     category: FailureCategory
     action: RecoveryAction
     reason: str
+
+
+def external_effect_recovery(
+    outcome: str, *, original_input_valid: bool = True,
+) -> RecoveryDecision:
+    """Choose the next operation from facts recorded by an action handler."""
+    if outcome == "verified":
+        return RecoveryDecision(FailureCategory.EFFECT_UNKNOWN, RecoveryAction.RECORD_EFFECT, "")
+    if outcome == "confirmed_no_effect":
+        if original_input_valid:
+            return RecoveryDecision(
+                FailureCategory.EFFECT_UNKNOWN, RecoveryAction.RESUME_ACTION, "external_action_no_effect",
+            )
+        return RecoveryDecision(
+            FailureCategory.CONTRACT, RecoveryAction.REFRESH_INPUT, "external_action_input_invalid",
+        )
+    if outcome == "uncertain":
+        return RecoveryDecision(
+            FailureCategory.EFFECT_UNKNOWN, RecoveryAction.RECONCILE_EFFECT, "external_action_uncertain",
+        )
+    if outcome == "business_state_changed":
+        return RecoveryDecision(
+            FailureCategory.BUSINESS, RecoveryAction.REFRESH_INPUT, "business_state_changed",
+        )
+    return RecoveryDecision(FailureCategory.UNCLASSIFIED, RecoveryAction.STOP, "external_action_failed")
 
 
 @dataclass(frozen=True)

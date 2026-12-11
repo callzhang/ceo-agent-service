@@ -101,3 +101,22 @@ def test_external_failure_code_has_exact_boundaries_in_python_and_sql(error, exp
         db.execute("create table reply_tasks (error text)")
         db.execute("insert into reply_tasks values (?)", (error,))
         assert db.execute(f"select {external_task_error_sql()} from reply_tasks").fetchone()[0] == int(expected)
+
+
+@pytest.mark.parametrize(
+    "outcome,valid,action,reason",
+    [
+        ("verified", False, "record_effect", ""),
+        ("confirmed_no_effect", True, "resume_action", "external_action_no_effect"),
+        ("confirmed_no_effect", False, "refresh_input", "external_action_input_invalid"),
+        ("uncertain", True, "reconcile_effect", "external_action_uncertain"),
+        ("business_state_changed", True, "refresh_input", "business_state_changed"),
+        ("unrecognized_provider_result", True, "stop", "external_action_failed"),
+    ],
+)
+def test_known_effect_evidence_drives_recovery_without_inference(outcome, valid, action, reason):
+    from app.failure_recovery import external_effect_recovery
+
+    result = external_effect_recovery(outcome, original_input_valid=valid)
+    assert result.action.value == action
+    assert result.reason == reason
