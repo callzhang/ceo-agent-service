@@ -10503,7 +10503,6 @@ def test_direct_unsubscribe_selects_the_configured_ego_space(monkeypatch, tmp_pa
         task_store=object(), browser_profile=object(), source_factory=object(),
         browser_session_manager=object(), resolve_entries=lambda _effect: (),
     )
-    monkeypatch.setenv("CEO_EMAIL_EGO_SPACE_ID", "7")
     monkeypatch.setattr(email_worker, "_build_email_unsubscribe_context", lambda _settings: context)
     monkeypatch.setattr(email_worker, "_build_connected_mailbox_otp_resolver", lambda *_args: None)
     monkeypatch.setattr(agent_runtime_production, "build_production_routed_codex_execution", lambda **_kwargs: object())
@@ -10515,6 +10514,6 @@ def test_direct_unsubscribe_selects_the_configured_ego_space(monkeypatch, tmp_pa
                         action_identity="unsubscribe"),
         object(), one_click_verified=False,
     )
-    assert result["ego_space_id"] == 7
+    assert result["ego_window"] is True
     assert result["session_manager"] is context.browser_session_manager
     assert result["unsubscribe_recipient"] == "recipient@example.com"

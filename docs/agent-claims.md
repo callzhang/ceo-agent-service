@@ -607,3 +607,4 @@ reverts committed work they did not author.
 
 
 
+| claude-ego-user-window-20261210 | `scripts/ego_owned_tab.mjs`, `scripts/ego_service_page.mjs`, `scripts/ego_unsubscribe_session.mjs`, `scripts/dingteam_okr_ego_reader.mjs`, `scripts/dingteam_okr_ego_source.py`, `app/email_ego_session.py`, `app/service_browser.py`, `app/email_unsubscribe_direct.py`, `app/email_worker.py` (Ego selection only); matching tests; Ego sentences in `docs/runtime-mechanism.md`; this row | Derek 2026-12-10: Ego Lite is the default browser. The configured space 5 was gone, so every unsubscribe failed `email_unsubscribe_browser_session_unavailable`. Use the principal's open Ego Lite window instead of a pinned space id. | Active in `.worktrees/fix-failed-retry-route`. |

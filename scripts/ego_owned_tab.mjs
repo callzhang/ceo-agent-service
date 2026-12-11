@@ -1,18 +1,19 @@
 // Allocate only the service tab. Unmanaged user tabs stay outside the SDK's
 // managed-page budget and are preserved when the claim is released.
-export async function openOwnedTab(spaceId, {listTaskSpaces, claimTaskSpace, taskSpace}) {
-  const entry = (await listTaskSpaces()).find(space => space.id === spaceId);
-  if (!entry || !["user", "agent"].includes(entry.ownership)) {
-    throw Error("The configured Ego Lite workspace is unavailable");
-  }
-  const claimed = entry.ownership === "user";
-  const task = claimed ? await claimTaskSpace(entry.id) : await taskSpace(entry.id);
+// The service works in the principal's own Ego Lite window, where they are
+// signed in. Window ids change when Ego Lite restarts, so none is configured.
+export async function openOwnedTab({listTaskSpaces, claimTaskSpace}) {
+  const windows = (await listTaskSpaces())
+    .filter(space => space.ownership === "user")
+    .sort((left, right) => left.id - right.id);
+  if (!windows.length) throw Error("Ego Lite has no open window of the principal");
+  const task = await claimTaskSpace(windows[0].id);
   let page;
   async function close({pageClosed = false, keepPage = false} = {}) {
     try {
       if (page && !pageClosed && !keepPage) await page.close();
     } finally {
-      if (claimed) await task.finish({keep: keepPage ? [page.label] : []});
+      await task.finish({keep: keepPage ? [page.label] : []});
     }
   }
   try {

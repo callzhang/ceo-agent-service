@@ -328,12 +328,12 @@ class EgoUnsubscribeBrowser(PlaywrightUnsubscribeBrowser):
 
 
 def open_ego_unsubscribe_session(
-    space_id: int, entry: str, *, timeout_ms: int, connected_recipient: str,
+    entry: str, *, timeout_ms: int, connected_recipient: str,
     unsubscribe_recipient: str, email_otp_resolver, page_judge,
 ) -> tuple:
     with ExitStack() as resources:
         session = resources.enter_context(
-            EgoEmailSession(space_id=space_id, entry=entry, timeout=timeout_ms / 1000)
+            EgoEmailSession(entry=entry, timeout=timeout_ms / 1000)
         )
         page = EgoUnsubscribePage(session, entry, timeout_ms=timeout_ms)
         browser = EgoUnsubscribeBrowser(

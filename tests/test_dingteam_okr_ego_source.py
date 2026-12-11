@@ -125,9 +125,9 @@ def test_collect_accepts_typed_frame_from_noninteractive_sdk(monkeypatch, captur
     reply[channel] = "other diagnostic\n" + source.RECEIPT_PREFIX + json.dumps(captured) + "\n"
     def run(command, **kwargs):
         assert command[-1] == "nodejs"
-        assert '"spaceId": 7' in kwargs["input"]
+        assert "spaceId" not in kwargs["input"]
         assert kwargs["capture_output"]
         return SimpleNamespace(returncode=0, **reply)
 
     monkeypatch.setattr(source.subprocess, "run", run)
-    assert source._collect(7, "member-1", "2026 Q4") == captured
+    assert source._collect("member-1", "2026 Q4") == captured

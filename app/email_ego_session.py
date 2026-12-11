@@ -21,11 +21,9 @@ class EgoSession:
     def __init__(
         self,
         *,
-        space_id: int,
         timeout: float = 60,
         executable: str | Path | None = None,
     ) -> None:
-        self.space_id = space_id
         self._timeout = timeout
         self._executable = executable or shutil.which("ego-browser") or Path.home() / ".local/bin/ego-browser"
         self._resources = ExitStack()
@@ -35,7 +33,7 @@ class EgoSession:
 
     def _open(self, **arguments):
         try:
-            lock = self._resources.enter_context(ego_workspace_lock(self.space_id))
+            lock = self._resources.enter_context(ego_workspace_lock())
             fcntl.flock(lock, fcntl.LOCK_EX)
             directory = self._resources.enter_context(TemporaryDirectory(prefix="ceo-ego-", dir="/tmp"))
             self.endpoint = Path(directory) / "s"
@@ -45,7 +43,6 @@ class EgoSession:
                 listener.listen(1)
                 config = json.dumps({
                     "socketPath": str(self.endpoint),
-                    "spaceId": self.space_id,
                     "guardModule": str(_SCRIPTS / "ego_unsubscribe_guard.mjs"),
                     "tabModule": str(_SCRIPTS / "ego_owned_tab.mjs"),
                     "dingteamLoginModule": str(_SCRIPTS / "dingteam_okr_login.mjs"),
@@ -102,8 +99,9 @@ class EgoSession:
             self._resources.close()
 
 
-def ego_workspace_lock(space_id: int):
-    return Path(f"/tmp/ceo-ego-space-{space_id}.lock").open("a")
+def ego_workspace_lock():
+    """Serialize service work in the principal's Ego Lite window."""
+    return Path("/tmp/ceo-ego-window.lock").open("a")
 
 
 class EgoEmailSession(EgoSession):

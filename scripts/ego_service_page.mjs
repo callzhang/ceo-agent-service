@@ -10,7 +10,7 @@ let owned;
 let keepPage = false;
 let page;
 async function open() {
-  owned = await openOwnedTab(sessionConfig.spaceId, sdk);
+  owned = await openOwnedTab(sdk);
   page = owned.page;
   await page.cdp("Emulation.setLocaleOverride", {locale: "zh-CN"});
 }

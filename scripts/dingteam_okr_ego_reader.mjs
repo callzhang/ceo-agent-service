@@ -121,7 +121,7 @@ let result;
 try {
   const {openOwnedTab} = await import(config.tabModule);
   const {openDingteam, keepDingteamLogin} = await import(config.loginModule);
-  const tab = await openOwnedTab(config.spaceId, {listTaskSpaces, claimTaskSpace, taskSpace});
+  const tab = await openOwnedTab({listTaskSpaces, claimTaskSpace});
   const {page} = tab;
   let keepPage = false;
   try {

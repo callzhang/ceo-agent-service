@@ -4505,10 +4505,6 @@ def build_direct_email_unsubscribe_operation(settings: object) -> object:
     )
     from app.email_unsubscribe_page_judge import build_page_judge
 
-    configured_ego_space = os.environ.get("CEO_EMAIL_EGO_SPACE_ID", "").strip()
-    ego_space_id = int(configured_ego_space) if configured_ego_space else None
-    if ego_space_id is not None and ego_space_id <= 0:
-        raise ValueError("CEO_EMAIL_EGO_SPACE_ID must be a positive Ego Lite space ID")
     context = _build_email_unsubscribe_context(settings)
     email_store = context.email_store
     # An Agent reads each page and says what it means; the route order and
@@ -4576,7 +4572,9 @@ def build_direct_email_unsubscribe_operation(settings: object) -> object:
             before_open=before_open,
             persist_result=persist_result,
             start_execution=start_execution,
-            ego_space_id=ego_space_id,
+            # Ego Lite is the service browser: unsubscribe runs in the
+            # principal's open window, where their sign-ins live.
+            ego_window=True,
         )
 
     return DirectEmailUnsubscribeOperation(

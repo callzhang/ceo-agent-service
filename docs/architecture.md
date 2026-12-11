@@ -703,7 +703,7 @@ durable 状态读取 ActionPlan 已授权的 entry，一次调用完成整件事
 兼容调用语义仍称为 `unsubscribe_email(task_id)`，但它由 worker 直接执行；没有 proposal 要抄写、没有
 acceptance 要绑定、没有 Audit turn，也没有 continuation 要续。
 
-部署可用 `CEO_EMAIL_EGO_SPACE_ID` 将直接 Email 退订的页面执行接到现有 Ego Lite 工作区。每次执行只创建并关闭自己的标签，复用原 ActionPlan、页面判读、结果持久化与幂等逻辑。原邮箱读取和分类不需要浏览器。浏览器以已授权入口为源，限制跨源请求、弹窗、下载和 Service Worker；正常表单仍由浏览器原生控件提交。已启用的 Ego Lite 会话无法建立或送达状态未知时，沿用原故障和核对路径。配置未设置时沿用独立的无头 Ego Lite 配置目录。
+Ego Lite 是服务的默认浏览器（Derek 2026-12-10）：直接 Email 退订的页面执行在操作者已打开的 Ego Lite 窗口中进行。每次执行只创建并关闭自己的标签，复用原 ActionPlan、页面判读、结果持久化与幂等逻辑。原邮箱读取和分类不需要浏览器。浏览器以已授权入口为源，限制跨源请求、弹窗、下载和 Service Worker；正常表单仍由浏览器原生控件提交。Ego Lite 会话无法建立或送达状态未知时，沿用原故障和核对路径。
 
 幂等性使用动作级 receipt：`email_unsubscribe_receipts` 里每个动作身份一条。除下述既有可重新判读的跳过结果外，已有终态 receipt 时只返回其业务结果与引用，不再读取页面，不会重复退订；本次 Attempt 明确记录 `reused_receipt=true`，不复制原页面和原时间作为新观察。首次外部调用前会持久化执行标记。只有执行返回明确的瞬时浏览器错误码时，标记才转成带错误码和
 重试次数的 retryable 状态；任务按现有指数退避及四次预算恢复同一 ActionPlan、entry 和输入摘要。任务层失败计数达到 3 时仍调度第 4 次调用，第 4 次失败后才终止。

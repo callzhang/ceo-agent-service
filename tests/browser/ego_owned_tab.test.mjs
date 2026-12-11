@@ -10,7 +10,7 @@ test("an existing window with unmanaged tabs allocates and closes only the servi
     adopt: () => assert.fail("user tabs would consume the service's page budget"),
     finish: async options => events.push(options),
   };
-  const owned = await openOwnedTab(5, {
+  const owned = await openOwnedTab({
     listTaskSpaces: async () => [{id: 5, ownership: "user"}],
     claimTaskSpace: async () => task,
   });
@@ -22,7 +22,7 @@ test("an existing window with unmanaged tabs allocates and closes only the servi
 
 test("a failed tab allocation releases the already-open window claim", async () => {
   const calls = [];
-  await assert.rejects(openOwnedTab(5, {
+  await assert.rejects(openOwnedTab({
     listTaskSpaces: async () => [{id: 5, ownership: "user"}],
     claimTaskSpace: async () => ({
       newPage: async () => { throw Error("tab unavailable"); },
@@ -38,9 +38,26 @@ test("releases the window while leaving the selected login tab open", async () =
     newPage: async () => page,
     finish: async options => assert.deepEqual(options, {keep: ["login"]}),
   };
-  const owned = await openOwnedTab(5, {
+  const owned = await openOwnedTab({
     listTaskSpaces: async () => [{id: 5, ownership: "user"}],
     claimTaskSpace: async () => task,
   });
   await owned.close({keepPage: true});
+});
+
+test("uses the principal's own window whatever its id, never an agent space", async () => {
+  const claimed = [];
+  const owned = await openOwnedTab({
+    listTaskSpaces: async () => [{id: 9, ownership: "agent"}, {id: 3, ownership: "user"}, {id: 0, ownership: "user"}],
+    claimTaskSpace: async id => { claimed.push(id); return {newPage: async () => ({}), finish: async () => {}}; },
+  });
+  assert.ok(owned.page);
+  assert.deepEqual(claimed, [0]);
+});
+
+test("with no open window of the principal there is nothing to claim", async () => {
+  await assert.rejects(openOwnedTab({
+    listTaskSpaces: async () => [{id: 5, ownership: "agent"}],
+    claimTaskSpace: async () => assert.fail("must not claim an agent space"),
+  }), /no open window/);
 });

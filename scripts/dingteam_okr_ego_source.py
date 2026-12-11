@@ -183,13 +183,13 @@ def assemble_live_okr(raw: dict, *, user_id: str, period_label: str) -> dict:
     }
 
 
-def _collect(space_id: int, user_id: str, period_label: str) -> dict:
+def _collect(user_id: str, period_label: str) -> dict:
     binary = shutil.which("ego-browser") or str(Path.home() / ".local/bin/ego-browser")
     browser = _dingteam().browser
     entry = urlsplit(browser.ENTRY_URL)
     tenant = parse_qs(entry.query)
     options = {
-        "spaceId": space_id, "userId": user_id,
+        "userId": user_id,
         "entryUrl": browser.ENTRY_URL, "tabModule": str(OWNED_TAB),
         "loginModule": str(READER.with_name("dingteam_okr_login.mjs")), "period": browser.direct.normalized_period(period_label),
         "origin": f"{entry.scheme}://{entry.netloc}", "pagePath": entry.path,
@@ -218,7 +218,6 @@ def _collect(space_id: int, user_id: str, period_label: str) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--space-id", type=int, required=True)
     parser.add_argument("--user-id", required=True)
     parser.add_argument("--period-label", required=True)
     args = parser.parse_args()
@@ -227,9 +226,9 @@ def main() -> int:
         # The same tab and DevTools event queue serve every member.
         from app.email_ego_session import ego_workspace_lock
 
-        with ego_workspace_lock(args.space_id) as lock:
+        with ego_workspace_lock() as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            raw = _collect(args.space_id, args.user_id, args.period_label)
+            raw = _collect(args.user_id, args.period_label)
         result = assemble_live_okr(raw, user_id=args.user_id, period_label=args.period_label)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, KeyError) as error:
         result = dingteam._source_failure(
