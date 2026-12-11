@@ -967,18 +967,12 @@ def meeting_receipt_for_readback(store: AutoReplyStore, job_id: int) -> MeetingR
         return None
     if decision.target.kind != job.target_kind:
         return None
-    target_kind = "group" if job.target_kind == "group" else "user"
-    target_id = (
-        decision.target.conversation_id
-        if target_kind == "group"
-        else decision.target.direct_user_id or decision.target.open_dingtalk_id
+    binding_target_kind, target_id = (
+        ("group", decision.target.conversation_id)
+        if decision.target.kind == "group"
+        else ("user", decision.target.direct_user_id)
     )
-    binding_target_kind = (
-        "group" if target_kind == "group"
-        else "user" if decision.target.direct_user_id
-        else "open_user"
-    )
-    if target_id != job.target_id:
+    if not target_id.strip() or target_id != job.target_id:
         return None
     legacy_key = store.get_meeting_delivery_key(job.id)
     key = store.resolve_meeting_alignment_delivery_key(

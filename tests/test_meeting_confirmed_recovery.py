@@ -219,3 +219,34 @@ def test_console_meeting_receipt_check_binds_current_run_and_has_no_writes(tmp_p
     stale = client.post(url, json=command)
     assert stale.status_code == 409, stale.text
     assert len(reads) == 1
+
+
+def test_console_meeting_recovery_without_a_stable_direct_target_has_no_option(tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.web_api.recovery import register_meeting_recovery_routes
+    from test_meeting_alignment_delivery import send_decision
+
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    job_id = store.upsert_meeting_alignment_job(
+        meeting_id="no-stable-target", title="Meeting", source_json="{}", participants_json="[]",
+        ended_at="2026-10-12T00:00:00Z", eligible_at="2026-10-12T00:10:00Z", status="failed",
+    )
+    run_id = store.create_professional_run(job_id, session_id="", status="failed", error="meeting_target")
+    decision = send_decision(target="direct", mention_names=[])
+    target = decision.target.model_copy(update={"direct_user_id": ""})
+    store.update_meeting_alignment_job(
+        job_id, decision_json=decision.model_copy(update={"target": target}).model_dump_json(),
+        target_kind="direct", target_id="", target_title=target.title,
+    )
+    before = store.get_meeting_alignment_job(job_id)
+
+    def unexpected_provider():
+        pytest.fail("Preview of an unbound target cannot query the provider")
+
+    app = FastAPI()
+    register_meeting_recovery_routes(app, lambda: store, dws_factory=unexpected_provider)
+    result = TestClient(app).get(f"/api/console/recovery/meeting-attempt/{run_id}")
+    assert result.status_code == 200, result.text
+    assert result.json()["item"]["operations"] == []
+    assert store.get_meeting_alignment_job(job_id) == before
