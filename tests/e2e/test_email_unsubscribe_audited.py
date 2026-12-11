@@ -382,6 +382,13 @@ def _install_external_io_fences(
     return forbidden_calls, allowed_socket_calls, blocked_socket_calls
 
 
+# Drives a real Chromium. The python-tests job installs no browser, so the test
+# failed there as failed_browser; it runs in the workbench-browser job instead.
+@pytest.mark.skipif(
+    os.environ.get("WORKBENCH_BROWSER_TESTS") != "1",
+    reason="set WORKBENCH_BROWSER_TESTS=1 to run local browser fixtures",
+)
+
 def test_direct_email_worker_unsubscribes_two_page_flow_and_preserves_evidence(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

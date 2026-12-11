@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-11 — 修复 main 上已失败的 CI 用例
+
+- 通知页文案已改为「浏览器通知」（35563db81），`test_browser_notifications_page_is_available` 仍断言旧的「Chrome 通知」，改为断言现行文案。
+- 代码默认 seed 为 12 个任务（9 个服务命令，没有 Chrome 登录态同步），README 仍写 13/10；README 对齐代码，`test_cron_docs_list_all_default_seeds` 改为要求「12 个」。
+- 真实 Chromium 的退订 e2e 用例在没有安装浏览器的 `python-tests` 任务里恒为 `failed_browser`；与同类浏览器用例一样用 `WORKBENCH_BROWSER_TESTS=1` 门控，并加入已安装 Chromium 的 `workbench-browser` 任务运行。
+
 ## 2026-12-11 — 主服务启动脚本恢复 OKR 实时来源命令
 
 - d5055b07a 把 launchd 主任务改成独立脚本 `scripts/ceo-agent-service` 时丢掉了 `CEO_OKR_LIVE_SOURCE_COMMAND` 默认值，OKR 读取会报 "required"，`test_main_launch_agent_runs_single_keepalive_supervisor` 在 main 上同样失败。脚本现在在该变量为空时恢复默认的 headless 来源命令。
