@@ -531,7 +531,7 @@ def test_direct_email_worker_unsubscribes_two_page_flow_and_preserves_evidence(
             build_fixture_operation,
         )
         result = run_email_unsubscribe(database, route.task.id)
-        assert result["status"] == "done", result
+        assert result["status"] == "done", json.dumps(result, default=str, sort_keys=True)
 
     task = task_store.get_reply_task(route.task.id)
     assert task is not None
