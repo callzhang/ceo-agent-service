@@ -420,6 +420,14 @@ def test_direct_email_worker_unsubscribes_two_page_flow_and_preserves_evidence(
                 "profile_path": profile.profile_dir,
             }
         )
+        import app.service_browser as service_browser
+
+        if not service_browser.EGO_EXECUTABLE.exists():
+            # Ego Lite is a macOS app; elsewhere (CI) use Playwright's own
+            # Chromium through the same validated profile launch.
+            monkeypatch.setattr(
+                service_browser, "EGO_EXECUTABLE", Path(playwright.chromium.executable_path)
+            )
         return launch_persistent_email_context(
             playwright,
             profile,
