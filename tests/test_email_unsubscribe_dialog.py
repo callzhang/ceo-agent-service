@@ -42,3 +42,29 @@ def test_confirmation_target_keeps_its_modal_but_separate_overlay_is_closed(chro
         assert page.locator("#result").inner_text() == "confirmed"
     finally:
         page.close()
+
+
+def test_script_button_inside_a_form_is_a_standalone_confirmation(chrome):
+    """beehiiv puts its confirmation in a form as type=button; a submitter stays a form."""
+    page = chrome.new_page()
+    try:
+        page.route("https://newsletter.example/**", lambda route: route.fulfill(
+            content_type="text/html",
+            body=(
+                "<form action='/unsubscribe' method='post'><input type='hidden' name='id' value='1'>"
+                "<button type='button' id='confirm'>Unsubscribe from all communications</button>"
+                "<button type='button'>Cancel</button></form>"
+                "<form action='/other' method='post'><input type='hidden' name='id' value='2'>"
+                "<button id='submitter'>Unsubscribe</button></form>"
+            ),
+        ))
+        adapter = PlaywrightUnsubscribeBrowser(page, timeout_ms=5000)
+        page.goto("https://newsletter.example/manage")
+        adapter._document_url = page.url
+        bindings = adapter._ordinary_controls()
+        buttons = [b for b in bindings if b.control.kind == "button"]
+        assert [page.locator(b.click_selector).get_attribute("id") for b in buttons] == ["confirm"]
+        assert buttons[0].control.intent == "unsubscribe"
+        assert any(b.control.kind == "form" for b in bindings)
+    finally:
+        page.close()
