@@ -9967,6 +9967,15 @@ def test_resolve_errors_recovered_by_scheduled_service_command(tmp_path: Path):
     )
     with store._immediate_write_transaction() as db:
         snapshot_id = intern_scheduled_config(db, ScheduledTaskSnapshot.from_task(task).to_json())
+        _insert_scheduled_occurrence(db, {
+            'event_id': 'event-failed',
+            'scheduled_task_id': task.id,
+            'trigger_kind': 'scheduled',
+            'scheduled_for': '2026-09-10T12:00:00+00:00',
+            'first_scheduled_for': '2026-09-10T12:00:00+00:00',
+            'dispatch_status': 'failed',
+            'snapshot_id': snapshot_id,
+        })
         parts, parameters = error_set_parts({"created_at": "2026-09-10 12:00:00"})
         db.execute(
             f"update actions set {parts} where record_type='errors' and error_message_id='event-failed'",

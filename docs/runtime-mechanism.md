@@ -1256,6 +1256,8 @@ Reader 会把 WeChat 共享文章的标题、摘要和 URL 解码为文本，因
 用户配置。Status 为每个实际 adapter 展示 pending、oldest、running 和 latest error；scheduler
 进程/扫描健康与 scheduled run 的业务结果分别展示，空队列不会制造 Agent run。
 
+任务工作进程在 Supervisor 未要求退出时中止，Supervisor 在自动重启前记录进程故障。连续启动失败沿用首次故障的时间。替换进程首次成功完成派发检查后关闭进程故障。已有调度扫描故障以原调度、触发 ID 和冻结命令定位。只有同一配置命令之后完成的执行才关闭原故障。暂时性故障仍按既有重试及持续时间判断何时报告。
+
 默认业务生产任务通过稳定 migration key 幂等 seed，共 12 个（9 个服务命令；CEO 日报、CEO 管理周报和 OKR 管理周报是 Agent 任务）：邮件、钉钉消息、钉钉日历邀请、每小时
 `:30` 的“恢复近期 DingTalk 消息”、会议、OA、会议行动项、听记权限申请、CEO 日报、CEO 管理周报、每周 OKR，以及每天
 `20:00`（`Asia/Shanghai`）的 AI 听记同步；清单以 `app/agent_cron/seeds.py` 为准。服务命令任务不创建 Agent run，旧的 producer timing loops

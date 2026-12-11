@@ -20685,6 +20685,11 @@ class AutoReplyStore(
 
     def resolve_errors_recovered_by_scheduled_service_command(self) -> int:
         """Close command incidents whose schedule later succeeds or retires."""
+        from app.scheduled_occurrence_storage import scheduled_service_recovery_sql
+
+        recovered = scheduled_service_recovery_sql(
+            "error_event.error_conversation_id", "error_event.error_message_id", "error_event.created_at",
+        )
         with self._connect() as db:
             cursor = db.execute(
                 f"""
@@ -20692,21 +20697,7 @@ class AutoReplyStore(
                 set {ERROR_RESOLVE_PARAM_SET_SQL}
                 where record_type='errors' and coalesce(error_event.error_resolved_at, '')=''
                   and error_event.error_kind='scheduled_task_service_command_failed'
-                  and coalesce(error_event.error_conversation_id, '') like 'scheduled-task:%'
-                  and exists (
-                      select 1
-                      from schedule_occurrences as run
-                      where run.scheduled_task_id=cast(
-                            substr(error_event.error_conversation_id, length('scheduled-task:') + 1)
-                            as integer
-                        )
-                        and error_event.error_conversation_id =
-                            'scheduled-task:' || cast(run.scheduled_task_id as text)
-                        and run.dispatch_status='dispatched'
-                        and run.execution_kind='service_command'
-                        and coalesce(run.dispatched_at, '')<>''
-                        and datetime(run.dispatched_at) >= datetime(error_event.created_at)
-                  )
+                  and {recovered}
                 """,
                 ("recovered by later successful scheduled service command",),
             )

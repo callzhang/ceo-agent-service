@@ -14,7 +14,6 @@
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-ceo-attention-outage-recovery | app/audit_web.py and app/web_api/attention.py (outage projection); app/store.py (scheduled command incident closure); app/scheduled_occurrence_storage.py; app/service_supervisor.py (worker exit evidence only); app/cli.py (first functional dispatch tick); tests/test_scheduled_service_attention.py; tests/test_store.py (scheduled incident closure case); tests/test_service_supervisor.py; tests/test_cli.py (dispatcher health assertion only); tests/test_service_heartbeat.py; tests/deploy_gate_cases.txt; docs/architecture.md; docs/runtime-mechanism.md; docs/recovery-operations.md | Keep confirmed scanner and worker outages visible until the same owner proves recovery | 2026-12-11 |
 
 Several agents (Claude Code sessions and Codex) edit this working tree at the
 same time. This file is the shared claim board: it exists so that two agents

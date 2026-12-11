@@ -1193,6 +1193,7 @@ def run_agent_cron_dispatcher_loop(
         build_scheduled_orchestrator,
     )
     from app.agent_runtime_production import build_production_agent_runtime
+    from app.service_supervisor import SERVICE_WORKER_COMPONENT
     from app.dispatcher.adapters import (
         BusinessTaskTodoSyncOutboxQueueAdapter,
         MeetingQueueAdapter,
@@ -1381,6 +1382,15 @@ def run_agent_cron_dispatcher_loop(
     worker_pools = AdapterWorkerPools(
         worker_counts,
     )
+    worker_ready = False
+
+    def record_dispatcher_tick(tick_at: datetime) -> None:
+        nonlocal worker_ready
+        _record_successful_component_tick(store, "agent-cron-dispatcher", tick_at)
+        if not worker_ready:
+            _record_successful_component_tick(store, SERVICE_WORKER_COMPONENT, tick_at)
+            worker_ready = True
+
     try:
         dispatcher = ConsumerDispatcher(
             adapters=adapters,
@@ -1391,9 +1401,7 @@ def run_agent_cron_dispatcher_loop(
             shared_max_in_flight=agent_capacity,
             owner=f"scheduled-dispatcher:{os.getpid()}", lease=timedelta(minutes=5),
             wake_event=wake_event,
-            tick_observer=lambda tick_at: _record_successful_component_tick(
-                store, "agent-cron-dispatcher", tick_at,
-            ),
+            tick_observer=record_dispatcher_tick,
         )
         store.set_service_health_component(
             "agent-cron-dispatcher",

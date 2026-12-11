@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.action_storage import REPLY_ATTEMPT_COMMON_SQL
 from app.agent_runtime_router import route_unavailable_code
 from app.dispatcher.adapters import ReplyQueueAdapter, ScheduledExecutionQueueAdapter
+from app.service_supervisor import SERVICE_WORKER_COMPONENT
 from app.state_definitions import state_projection
 from app.store import NATIVE_AGENT_RUN_SQL, NATIVE_MEETING_RUN_SQL, NATIVE_REPLY_TASK_CURRENT_SQL
 from app.web_api.common import ApiListMeta, normalize_display_value
@@ -147,13 +148,24 @@ def _detail(status: str, error: str) -> tuple[str, str]:
 DISPATCHER_COMPONENT = "agent-cron-dispatcher"
 
 
+_DISPATCH_COMPONENT_CAUSES = {
+    SERVICE_WORKER_COMPONENT: "任务工作进程不可用",
+    DISPATCHER_COMPONENT: "任务派发组件不可用",
+}
+
+
 def dispatcher_failure_attention_row(store) -> dict[str, Any] | None:
-    """Project one confirmed component failure and the Reply Tasks it blocks."""
-    component = next((item for item in store.list_service_health_components()
-                      if item["component"] == DISPATCHER_COMPONENT), None)
-    if (component is None or component["state"] != "degraded"
-            or component["status"] != "failed" or not component["latest_error_at"]):
+    """Project the confirmed worker or dispatcher outage and the Reply Tasks it blocks."""
+    components = {item["component"]: item for item in store.list_service_health_components()}
+    component = next(
+        (components[name] for name in _DISPATCH_COMPONENT_CAUSES
+         if name in components and components[name]["state"] == "degraded"
+         and components[name]["status"] == "failed" and components[name]["latest_error_at"]),
+        None,
+    )
+    if component is None:
         return None
+    name = component["component"]
     now = datetime.now(UTC)
     affected = [
         {"id": task_id, "title": title or f"Task #{task_id}", "detail_url": f"/history/tasks/{task_id}"}
@@ -162,10 +174,10 @@ def dispatcher_failure_attention_row(store) -> dict[str, Any] | None:
     ]
     return {
         "category": "组件故障",
-        "id": f"{DISPATCHER_COMPONENT}:{component['latest_error_at']}",
+        "id": f"{name}:{component['latest_error_at']}",
         "status": "failed",
-        "context": DISPATCHER_COMPONENT,
-        "root_cause": "任务派发组件不可用",
+        "context": name,
+        "root_cause": _DISPATCH_COMPONENT_CAUSES[name],
         "summary": f"{len(affected)} 个已到期的回复任务等待派发。",
         "error": component["latest_error"] or component["detail"],
         "updated_at": component["latest_error_at"],

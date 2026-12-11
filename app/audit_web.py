@@ -2401,12 +2401,15 @@ def _worker_metric_card(label: str, value: str, detail: str, *, ok: bool | None 
 def _service_component_snapshots(
     store: AutoReplyStore | None = None,
 ) -> list[dict[str, str]]:
+    from app.service_supervisor import SERVICE_WORKER_COMPONENT
+
     persisted = {
         item["component"]: item
         for item in (store.list_service_health_components() if store else ())
     }
     components = [
         {"name": "audit-web", "role": "UI/API", "cadence": "always on"},
+        {"name": SERVICE_WORKER_COMPONENT, "role": "Task execution process", "cadence": "startup and recovery"},
         {"name": "email-worker", "role": "IMAP scan and email actions", "cadence": "account configured"},
         {"name": "database-backup", "role": "sqlite backup", "cadence": "periodic"},
         {"name": "runtime-attempt-reclaim", "role": "stale runtime attempt lease reclaim", "cadence": "periodic"},
@@ -3324,6 +3327,8 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
     from app.agent_runtime_config import load_runtime_config
     from app.automatic_repair_store import active_service_error_repair_sql
     from app.attempt_projection import oa_review_keeps_pending
+    from app.scheduled_occurrence_storage import scheduled_service_recovery_sql
+    from app.service_supervisor import SERVICE_WORKER_COMPONENT
     from app.web_api.attention import (
         DISPATCHER_COMPONENT, dispatcher_failure_attention_row, runtime_route_outage_attention_row,
     )
@@ -3708,7 +3713,9 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                   )
                   and not (
                     error_event.kind='scheduled_task_service_command_failed'
-                    and exists (
+                    and ({scheduled_service_recovery_sql(
+                        "error_event.conversation_id", "error_event.message_id", "error_event.created_at",
+                    )} or exists (
                       select 1
                       from schedule_occurrences as source_run
                       join configs as source_config
@@ -3726,7 +3733,15 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                         and coalesce(json_extract(source_config.schedule_config_snapshot_json, '$.command'), '')<>''
                         and json_extract(later_config.schedule_config_snapshot_json, '$.command')=
                             json_extract(source_config.schedule_config_snapshot_json, '$.command')
-                    )
+                        and exists (
+                            select 1
+                            from ({error_projection(unresolved=True)}) as later_error
+                            where later_error.kind=error_event.kind
+                              and later_error.conversation_id=error_event.conversation_id
+                              and later_error.message_id=later_run.event_id
+                              and coalesce(later_error.resolved_at, '')=''
+                        )
+                    ))
                   )
                   and not (
                     coalesce(error_event.conversation_id, '')='work_summary_input'
@@ -3790,7 +3805,7 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                 """,
                 recovered_statuses,
             ).fetchall():
-                if (dispatcher_failure and row["kind"] == DISPATCHER_COMPONENT
+                if (dispatcher_failure and row["kind"] in {DISPATCHER_COMPONENT, SERVICE_WORKER_COMPONENT}
                         and not row["conversation_id"] and not row["message_id"]):
                     continue
                 detail = str(row["detail"] or row["kind"] or "unresolved service error")
