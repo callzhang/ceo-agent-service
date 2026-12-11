@@ -1171,7 +1171,7 @@ export function getHistoryChart(range = "24h", signal?: AbortSignal) {
 export function listAttention(signal?: AbortSignal) {
   return request<ConsoleList<Record<string, unknown>>>("/api/console/attention", { signal }).then((page) => ({
     ...page,
-    items: page.items.map((value) => {
+    items: page.items.map((value): AttentionItem => {
       const row = asRecord(value);
       const records = Array.isArray(row.records) ? row.records : [];
       const links = records.map((record) => {
@@ -1189,7 +1189,7 @@ export function listAttention(signal?: AbortSignal) {
         const task = asRecord(item);
         return { id: Number(task.id), title: displayValue(task.title), href: String(task.detail_url || "") };
       }).filter((task) => task.id > 0 && task.href);
-      return { affectedTasks, statuses: [...new Set(records.map((record) => displayValue(asRecord(record).status)))], id: `${displayValue(row.category)}:${displayValue(row.root_cause)}:${displayValue(row.context)}`, category: displayValue(row.category), root_cause: displayValue(row.root_cause), context: displayValue(row.context), severity: displayValue(row.severity), count: Number(row.count || records.length), summary: row.summary, error: row.error, detail_label: displayValue(row.detail_label || "状态"), detail: row.detail ?? row.error, updated_at: displayValue(row.updated_at), links } satisfies AttentionItem;
+      return { affectedTasks, statuses: [...new Set(records.map((record) => displayValue(asRecord(record).status)))], id: `${displayValue(row.category)}:${displayValue(row.root_cause)}:${displayValue(row.context)}`, category: displayValue(row.category), root_cause: displayValue(row.root_cause), context: displayValue(row.context), severity: displayValue(row.severity), count: Number(row.count || records.length), summary: row.summary, error: row.error, detail_label: displayValue(row.detail_label || "状态"), detail: row.detail ?? row.error, updated_at: displayValue(row.updated_at), links };
     }),
   }));
 }
