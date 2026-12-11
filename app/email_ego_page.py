@@ -67,7 +67,10 @@ class EgoUnsubscribePage:
         while monotonic() < deadline:
             state = self._signals()
             if state["navigation"] != previous:
-                if _origin(state["url"]) != self.origin:
+                # Provider links redirect across hosts (tracking host to app
+                # host); only a non-web document, such as a Chrome error page,
+                # is not an observed provider page.
+                if urlsplit(state["url"]).scheme not in {"http", "https"}:
                     raise UnsubscribeBrowserError(
                         UnsubscribeBrowserFailure.NAVIGATION_TARGET_INVALID,
                         "browser navigation did not commit an approved provider page",
