@@ -4562,3 +4562,14 @@ def test_approved_important_meeting_can_notify_without_any_outbound_message(tmp_
     assert store.get_meeting_alignment_job(job_id).status == "no_action"
     assert len(notifications) == 1
     assert dws.send_calls == []
+
+
+def test_meeting_group_candidates_list_only_the_best_ranked_thirty():
+    found = [{"conversation_id": f"cid-{index}", "title": f"群{index}"} for index in range(836)]
+
+    listed = meeting_alignment._top_meeting_group_candidates(found)
+
+    assert len(listed) == meeting_alignment.MEETING_GROUP_CANDIDATE_LIMIT == 30
+    assert [item["conversation_id"] for item in listed] == [f"cid-{index}" for index in range(30)]
+    assert listed[0]["rank"] == "1/836" and listed[-1]["rank"] == "30/836"
+    assert "rank" not in found[0]

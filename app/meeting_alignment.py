@@ -1188,7 +1188,26 @@ def _search_meeting_group_candidates(
             _group_title, sent_count = recurring_by_id[item.group.external_group_id]
             candidate.update(prior_sent_count=sent_count)
         candidates.append(candidate)
-    return candidates
+    return _top_meeting_group_candidates(candidates)
+
+
+# Derek 2026-12-11: a meeting whose summary shares a word with most group
+# names listed 836 groups (1.1 MB of input); Claude could not take it and Codex
+# timed out reading it. The Agent gets the best-ranked groups only, in the
+# discovery order (topic discussion, then title, then attendee match; Derek
+# 2026-09-23), each with its rank among all found, and searches DingTalk
+# itself when none fits.
+MEETING_GROUP_CANDIDATE_LIMIT = 30
+
+
+def _top_meeting_group_candidates(
+    candidates: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    total = len(candidates)
+    return [
+        {**candidate, "rank": f"{index}/{total}"}
+        for index, candidate in enumerate(candidates[:MEETING_GROUP_CANDIDATE_LIMIT], 1)
+    ]
 
 
 def _carry_forward_same_task_group_candidate(

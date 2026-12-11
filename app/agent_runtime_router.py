@@ -33,6 +33,7 @@ from app.codex_failure import CODEX_PROVIDER_AUTH_FAILED
 from app.codex_history import count_codex_session_lines
 from app.codex_runtime_adapter import CodexRuntimeAdapter
 from app.claude_runtime_adapter import (
+    ClaudeInputTooLargeError,
     CLAUDE_MAX_TURNS_PER_INVOCATION,
     ClaudeRuntimeAdapter,
     claude_input_contract,
@@ -2138,6 +2139,9 @@ class RoutedCodexExecution:
                 "process_execution": "runtime_executor_failed",
                 "result_parse": "runtime_result_invalid",
             }.get(stage, f"runtime_{stage}_failed")
+            if isinstance(exc, ClaudeInputTooLargeError):
+                # The turn never started: name the cause, not the executor.
+                failure_code = exc.code
             self._terminalize_active_attempt(
                 attempt,
                 failure_class=(
@@ -2156,6 +2160,8 @@ class RoutedCodexExecution:
                 "result_parse": "runtime_result_invalid",
                 "result_persistence": "runtime_result_invalid",
             }.get(stage, "runtime_post_start_failed")
+            if isinstance(exc, ClaudeInputTooLargeError):
+                error_code = exc.code
             raise RoutedCodexExecutionError(error_code, stage) from exc
 
     def _terminalize_active_attempt(
