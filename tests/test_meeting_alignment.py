@@ -4822,9 +4822,13 @@ def test_meeting_todo_timeout_recovers_provider_record_without_another_create(tm
             self.create_calls += 1
             raise DwsError("provider response timed out after creating the TODO")
 
+        def resolve_todo_executor_uid(self, *, user_id, name):
+            assert (user_id, name) == ("u-a", "A")
+            return "909100"
+
         def get_todo_task(self, task_id):
             return {"result": {"todoDetailModel": {
-                "taskId": task_id, "subject": todo.title, "executorIds": ["u-a"],
+                "taskId": task_id, "subject": todo.title, "executorIds": ["909100"],
             }}}
 
     provider = TodoProvider()

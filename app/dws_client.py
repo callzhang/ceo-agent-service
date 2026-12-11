@@ -3312,6 +3312,35 @@ class DwsClient:
             raise DwsError("DingTalk TODO search did not return a complete task list")
         return result["todos"]
 
+    def resolve_todo_executor_uid(self, *, user_id: str, name: str) -> str:
+        """Resolve the TODO executor identifier from a result binding both ID domains."""
+        payload = self.run_json([
+            self.dws_bin, "aisearch", "person", "--query", name,
+            "--dimension", "name", "--format", "json",
+        ])
+        results = payload.get("result") if isinstance(payload, dict) else None
+        if not isinstance(results, list) or payload.get("success") is not True:
+            raise DwsError("DingTalk directory did not return executor identity evidence")
+        uids = set()
+        for person in results:
+            if not isinstance(person, dict):
+                continue
+            evidence = person.get("_searchEvidence")
+            refs = evidence.get("identityRefs") if isinstance(evidence, dict) else None
+            if not isinstance(refs, list) or not any(
+                isinstance(ref, dict) and ref.get("domain") == "contact.userId" and ref.get("value") == user_id
+                for ref in refs
+            ):
+                continue
+            uids.update(
+                ref["value"] for ref in refs if isinstance(ref, dict)
+                and ref.get("domain") == "aisearch.actor"
+                and isinstance(ref.get("value"), str) and ref["value"].isdigit()
+            )
+        if len(uids) != 1:
+            raise DwsError("DingTalk directory did not uniquely bind the TODO executor to the enterprise user")
+        return uids.pop()
+
     def get_todo_task(self, task_id: str) -> dict[str, Any]:
         payload = self.run_json(self.build_todo_get_command(task_id))
         if not isinstance(payload, dict):

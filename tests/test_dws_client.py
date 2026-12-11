@@ -7484,3 +7484,24 @@ def test_recent_group_activity_reads_last_message_times_from_one_chat_list_page(
 
     assert commands == [["dws", "chat", "+chat-list", "--page-size", "100", "--format", "json"]]
     assert activity == {"cid-a": datetime(2026, 12, 11, 18, 12, 37, 855000, tzinfo=timezone(timedelta(hours=8)))}
+
+
+def test_todo_executor_uid_requires_an_explicit_enterprise_identity_binding():
+    client = RecordingDwsClient({"success": True, "result": [
+        {"title": "A", "_searchEvidence": {"identityRefs": [
+            {"domain": "contact.userId", "value": "different-id"},
+            {"domain": "aisearch.actor", "value": "111"},
+        ]}},
+        {"title": "A", "_searchEvidence": {"identityRefs": [
+            {"domain": "contact.userId", "value": "org-id"},
+            {"domain": "aisearch.actor", "value": "222"},
+        ]}},
+    ]})
+    assert client.resolve_todo_executor_uid(user_id="org-id", name="A") == "222"
+
+    client.payload["result"].append({"_searchEvidence": {"identityRefs": [
+        {"domain": "contact.userId", "value": "org-id"},
+        {"domain": "aisearch.actor", "value": "333"},
+    ]}})
+    with pytest.raises(DwsError, match="uniquely bind"):
+        client.resolve_todo_executor_uid(user_id="org-id", name="A")

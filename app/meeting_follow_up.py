@@ -28,12 +28,20 @@ def meeting_todo_record(
     return json.loads(state)
 
 
-def _matches_todo(payload: dict[str, Any], todo: MeetingFollowUpTodo) -> bool:
+def _matches_todo(
+    payload: dict[str, Any], todo: MeetingFollowUpTodo, dws: Any, executor_ids: set[str],
+) -> bool:
     for item in _payload_candidate_dicts(payload):
         title = item.get("subject") or item.get("title")
-        executor_ids = item.get("executorIds") or item.get("executorUserIds") or []
-        if title == todo.title and executor_ids == [todo.executor_user_id]:
-            return True
+        actual_ids = item.get("executorIds") or item.get("executorUserIds") or []
+        if title != todo.title or not isinstance(actual_ids, list) or len(actual_ids) != 1:
+            continue
+        actual_id = str(actual_ids[0])
+        if actual_id not in executor_ids and len(executor_ids) == 1:
+            executor_ids.add(dws.resolve_todo_executor_uid(
+                user_id=todo.executor_user_id, name=todo.executor_name,
+            ))
+        return actual_id in executor_ids
     return False
 
 
@@ -46,13 +54,14 @@ def deliver_meeting_todos(
         if receipt.get("status") == "verified":
             continue
         task_id = receipt.get("task_id")
+        executor_ids = {todo.executor_user_id}
         if not task_id:
             matches = set()
             for item in dws.search_todo_tasks(todo.title):
                 if (item.get("subject") or item.get("title")) != todo.title:
                     continue
                 task_id = _payload_task_id(item)
-                if task_id and _matches_todo(dws.get_todo_task(task_id), todo):
+                if task_id and _matches_todo(dws.get_todo_task(task_id), todo, dws, executor_ids):
                     matches.add(task_id)
             if len(matches) > 1:
                 raise ValueError("Multiple matching DingTalk TODOs already exist")
@@ -70,7 +79,7 @@ def deliver_meeting_todos(
                     raise DwsError("DingTalk TODO creation did not return a task ID")
             store.set_service_state(key, json.dumps({"status": "created", "task_id": task_id}))
         readback = dws.get_todo_task(task_id)
-        if _payload_task_id(readback) != task_id or not _matches_todo(readback, todo):
+        if _payload_task_id(readback) != task_id or not _matches_todo(readback, todo, dws, executor_ids):
             raise DwsError("DingTalk TODO readback did not confirm the title and executor")
         state = {"status": "verified", "task_id": task_id}
         for item in _payload_candidate_dicts(readback):
