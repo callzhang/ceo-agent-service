@@ -2028,6 +2028,8 @@ updater 不会因为 fast-forward 而获得新 callback。后续更新后的独�
 
 ## Email current plan deduplication
 
+邮件动作在常规尝试次数用尽后，执行领取、列表筛选、详情和进度计数复用同一判断。提供方读取返回 `ImapMessageUnavailable` 时，移动和移入垃圾箱都保留延迟重试资格。执行队列仍检查到期时间。
+
 原文详情需要重新定位时，当前只读 IMAP adapter 枚举已观察文件夹的 UID，
 每批最多 50 条读取 Message-ID 头字段，并按既有域名规范化/完整身份合同唯一匹配；
 整个跨文件夹定位受 8 分钟总时限约束，超时沿用外部依赖退避。

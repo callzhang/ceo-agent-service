@@ -764,13 +764,26 @@ def _direct_action_failed_retryable(
         return False
     if attempt_count < DIRECT_ACTION_MAX_ATTEMPTS:
         return _retry_is_due(row["next_attempt_at"], claimed_at)
-    if not _exhausted_direct_action_is_service_transient(row):
+    if not row["retry_after_exhaustion"]:
         return False
     finished_at = _required_utc_timestamp(str(row["finished_at"]), field="finished_at")
     retry_at = datetime.fromisoformat(finished_at) + timedelta(
         seconds=DIRECT_ACTION_EXHAUSTED_TRANSIENT_RETRY_SECONDS
     )
     return retry_at.isoformat(timespec="seconds") <= claimed_at
+
+
+def _retry_after_exhaustion_sql(alias: str) -> str:
+    """Shared eligibility for a delayed retry after the ordinary budget is spent."""
+    return (
+        f"(({alias}.provider_operation='provider_factory'"
+        f" AND instr({alias}.error, 'provider_factory_failed:')=1)"
+        f" OR ({alias}.provider_operation='startup_recovery'"
+        f" AND {alias}.error='stale_processing_recovered')"
+        f" OR ({alias}.action_type IN ('{EmailAction.MOVE.value}', '{EmailAction.TRASH.value}')"
+        f" AND {alias}.provider_operation='READ'"
+        f" AND {alias}.error='provider_read_failed:ImapMessageUnavailable'))"
+    )
 
 
 def _failed_action_retriable_sql(alias: str) -> str:
@@ -788,14 +801,8 @@ def _failed_action_retriable_sql(alias: str) -> str:
         f"AND NOT {_explicit_direct_retry_sql(alias)})))"
         f" OR ({alias}.attempt_count >= {DIRECT_ACTION_MAX_ATTEMPTS}"
         f" AND NOT {_explicit_direct_retry_sql(alias)}"
-        f" AND (("
-        f"{alias}.provider_operation='provider_factory'"
-        f" AND {alias}.error LIKE 'provider_factory_failed:%')"
-        f" OR ({alias}.provider_operation='startup_recovery'"
-        f" AND {alias}.error='stale_processing_recovered')"
-        f" OR ({alias}.action_type='trash' AND {alias}.provider_operation='READ'"
-        f" AND {alias}.error='provider_read_failed:ImapMessageUnavailable')"
-        f"))) AND {_direct_retry_configuration_sql(alias)}"
+        f" AND {_retry_after_exhaustion_sql(alias)}))"
+        f" AND {_direct_retry_configuration_sql(alias)}"
     )
 
 
@@ -824,7 +831,7 @@ def _direct_action_retry_outlook(
                 "retry_note": f"将自动重试（已试 {attempts}/{DIRECT_ACTION_MAX_ATTEMPTS} 次）",
             }
         return {"retriable": False, "retry_note": "这个错误不可重试"}
-    if _exhausted_direct_action_is_service_transient(row):
+    if row["retry_after_exhaustion"]:
         return {
             "retriable": True,
             "retry_note": f"已试 {attempts} 次，稍后仍会自动再试",
@@ -833,31 +840,6 @@ def _direct_action_retry_outlook(
         "retriable": False,
         "retry_note": f"已试 {attempts} 次仍失败，不再自动重试",
     }
-
-
-def _exhausted_direct_action_is_service_transient(row: sqlite3.Row) -> bool:
-    provider_operation = str(row["provider_operation"])
-    error = str(row["error"])
-    if provider_operation == "provider_factory" and error.startswith(
-        "provider_factory_failed:"
-    ):
-        return True
-    if (
-        provider_operation == "startup_recovery"
-        and error == "stale_processing_recovered"
-    ):
-        # A restart interrupted the claim before the provider answered, so this
-        # attempt learned nothing about the action and must not end it.
-        return True
-    provider_read_transient = error == "provider_read_failed:ImapMessageUnavailable"
-    return (
-        str(row["action_type"]) in {
-            EmailAction.MOVE.value,
-            EmailAction.TRASH.value,
-        }
-        and provider_operation == "READ"
-        and provider_read_transient
-    )
 
 
 def _json_load(raw: str, *, field: str, expected_type: type[Any]) -> Any:
@@ -7919,6 +7901,7 @@ class EmailStore:
                        actions.created_at, actions.action_type,
                        actions.status, actions.error, actions.attempt_count,
                        actions.next_attempt_at, actions.provider_operation,
+                       {_retry_after_exhaustion_sql('actions')} as retry_after_exhaustion,
                        exists(select 1 from ({EMAIL_RETRY_SQL}) r where r.action_id=actions.action_id and r.attempt_number=actions.attempt_count) as explicit_retry_attempt,
                        exists(select 1 from ({EMAIL_RETRY_SQL}) r where r.action_id=actions.action_id and r.attempt_number=actions.attempt_count+1) as explicit_retry_scheduled,
                        {_direct_retry_configuration_sql('actions')} as explicit_retry_configuration_matches
@@ -11073,6 +11056,7 @@ class EmailStore:
                        c.thread_id, c.stable_message_identity,
                        c.current_action_plan_id, p.actions_json,
                        p.action_plan_version,
+                       {_retry_after_exhaustion_sql('a')} as retry_after_exhaustion,
                        exists(select 1 from ({EMAIL_RETRY_SQL}) r where r.action_id=a.action_id and r.attempt_number=a.attempt_count) as explicit_retry_attempt,
                        exists(select 1 from ({EMAIL_RETRY_SQL}) r where r.action_id=a.action_id and r.attempt_number=a.attempt_count+1) as explicit_retry_scheduled
                 from ({DIRECT_EMAIL_ACTION_SQL}) as a
@@ -11573,6 +11557,7 @@ class EmailStore:
                        c.thread_id, c.stable_message_identity,
                        c.current_action_plan_id, p.actions_json,
                        p.action_plan_version,
+                       {_retry_after_exhaustion_sql('a')} as retry_after_exhaustion,
                        exists(select 1 from ({EMAIL_RETRY_SQL}) r where r.action_id=a.action_id and r.attempt_number=a.attempt_count) as explicit_retry_attempt,
                        exists(select 1 from ({EMAIL_RETRY_SQL}) r where r.action_id=a.action_id and r.attempt_number=a.attempt_count+1) as explicit_retry_scheduled
                 from ({DIRECT_EMAIL_ACTION_SQL}) as a

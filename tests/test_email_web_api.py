@@ -40,6 +40,7 @@ from app.email_important import ImportantSignals
 from app.email_classifier_runtime import EmailClassifierRuntimeMode
 from app.email_training_snapshot import build_folder_training_snapshot
 from app.email_store import (
+    DIRECT_ACTION_MAX_ATTEMPTS,
     EMAIL_UNSUBSCRIBE_EFFECT_SQL,
     EMAIL_UNSUBSCRIBE_STEP_SQL,
     EmailFolderBindingConflict,
@@ -265,20 +266,33 @@ def _signal_failed_move_plan(
     )
 
 
-def test_processing_progress_counts_a_failed_action_the_way_the_list_filter_does(tmp_path: Path):
+@pytest.mark.parametrize(
+    ("error", "will_retry"),
+    [
+        ("provider_read_failed:ImapMessageUnavailable", True),
+        ("provider_read_failed:ImapPermissionsError", False),
+    ],
+)
+def test_processing_progress_counts_a_failed_action_the_way_the_list_filter_does(
+    tmp_path: Path, error: str, will_retry: bool,
+):
     client, store, identity = _signal_client(tmp_path, _FakeSignalProvider(set()))
-    # The failure is long past (outside the 24-hour window) and still failed.
-    _signal_failed_move_plan(
-        store, identity, attempts=3, error="provider_read_failed:ImapMessageUnavailable"
-    )
+    # The failure is outside the 24-hour window and the normal retry budget is spent.
+    _signal_failed_move_plan(store, identity, attempts=DIRECT_ACTION_MAX_ATTEMPTS, error=error)
 
     progress = client.get("/api/console/email/processing-progress").json()
-    listed = client.get("/api/console/email/classifications?status=processed&action_status=failed").json()
+    endpoint = "/api/console/email/classifications?status=processed&action_status="
+    listed = client.get(endpoint + "failed").json()
+    retriable = client.get(endpoint + "failed_retriable").json()
+    not_retriable = client.get(endpoint + "failed_not_retriable").json()
+    (state,) = store.list_mailbox_action_states([identity])[identity]
 
     assert progress["provider_actions"]["failed"] == 1 == listed["meta"]["total"]
-    # Exhausted with no service-transient reason recognized: not retriable.
-    assert progress["provider_actions"]["failed_not_retriable"] == 1
-    assert progress["provider_actions"]["failed_retriable"] == 0
+    assert state["retriable"] is will_retry
+    assert progress["provider_actions"]["failed_retriable"] == retriable["meta"]["total"] == int(will_retry)
+    assert progress["provider_actions"]["failed_not_retriable"] == not_retriable["meta"]["total"] == int(not will_retry)
+    retry = store.claim_next_direct_action(claimed_at="2026-09-22T07:00:00+00:00")
+    assert (retry is not None) is will_retry
 
 
 def test_processing_progress_and_the_list_filter_split_failed_actions_by_whether_they_retry(tmp_path: Path):
