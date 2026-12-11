@@ -913,8 +913,7 @@ class MeetingStoreMixin:
                 return True
         return False
 
-    def claim_meeting_principal_notification(self, job_id: int, run_id: int) -> bool:
-        key = f"meeting_principal_notification:v1:{job_id}"
+    def claim_meeting_todo_creation(self, key: str) -> bool:
         with self._immediate_write_transaction() as db:
             if db.execute(
                 f"select 1 from ({state_projection('service_state')}) where key=?",
@@ -922,7 +921,7 @@ class MeetingStoreMixin:
             ).fetchone():
                 return False
             upsert_state(
-                db, "service_state", {"key": key, "value": str(run_id)},
+                db, "service_state", {"key": key, "value": "creating"},
                 {"value": state_json_field("value"), "updated_at": "json_quote(current_timestamp)"},
             )
             return True

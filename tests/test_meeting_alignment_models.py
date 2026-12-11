@@ -989,7 +989,7 @@ def test_cross_field_validators_raise_only_declared_rule_constants():
         if not isinstance(function, ast.FunctionDef):
             continue
         if not any(
-            "validator" in ast.unparse(decorator)
+            "model_validator" in ast.unparse(decorator)
             for decorator in function.decorator_list
         ):
             continue
@@ -1205,6 +1205,7 @@ def test_legacy_single_private_message_keeps_its_exact_audit_binding():
     decision = MeetingAlignmentDecision.model_validate(private_send_decision())
     payload = decision.model_dump(mode="json", exclude={
         "ordinary_follow_up_messages", "principal_notification_reason", "principal_notification_kind", "principal_notification_action",
+        "follow_up_calendar_references", "follow_up_todos",
     })
     [payload["sensitive_private_message"]] = payload.pop("sensitive_private_messages")
     digest = sha256(json.dumps(

@@ -298,8 +298,11 @@ class MeetingAlignmentAgent:
             "verified_ordinary_assignees 是服务为同一候选核验的精确通讯录身份。发群时还须核对完整群名册未覆盖该负责人；"
             "无合适业务群且总结私发给参会人时，只审核给未参会负责人的普通待办，不扩大总结受众。"
             "两种情形都须从会议原文和来源证据判断分工与提醒必要性。"
-            "若 principal_notification_reason 非空，逐项核实确有具体、重要且及时的本人行动，"
-            "例行知会或会议已处理的事项要求移除提醒。无需对外发送也可以批准本机提醒。"
+            "逐项审核 follow_up_calendar_references 和 follow_up_todos。根据会议原文、"
+            "已有钉钉日程的主题、时间及相关人员识别同一跟进会；已有邀请时应关联，删除重复约会待办。"
+            "待办须有明确可执行的结果、唯一身份、来源原话及有据的截止日期。约会待办给业务组织者；"
+            "仅当原文证明需要本人决策时才把决定待办给本人。独立交付单列，"
+            "人员敏感事项只走原敏感私聊规则。旧 principal_notification 三项应留空。"
             "每条仅含该负责人所需的普通业务信息。不因缺少私信而退回已覆盖的普通行动，有重复私信时要求移除。"
             "缺少有证据支持的必要独立提醒、证据或身份不符、含敏感信息时退回修订。"
             "不执行工具、不联系任何人、不改写候选。只有候选内容和精确收件目标均有证据支持"
@@ -633,7 +636,9 @@ def build_meeting_alignment_prompt(
 - personal 只适用于整场会议均为个人事项，必须返回 audience_scope=personal；只有完整日历 1:1（attendee_evidence=calendar、attendee_roster_complete=true、恰好两名参会人）时，才可以使用 target.kind=direct，目标只能是另一位参会人。
 - 裁员、减员、人员优化的存在、进展和安排本身就是敏感信息，没有具体名单或人数也不得作为普通业务内容发到业务群。业务会议中出现这类组织层面信息，或人员评价、绩效、薪酬、晋升、去留、候选人结论、健康或请假等人员敏感内容时，必须从 final_message 和 message_title 中移除全部敏感详情及间接暗示，并放入独立 sensitive_private_messages；即使群是 HR 群或群成员与会人员高度匹配，也不得把敏感详情放入群消息。
 - {MEETING_ORDINARY_FOLLOW_UP_SCOPE}
-- 重要且有时效、需要当前用户亲自决定或处理的事项，在 principal_notification_reason 写明为什么需要本人处理及会议依据，principal_notification_kind 选择提醒理由，principal_notification_action 写成面向本人的具体待办，包含原文有据的时限。例行知会三项留空。本机提醒可以是本场会议唯一后续。
+- 给已有的钉钉评审邀请填 follow_up_calendar_references，核对议题、时间和参会人，再从 follow_up_calendar 逐字复制 event_id、title、start_time。已约的会议由原邀请承接，把应准备的材料写进群纪要的相应行动，勿另建参会或组织待办。
+- 明确约了后续评审但尚无邀请时，若 follow_up_calendar 已成功读取且覆盖该日期，给唯一核实的项目组织者建一条 organize_meeting 待办，请其安排钉钉会议并邀请相关人。follow_up_calendar=null 或日期未覆盖时，纪要记录待核实的安排。当前用户参加评审与组织评审是不同职责。
+- 有明确交付的工作、确需本人处理的决定分别填 follow_up_todos；仅用来源名册中姓名和 user_id 唯一相符的负责人。source_excerpt 必须逐字引自本次逐字稿，due 只填有证据的带时区日期时间，否则留空。标题可直接执行，包含业务对象和交付或决定，勿合并独立事项。跟进只含普通业务信息，人员敏感内容仍走敏感私聊。已有邀请、例行知会及已完成事项无需待办。principal_notification 三项为历史字段，均留空。
 - ordinary_follow_up_messages 只填写有必要单独发送、且会议明确分配的普通行动。参会负责人以来源名册为准。未参会负责人使用通讯录的准确姓名和稳定 user_id，在 assignment_evidence 放入明确指派的逐字稿原句，并在 audit_summary 写清身份核对和为什么总结未覆盖该负责人。普通提醒不得带敏感细节或暗示，无符合项填 []。
 - sensitive_private_messages[].target 必须是 direct，稳定 user_id 必须唯一匹配来源参会人，recipient_evidence 写明具体敏感内容与收件人的参与、决定或后续工作关系。
 {MEETING_SENSITIVE_PRIVATE_SCOPE}
@@ -961,6 +966,22 @@ def _validate_source_aware_target(
 ) -> list[dict[str, Any]]:
     if decision.action != "send":
         return []
+    calendar = source.follow_up_calendar
+    events = {item["event_id"]: item for item in calendar or [] if "event_id" in item}
+    for reference in decision.follow_up_calendar_references:
+        event = events.get(reference.event_id)
+        if event is None or any(event.get(key) != value for key, value in reference.model_dump().items()):
+            raise MeetingAlignmentTargetError("follow-up calendar reference must match a current DingTalk event")
+    for todo in decision.follow_up_todos:
+        matches = [person for person in source.participants if person.user_id == todo.executor_user_id]
+        if len(matches) != 1 or matches[0].name != todo.executor_name:
+            raise MeetingAlignmentTargetError("follow-up todo requires one verified meeting participant")
+        if not todo.source_excerpt.strip() or not any(
+            todo.source_excerpt in line.text for line in source.transcript
+        ):
+            raise MeetingAlignmentTargetError("follow-up todo requires an exact meeting transcript excerpt")
+        if todo.kind == "organize_meeting" and (calendar is None or todo.executor_user_id == source.current_user_id):
+            raise MeetingAlignmentTargetError("organizing a follow-up requires a calendar lookup and a project owner")
     target = decision.target
     if target is None and not decision.sensitive_private_messages:
         raise MeetingAlignmentTargetError("send requires an explicit delivery target")

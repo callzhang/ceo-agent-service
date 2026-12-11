@@ -1511,8 +1511,6 @@ class DwsClient:
             raise ValueError("DingTalk todo title is required")
         if not executor_user_id.strip():
             raise ValueError("DingTalk todo executor_user_id is required")
-        if not due.strip():
-            raise ValueError("DingTalk todo due is required")
         if priority not in {10, 20, 30, 40}:
             raise ValueError("DingTalk todo priority must be one of 10, 20, 30, 40")
         return [
@@ -1524,8 +1522,7 @@ class DwsClient:
             title,
             "--executors",
             executor_user_id,
-            "--due",
-            due,
+            *(["--due", due] if due.strip() else []),
             "--priority",
             str(priority),
             "--format",
@@ -3303,6 +3300,18 @@ class DwsClient:
     def list_completed_todo_tasks(self, *, page: int = 1, size: int = 20) -> dict[str, Any]:
         return self.run_json(self.build_completed_todo_list_command(page=page, size=size))
 
+    def search_todo_tasks(self, title: str) -> list[dict[str, Any]]:
+        payload = self.run_json([
+            self.dws_bin, "todo", "+search", "--query", title, "--status", "false", "--format", "json",
+        ])
+        result = payload.get("data") if isinstance(payload, dict) else None
+        if (
+            not isinstance(result, dict) or result.get("complete") is not True
+            or not isinstance(result.get("todos"), list)
+        ):
+            raise DwsError("DingTalk TODO search did not return a complete task list")
+        return result["todos"]
+
     def get_todo_task(self, task_id: str) -> dict[str, Any]:
         payload = self.run_json(self.build_todo_get_command(task_id))
         if not isinstance(payload, dict):
@@ -4823,6 +4832,8 @@ class DwsClient:
 
     @staticmethod
     def _automatic_retry_allowed(command: list[str]) -> bool:
+        if command[1:4] == ["todo", "task", "create"]:
+            return False
         if len(command) >= 3 and command[1:3] == ["doc", "create"]:
             return False
         if command[1:4] == ["mail", "message", "batch-update"]:

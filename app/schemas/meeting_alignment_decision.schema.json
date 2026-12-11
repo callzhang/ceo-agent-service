@@ -197,6 +197,82 @@
       "title": "KeyQuestion",
       "type": "object"
     },
+    "MeetingCalendarReference": {
+      "additionalProperties": false,
+      "properties": {
+        "event_id": {
+          "minLength": 1,
+          "title": "Event Id",
+          "type": "string"
+        },
+        "title": {
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "start_time": {
+          "minLength": 1,
+          "title": "Start Time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "event_id",
+        "title",
+        "start_time"
+      ],
+      "title": "MeetingCalendarReference",
+      "type": "object"
+    },
+    "MeetingFollowUpTodo": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "organize_meeting",
+            "delivery",
+            "decision"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "executor_user_id": {
+          "minLength": 1,
+          "title": "Executor User Id",
+          "type": "string"
+        },
+        "executor_name": {
+          "minLength": 1,
+          "title": "Executor Name",
+          "type": "string"
+        },
+        "source_excerpt": {
+          "minLength": 1,
+          "title": "Source Excerpt",
+          "type": "string"
+        },
+        "due": {
+          "title": "Due",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "title",
+        "executor_user_id",
+        "executor_name",
+        "source_excerpt",
+        "due"
+      ],
+      "title": "MeetingFollowUpTodo",
+      "type": "object"
+    },
     "OrdinaryMeetingFollowUp": {
       "additionalProperties": false,
       "properties": {
@@ -377,13 +453,13 @@
       "type": "string"
     },
     "principal_notification_reason": {
-      "description": "仅在会议来源证明当前用户需要及时亲自决定、确认或处理重要事项时填写简短原因和来源依据。这是经过独立审核的本机提醒，不是钉钉私信；否则填空字符串。",
+      "description": "历史提醒原因。新候选填空字符串。",
       "maxLength": 320,
       "title": "Principal Notification Reason",
       "type": "string"
     },
     "principal_notification_kind": {
-      "description": "本机提醒的理由类型：decision（本人拍板）、confirmation（本人核实或确认）、time_sensitive_action（本人及时处理）。没有提醒时填空字符串。",
+      "description": "历史提醒类型。新候选填空字符串。",
       "enum": [
         "",
         "decision",
@@ -394,10 +470,26 @@
       "type": "string"
     },
     "principal_notification_action": {
-      "description": "仅在会议详情页显示。直接写当前用户需要做什么、涉及哪件事、会议明确的时限（如有）。按来源写出具体决定、确认项或下一步，不复述整段提醒原因。没有提醒时填空字符串。",
+      "description": "历史提醒正文。新候选填空字符串。",
       "maxLength": 600,
       "title": "Principal Notification Action",
       "type": "string"
+    },
+    "follow_up_calendar_references": {
+      "description": "Matching existing DingTalk invitations from follow_up_calendar. Copy event_id, title and start_time exactly.",
+      "items": {
+        "$ref": "#/$defs/MeetingCalendarReference"
+      },
+      "title": "Follow Up Calendar References",
+      "type": "array"
+    },
+    "follow_up_todos": {
+      "description": "Separate DingTalk TODOs for verified owners. Set due only when the meeting supplies a deadline.",
+      "items": {
+        "$ref": "#/$defs/MeetingFollowUpTodo"
+      },
+      "title": "Follow Up Todos",
+      "type": "array"
     },
     "ordinary_follow_up_messages": {
       "description": "仅在发送普通业务总结时填写。会议明确指派且需要独立提醒的普通业务工作，按来源中身份唯一匹配的负责人，每人一条 direct 消息，附明确分工证据。普通跟进不得包含敏感内容；无符合项则为 []。",
@@ -459,6 +551,8 @@
     "principal_notification_reason",
     "principal_notification_kind",
     "principal_notification_action",
+    "follow_up_calendar_references",
+    "follow_up_todos",
     "ordinary_follow_up_messages",
     "sensitive_private_messages",
     "audit_summary",

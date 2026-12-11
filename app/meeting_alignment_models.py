@@ -1,8 +1,9 @@
 import json
 import hashlib
+from datetime import datetime
 from typing import Any, Literal, NamedTuple, Protocol, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.decision_quality import (
     DecisionQualityResult,
@@ -208,6 +209,28 @@ class TranscriptLine(StrictModel):
     text: str
 
 
+class MeetingCalendarReference(StrictModel):
+    event_id: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    start_time: str = Field(min_length=1)
+
+
+class MeetingFollowUpTodo(StrictModel):
+    kind: Literal["organize_meeting", "delivery", "decision"]
+    title: str = Field(min_length=1, max_length=80)
+    executor_user_id: str = Field(min_length=1)
+    executor_name: str = Field(min_length=1)
+    source_excerpt: str = Field(min_length=1)
+    due: str
+
+    @field_validator("due")
+    @classmethod
+    def validate_due(cls, value: str) -> str:
+        if value and datetime.fromisoformat(value).utcoffset() is None:
+            raise ValueError("todo due must include the timezone")
+        return value
+
+
 class MeetingSource(StrictModel):
     meeting_id: str
     title: str
@@ -222,6 +245,8 @@ class MeetingSource(StrictModel):
     summary: str
     transcript: list[TranscriptLine]
     source_url: str = ""
+    follow_up_calendar: list[dict[str, Any]] | None = None
+    follow_up_calendar_window: list[str] = Field(default_factory=list)
     # Every recording this meeting was assembled from, in order, the first being
     # `meeting_id`. More than one means the recorder was stopped and restarted
     # during the meeting, and the summary covers all of the parts.
@@ -566,21 +591,24 @@ class MeetingAlignmentDecision(StrictModel):
     principal_notification_reason: str = Field(
         default="",
         max_length=320,
-        description=(
-            "仅在会议来源证明当前用户需要及时亲自决定、确认或处理重要事项时填写简短原因和来源依据。"
-            "这是经过独立审核的本机提醒，不是钉钉私信；否则填空字符串。"
-        ),
+        description="历史提醒原因。新候选填空字符串。",
     )
     principal_notification_kind: Literal["", "decision", "confirmation", "time_sensitive_action"] = Field(
         default="",
-        description="本机提醒的理由类型：decision（本人拍板）、confirmation（本人核实或确认）、"
-        "time_sensitive_action（本人及时处理）。没有提醒时填空字符串。",
+        description="历史提醒类型。新候选填空字符串。",
     )
     principal_notification_action: str = Field(
         default="",
         max_length=600,
-        description="仅在会议详情页显示。直接写当前用户需要做什么、涉及哪件事、会议明确的时限（如有）。"
-        "按来源写出具体决定、确认项或下一步，不复述整段提醒原因。没有提醒时填空字符串。",
+        description="历史提醒正文。新候选填空字符串。",
+    )
+    follow_up_calendar_references: list[MeetingCalendarReference] = Field(
+        default_factory=list,
+        description="Matching existing DingTalk invitations from follow_up_calendar. Copy event_id, title and start_time exactly.",
+    )
+    follow_up_todos: list[MeetingFollowUpTodo] = Field(
+        default_factory=list,
+        description="Separate DingTalk TODOs for verified owners. Set due only when the meeting supplies a deadline.",
     )
     ordinary_follow_up_messages: list[OrdinaryMeetingFollowUp] = Field(
         default_factory=list,
@@ -650,6 +678,8 @@ class MeetingAlignmentDecision(StrictModel):
                 or self.target is not None
                 or self.mention_names
                 or self.ordinary_follow_up_messages
+                or self.follow_up_calendar_references
+                or self.follow_up_todos
                 or self.sensitive_private_messages
             ):
                 raise ValueError(NO_SEND_EMPTY_RULE.message)
@@ -748,6 +778,9 @@ class MeetingAlignmentAuditResult(StrictModel):
 def meeting_alignment_decision_digest(decision: MeetingAlignmentDecision) -> str:
     payload = decision.model_dump(mode="json")
     for field in ("principal_notification_reason", "principal_notification_kind", "principal_notification_action"):
+        if not payload[field]:
+            payload.pop(field)
+    for field in ("follow_up_calendar_references", "follow_up_todos"):
         if not payload[field]:
             payload.pop(field)
     if not payload["ordinary_follow_up_messages"]:

@@ -4606,7 +4606,7 @@ def test_send_target_rejection_requeues_only_before_any_outbound_history(
 
 
 @pytest.mark.parametrize("audit_approved", [True, False])
-def test_important_meeting_item_notifies_only_after_independent_approval(tmp_path, monkeypatch, audit_approved):
+def test_legacy_important_meeting_item_does_not_notify(tmp_path, monkeypatch, audit_approved):
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     dws = ConsumerDws()
     job_id = seed_consumer_job(store, dws)
@@ -4632,19 +4632,11 @@ def test_important_meeting_item_notifies_only_after_independent_approval(tmp_pat
     monkeypatch.setattr(meeting_alignment, "send_macos_notification", notify)
     consume_meeting_alignment_jobs(store, dws, runner, now=NOW, limit=1, deliver=False)
 
-    if audit_approved:
-        meeting_alignment._notify_principal_for_meeting(store, job_id, runner.audit_run_id, decision)
-        assert notifications == [{
-            "title": "CEO 分身 · 重要事项",
-            "message": "会议中有一项重要决定需要你拍板。点开查看要决定的事项。",
-            "url": f"http://127.0.0.1:8765/open-attempt?meeting_run_id={runner.audit_run_id}",
-        }]
-    else:
-        assert notifications == []
+    assert notifications == []
     assert dws.send_calls == []
 
 
-def test_approved_important_meeting_can_notify_without_any_outbound_message(tmp_path, monkeypatch):
+def test_legacy_important_meeting_does_not_notify_without_any_outbound_message(tmp_path, monkeypatch):
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     dws = ConsumerDws()
     job_id = seed_consumer_job(store, dws)
@@ -4656,8 +4648,99 @@ def test_approved_important_meeting_can_notify_without_any_outbound_message(tmp_
     monkeypatch.setattr(meeting_alignment, "send_macos_notification", lambda **data: notifications.append(data))
     consume_meeting_alignment_jobs(store, dws, FakeMeetingRunner(decision), now=NOW, limit=1)
     assert store.get_meeting_alignment_job(job_id).status == "no_action"
-    assert len(notifications) == 1
+    assert notifications == []
     assert dws.send_calls == []
+
+
+def test_existing_rsi_review_and_independent_delivery_use_dingtalk(tmp_path, monkeypatch):
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    dws = ConsumerDws()
+    job_id = seed_consumer_job(store, dws)
+    review = {
+        "event_id": "existing-review",
+        "title": "RSI立项需求确认（过文档）",
+        "start_time": (NOW + timedelta(days=2)).isoformat(),
+    }
+    dws.calendar_pages[""]["events"].append(
+        DwsCalendarEvent(**review, end_time=(NOW + timedelta(days=2, minutes=30)).isoformat(), organizer="A")
+    )
+    delivery = {
+        "kind": "delivery",
+        "title": "提供 Friday 虚拟用户切换功能",
+        "executor_user_id": "u-a",
+        "executor_name": "A",
+        "source_excerpt": "我下周提供 Friday 虚拟用户切换功能",
+        "due": (NOW + timedelta(days=7)).isoformat(),
+    }
+    transcript = dws.get_all_minutes_transcription("unused")
+    transcript["paragraphs"].append({"nickName": "A", "paragraph": delivery["source_excerpt"]})
+    monkeypatch.setattr(dws, "get_all_minutes_transcription", lambda _: transcript)
+    decision = MeetingAlignmentDecision.model_validate(
+        consumer_send_decision().model_dump()
+        | {"follow_up_calendar_references": [review], "follow_up_todos": [delivery]}
+    )
+    created = []
+    notifications = []
+    task = {"taskId": "delivery-todo", "subject": delivery["title"], "executorIds": ["u-a"]}
+
+    def create_todo(**kwargs):
+        created.append(kwargs)
+        return {"result": {"taskId": task["taskId"]}}
+
+    readbacks = iter([DwsError("DingTalk readback temporarily unavailable"), task])
+
+    def read_todo(task_id):
+        assert task_id == task["taskId"]
+        result = next(readbacks)
+        if isinstance(result, DwsError):
+            raise result
+        return {"result": {"todoDetailModel": result}}
+
+    monkeypatch.setattr(dws, "search_todo_tasks", lambda _: [], raising=False)
+    monkeypatch.setattr(dws, "create_todo_task", create_todo, raising=False)
+    monkeypatch.setattr(dws, "get_todo_task", read_todo, raising=False)
+    monkeypatch.setattr(meeting_alignment, "send_macos_notification", lambda **data: notifications.append(data))
+
+    runner = FakeMeetingRunner(decision)
+    consume_meeting_alignment_jobs(store, dws, runner, now=NOW, limit=1)
+    job = store.get_meeting_alignment_job(job_id)
+    assert job.status == "ready_to_send", job.error
+    assert json.loads(job.error)["kind"] == "meeting_todo"
+    assert len(dws.send_calls) == 1
+    assert created == [{
+        "title": delivery["title"], "executor_user_id": "u-a", "due": delivery["due"], "priority": 20,
+    }]
+    assert review["event_id"] in runner.prompts[0]
+    assert runner.audit_run_id
+
+    deliver_ready_meeting_alignment_jobs(store, dws, now=NOW + timedelta(minutes=30), limit=1)
+    job = store.get_meeting_alignment_job(job_id)
+    assert job.status == "sent", job.error
+    assert len(dws.send_calls) == len(created) == 1
+    assert notifications == []
+    assert json.loads(job.decision_json)["follow_up_calendar_references"] == [review]
+
+
+def test_reuses_existing_dingtalk_todo_with_verified_executor(tmp_path, monkeypatch):
+    from app.meeting_follow_up import deliver_meeting_todos, meeting_todo_record
+    from app.meeting_alignment_models import MeetingFollowUpTodo
+
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    dws = ConsumerDws()
+    todo = MeetingFollowUpTodo(
+        kind="organize_meeting", title="组织 RSI 评审并邀请参会人",
+        executor_user_id="u-a", executor_name="A",
+        source_excerpt="A 负责组织 RSI 评审", due="",
+    )
+    search_result = {"taskId": "existing-todo", "subject": todo.title}
+    monkeypatch.setattr(dws, "search_todo_tasks", lambda _: [search_result], raising=False)
+    monkeypatch.setattr(dws, "get_todo_task", lambda _: {
+        "result": {"todoDetailModel": search_result | {"executorIds": ["u-a"]}},
+    }, raising=False)
+
+    deliver_meeting_todos(store, dws, 42, [todo])
+
+    assert meeting_todo_record(store, 42, todo) == {"status": "verified", "task_id": "existing-todo"}
 
 
 def test_meeting_group_candidates_list_ten_with_their_place_among_all_found():
@@ -4716,3 +4799,41 @@ def test_group_members_and_messages_are_reused_for_one_day(tmp_path):
     clock["now"] += timedelta(days=1, minutes=1)
     cached.list_group_members(group)
     assert calls == ["members", "messages", "members"]
+
+
+def test_meeting_todo_timeout_recovers_provider_record_without_another_create(tmp_path):
+    from app.meeting_alignment_models import MeetingFollowUpTodo
+    from app.meeting_follow_up import deliver_meeting_todos, meeting_todo_record
+
+    todo = MeetingFollowUpTodo(
+        kind="delivery", title="确认功能交付", executor_user_id="u-a", executor_name="A",
+        source_excerpt="A 负责确认功能交付", due="",
+    )
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+
+    class TodoProvider:
+        def __init__(self):
+            self.create_calls = 0
+
+        def search_todo_tasks(self, title):
+            return [{"subject": title, "taskId": "verified-todo"}] if self.create_calls else []
+
+        def create_todo_task(self, **kwargs):
+            self.create_calls += 1
+            raise DwsError("provider response timed out after creating the TODO")
+
+        def get_todo_task(self, task_id):
+            return {"result": {"todoDetailModel": {
+                "taskId": task_id, "subject": todo.title, "executorIds": ["u-a"],
+            }}}
+
+    provider = TodoProvider()
+    with pytest.raises(DwsError, match="response timed out"):
+        deliver_meeting_todos(store, provider, 42, [todo])
+    assert meeting_todo_record(store, 42, todo) == {"status": "creating"}
+
+    deliver_meeting_todos(store, provider, 42, [todo])
+    deliver_meeting_todos(store, provider, 42, [todo])
+
+    assert provider.create_calls == 1
+    assert meeting_todo_record(store, 42, todo) == {"status": "verified", "task_id": "verified-todo"}
