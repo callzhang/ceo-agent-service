@@ -772,7 +772,7 @@ class DingTalkAutoReplyWorker:
                 should_record_error = False
                 should_notify = False
             if should_record_error:
-                self.store.record_error(conversation_id, message_id, kind, str(exc))
+                self.store.record_error(conversation_id, message_id, kind, str(exc), exception=exc)
             if should_notify and notify_title:
                 self._notify(
                     title=notify_title,
@@ -5785,9 +5785,6 @@ class DingTalkAutoReplyWorker:
     ) -> None:
         if self.dry_run:
             return
-        if send_status == "failed":
-            from app.automatic_repair_store import enqueue_repair
-            enqueue_repair(self.store, "reply_attempts", attempt_id)
         title, notification_message = self._problem_notification_content(
             task,
             send_status=send_status,

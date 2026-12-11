@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app import failure_recovery
 from app.action_storage import insert_action
 from app.automatic_repair import AutomaticRepairCoordinator, repair_presentation
 from app.automatic_repair_store import enqueue_repair, get_repair, list_repairs
@@ -23,8 +24,17 @@ def store(tmp_path, monkeypatch):
     return wb
 
 
+def service_name_error():
+    code = compile("unbound_component", failure_recovery.__file__, "exec")
+    try:
+        exec(code, {"__name__": "app.failure_recovery"})
+    except NameError as exc:
+        return exc
+    raise AssertionError("fixture must raise NameError")
+
+
 def test_recorded_error_transactionally_enqueues_once(store):
-    store.record_error(None, None, 'test_failure', 'actual diagnostic failure')
+    store.record_error(None, None, 'test_failure', 'actual diagnostic failure', exception=service_name_error())
     error = store.list_errors(limit=1)[0]
     entry = get_repair(store, 'errors', error.id)
     assert entry['status'] == 'queued'
@@ -47,7 +57,7 @@ def finish(store, turn_id, text='I will implement next', status='completed'):
 
 
 def test_restart_resumes_same_conversation_and_uses_idempotent_turn(store, tmp_path):
-    store.record_error(None, None, 'test_failure', 'failed')
+    store.record_error(None, None, 'test_failure', 'failed', exception=service_name_error())
     error = store.list_errors(limit=1)[0]
     first = coordinator(store, tmp_path)
     first.run_once()
@@ -94,7 +104,7 @@ def test_repair_handoff_uses_public_attempt_identity_when_physical_id_collides(s
 
 
 def test_repair_handoff_uses_current_service_error_detail(store, tmp_path):
-    store.record_error(None, None, "test_failure", "failed")
+    store.record_error(None, None, "test_failure", "failed", exception=service_name_error())
     source = store.list_errors(limit=1)[0]
     coordinator(store, tmp_path).run_once()
     entry = get_repair(store, "errors", source.id)
@@ -105,7 +115,7 @@ def test_repair_handoff_uses_current_service_error_detail(store, tmp_path):
 
 
 def test_actual_remote_pr_is_linked_even_if_agent_final_was_interrupted(store, tmp_path):
-    store.record_error(None, None, 'test_failure', 'failed')
+    store.record_error(None, None, 'test_failure', 'failed', exception=service_name_error())
     error = store.list_errors(limit=1)[0]
     coordinator(store, tmp_path).run_once()
     entry = get_repair(store, 'errors', error.id)
@@ -123,7 +133,7 @@ def test_actual_remote_pr_is_linked_even_if_agent_final_was_interrupted(store, t
 
 def test_checkpoint_interruption_reuses_the_already_created_turn(store, tmp_path, monkeypatch):
     import app.automatic_repair as module
-    store.record_error(None, None, 'failure', 'detail')
+    store.record_error(None, None, 'failure', 'detail', exception=service_name_error())
     error = store.list_errors(limit=1)[0]
     real_save = module.save_repair
     calls = 0
@@ -301,9 +311,7 @@ def test_user_feedback_hands_off_one_business_revision(store, tmp_path, monkeypa
     else:
         store.fail_agent_run(run.id, {"code": "test_failure"}, owner="audit")
         store.fail_reply_task(task.id, "audit_revision_exhausted", expected_execution_generation=task.execution_generation)
-        ordinary_repair = get_repair(store, "reply_attempts", attempt)
-        ordinary_repair["status"] = "no_code_change"
-        save_repair(store, ordinary_repair)
+        assert get_repair(store, "reply_attempts", attempt) is None
     store.set_feedback_iteration_enabled(True)
     store.upsert_feedback_event(key=f"manual:{attempt}", feedback_token="token", comment="Correct the title")
 

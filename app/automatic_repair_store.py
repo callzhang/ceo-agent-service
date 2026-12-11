@@ -1,6 +1,9 @@
 """Transactional error-to-Workbench associations in existing service State."""
 
+from dataclasses import asdict
 import json
+
+from app.failure_recovery import FailureCategory, SoftwareDefectEvidence
 
 from app.state_definitions import state_projection
 from app.state_storage import insert_state, state_json_field, upsert_state
@@ -13,17 +16,26 @@ def repair_key(source: str, source_id: int) -> str:
     return f'{PREFIX}{source}:{source_id}'
 
 
-def enqueue_in_transaction(db, source: str, source_id: int) -> None:
+def enqueue_in_transaction(
+    db, source: str, source_id: int, *,
+    defect: SoftwareDefectEvidence | None = None, explicit_request: bool = False,
+) -> None:
+    entry = {
+        'source': source, 'source_id': source_id, 'status': 'queued',
+        'task_id': '', 'turn_ids': [], 'pr_url': '', 'summary': '',
+    }
+    if defect is not None:
+        entry.update(failure_category=FailureCategory.BUG, defect=asdict(defect))
+    if explicit_request:
+        entry['explicit_request'] = True
     insert_state(db, 'service_state', {
-        'key': repair_key(source, source_id),
-        'value': json.dumps({'source': source, 'source_id': source_id, 'status': 'queued',
-                             'task_id': '', 'turn_ids': [], 'pr_url': '', 'summary': ''}),
+        'key': repair_key(source, source_id), 'value': json.dumps(entry),
     }, ignore=True)
 
 
 def enqueue_repair(store, source: str, source_id: int) -> None:
     with store._immediate_write_transaction() as db:
-        enqueue_in_transaction(db, source, source_id)
+        enqueue_in_transaction(db, source, source_id, explicit_request=True)
 
 
 def get_repair(store, source: str, source_id: int) -> dict | None:
