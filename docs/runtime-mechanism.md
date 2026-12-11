@@ -1,5 +1,7 @@
 # Current Runtime Mechanism
 
+恢复选项、现有专用命令和待关注状态见 [任务恢复与 Attention](recovery-operations.md)。
+
 > 本文只放现行合同。已退役／历史章节和日期化迁移实施记录原样存于 [archive/runtime-mechanism-superseded-notes.md](archive/runtime-mechanism-superseded-notes.md)；新增日期化变更说明写完即并入对应现行小节，不再堆在文件顶部。
 
 ## 数据库结构与迁移合同

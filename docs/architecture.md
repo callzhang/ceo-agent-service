@@ -1,5 +1,7 @@
 # CEO Agent Service Architecture
 
+恢复选项、现有专用命令和待关注状态见 [任务恢复与 Attention](recovery-operations.md)。
+
 连接、事务入口和领域方法的归属见 [Store 的领域归属](store-layout.md)。
 
 > 本文只放现行合同。已退役／历史章节和日期化迁移实施记录原样存于 [archive/architecture-superseded-notes.md](archive/architecture-superseded-notes.md)；新增日期化变更说明写完即并入对应现行小节，不再堆在文件顶部。
