@@ -13867,6 +13867,9 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
         *,
         error: str,
         available_at: str,
+        calendar_result_json: str | None = None,
+        send_result_json: str | None = None,
+        exhausted: bool = False,
     ) -> MeetingAlignmentJob:
         from app.task_entity_storage import get_task, update_task_cas
         with self._immediate_write_transaction() as db:
@@ -13878,9 +13881,17 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             updated = update_task_cas(db, task_id=job_id,
                 expected={"status": "ready_to_send", "locked_at": task["locked_at"]},
                 changes={"attempts": (task["attempts"] or 0) + 1, "available_at": available_at,
+                         **({"status": "failed"} if exhausted else {}),
                          "error": error, "locked_at": None,
                          "updated_at": db.execute("select current_timestamp").fetchone()[0]})
             assert updated is not None
+            if calendar_result_json is not None:
+                db.execute(
+                    "update task_results set calendar_summary_status='failed', calendar_summary_result_json=?, "
+                    "send_result_json=coalesce(?,send_result_json) "
+                    "where task_id=? and result_kind='meeting_alignment'",
+                    (calendar_result_json, send_result_json, job_id),
+                )
             return self._native_meeting_alignment_job(db, job_id)
 
     def reset_ready_to_send_meeting_alignment_jobs(

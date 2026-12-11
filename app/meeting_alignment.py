@@ -1,3 +1,4 @@
+import hashlib
 import json
 import subprocess
 from datetime import datetime, timedelta, timezone
@@ -2100,6 +2101,20 @@ def _deliver_meeting_job(
     )
 
 
+def meeting_calendar_receipt(raw: str) -> dict[str, object]:
+    try:
+        receipt = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    return receipt if isinstance(receipt, dict) else {}
+
+
+def _calendar_summary_present(description: str, summary: str) -> bool:
+    managed = f"{CALENDAR_SUMMARY_START}\n{summary}\n{CALENDAR_SUMMARY_END}"
+    # Prior calendar notes may have an exact, standalone summary without markers.
+    return managed in description or f"\n\n{summary}\n\n" in f"\n\n{description.strip()}\n\n"
+
+
 def _write_meeting_summary_to_calendar_or_retry(
     store: AutoReplyStore,
     dws: Any,
@@ -2178,19 +2193,24 @@ def _write_meeting_summary_to_calendar_or_retry(
         _withdraw_superseded_follow_up(dws, superseded_send_result_json)
         _notify_meeting_sent(job, delivery)
         return
+    previous_calendar = meeting_calendar_receipt(job.calendar_summary_result_json)
+    attempted_digest = (
+        previous_calendar.get("attempted_summary_sha256")
+        if previous_calendar.get("event_id") == evidence.event_id else None
+    )
+    summary_digest = hashlib.sha256(summary.encode()).hexdigest()
     try:
         event = dws.get_calendar_event(evidence.event_id)
-        if event is None:
+        if event is None or event.event_id != evidence.event_id:
             raise MeetingDeliveryRetry("original calendar event is unavailable")
-        if summary in event.description:
+        if _calendar_summary_present(event.description, summary):
+            recovered_write = attempted_digest == summary_digest
             receipt = json.dumps(
                 {
                     "event_id": evidence.event_id,
-                    "state": "already_present",
-                    "reason": (
-                        "exact frozen summary is already present in the original "
-                        "event description"
-                    ),
+                    "state": "reconciled" if recovered_write else "already_present",
+                    "reason": "exact frozen summary is already present in the original event description",
+                    "summary_sha256": summary_digest,
                 },
                 ensure_ascii=False,
                 sort_keys=True,
@@ -2200,7 +2220,7 @@ def _write_meeting_summary_to_calendar_or_retry(
                 status="sent",
                 final_message=summary,
                 send_result_json=delivery.model_dump_json(),
-                calendar_summary_status="skipped",
+                calendar_summary_status="updated" if recovered_write else "skipped",
                 calendar_summary_result_json=receipt,
                 error="",
             )
@@ -2209,12 +2229,13 @@ def _write_meeting_summary_to_calendar_or_retry(
             return
         description = _calendar_description_with_summary(event.description, summary)
         if event.description != description:
+            attempted_digest = summary_digest
             update_result = dws.update_calendar_event_description(
                 evidence.event_id,
                 description,
             )
             verified = dws.get_calendar_event(evidence.event_id)
-            if verified is None or verified.description != description:
+            if verified is None or verified.event_id != evidence.event_id or verified.description != description:
                 raise MeetingDeliveryRetry(
                     "calendar summary update did not persist on the original event"
                 )
@@ -2258,27 +2279,28 @@ def _write_meeting_summary_to_calendar_or_retry(
             _withdraw_superseded_follow_up(dws, superseded_send_result_json)
             _notify_meeting_sent(job, delivery)
             return
+        failure_count = previous_calendar.get("failure_count")
+        attempts = 1 + (failure_count if type(failure_count) is int and failure_count >= 0 else 0)
+        exhausted = attempts >= max_attempts
         receipt = json.dumps(
             {
                 "event_id": evidence.event_id,
-                "state": "failed",
+                "state": "retry_exhausted" if exhausted else "failed",
                 "error": str(exc),
+                "failure_count": attempts,
+                "retry_limit": max_attempts,
+                "attempted_summary_sha256": attempted_digest,
             },
             ensure_ascii=False,
             sort_keys=True,
         )
-        store.update_meeting_alignment_job(
-            job.id,
-            send_result_json=delivery.model_dump_json(),
-            calendar_summary_status="failed",
-            calendar_summary_result_json=receipt,
-        )
-        # Keep the retry on the delivery lane. A normal queue retry would
-        # analyze and send this already-confirmed meeting message again.
         store.schedule_ready_to_send_meeting_alignment_retry(
             job.id,
             error=_error_json("meeting_calendar_summary", str(exc)),
-            available_at=(now + retry_delay).isoformat(),
+            available_at="" if exhausted else (now + retry_delay).isoformat(),
+            calendar_result_json=receipt,
+            send_result_json=delivery.model_dump_json(),
+            exhausted=exhausted,
         )
         return
     except (TypeError, ValueError) as exc:

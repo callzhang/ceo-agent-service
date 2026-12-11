@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 from app.agent_contracts import DecisionOption
 from app.history import HistoryItem
-from app.meeting_alignment import DEFAULT_MEETING_MAX_ATTEMPTS
+from app.meeting_alignment import DEFAULT_MEETING_MAX_ATTEMPTS, meeting_calendar_receipt
 from app.meeting_alignment_models import MeetingAlignmentJob, MeetingAlignmentRun
 from app.store import ReplyAttempt, ReplyTask
 from app.worker import MAX_REPLY_TASK_ATTEMPTS
@@ -214,6 +214,8 @@ def _meeting_json_object(raw: str) -> dict:
 def meeting_delivery_summary(job: MeetingAlignmentJob) -> str:
     delivery = _meeting_json_object(getattr(job, "send_result_json", ""))
     if delivery.get("status") == "sent" and isinstance(delivery.get("send_result"), dict) and delivery["send_result"]:
+        if job.status == "failed" and job.calendar_summary_status == "failed":
+            return "消息已发送，日历更新失败"
         if job.status != "sent" and job.calendar_summary_status in {"not_started", "failed"}:
             return "消息已发送，日历待更新"
         if job.calendar_summary_status == "updated":
@@ -246,12 +248,15 @@ def meeting_history_attention(
         job.status == "ready_to_send" and job.calendar_summary_status == "failed" and job.available_at
     )
     if job.status == "retry" or calendar_retry:
+        calendar_receipt = meeting_calendar_receipt(job.calendar_summary_result_json) if calendar_retry else {}
+        retry_attempt = calendar_receipt.get("failure_count")
+        retry_limit = calendar_receipt.get("retry_limit")
         return HistoryAttention(
             kind="automatic_recovery",
             reason=reason,
             external_effect=effect,
-            retry_attempt=job.attempts,
-            retry_limit=DEFAULT_MEETING_MAX_ATTEMPTS,
+            retry_attempt=retry_attempt if type(retry_attempt) is int else job.attempts,
+            retry_limit=retry_limit if type(retry_limit) is int else DEFAULT_MEETING_MAX_ATTEMPTS,
             retry_at=job.available_at,
             actions=(HistoryAction("details", "技术详情"),),
         )

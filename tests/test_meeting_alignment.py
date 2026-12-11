@@ -2925,6 +2925,66 @@ def test_calendar_summary_retry_does_not_resend_meeting_message(tmp_path):
     assert len(dws.send_calls) == 1
 
 
+def test_calendar_write_timeout_reconciles_existing_summary_without_second_write(tmp_path):
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+
+    class WriteThenTimeout(ConsumerDws):
+        def update_calendar_event_description(self, event_id, description):
+            super().update_calendar_event_description(event_id, description)
+            raise TimeoutError("response lost after write")
+
+    dws = WriteThenTimeout()
+    job_id = seed_consumer_job(store, dws)
+    runner = FakeMeetingRunner(consumer_send_decision())
+    consume_meeting_alignment_jobs(store, dws, runner, now=NOW, limit=1)
+
+    pending = store.get_meeting_alignment_job(job_id)
+    assert pending.status == "ready_to_send"
+    assert json.loads(pending.calendar_summary_result_json)["failure_count"] == 1
+    assert len(dws.calendar_update_calls) == 1
+
+    consume_meeting_alignment_jobs(store, dws, runner, now=NOW + timedelta(minutes=1), limit=1)
+    settled = store.get_meeting_alignment_job(job_id)
+    assert settled.status == "sent"
+    assert settled.calendar_summary_status == "updated"
+    assert json.loads(settled.calendar_summary_result_json)["state"] == "reconciled"
+    assert settled.send_result_json == pending.send_result_json
+    assert len(dws.calendar_update_calls) == 1
+    assert len(dws.send_calls) == 1
+
+
+def test_calendar_retry_exhaustion_keeps_original_message_receipt(tmp_path):
+    from app.history_actions import meeting_delivery_summary
+
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+
+    class CalendarUnavailable(ConsumerDws):
+        update_attempts = 0
+
+        def update_calendar_event_description(self, event_id, description):
+            self.update_attempts += 1
+            raise DwsError("calendar remains unavailable")
+
+    dws = CalendarUnavailable()
+    job_id = seed_consumer_job(store, dws)
+    runner = FakeMeetingRunner(consumer_send_decision())
+    for offset in range(3):
+        consume_meeting_alignment_jobs(
+            store, dws, runner, now=NOW + timedelta(minutes=offset), limit=1, max_attempts=2,
+        )
+
+    stopped = store.get_meeting_alignment_job(job_id)
+    receipt = json.loads(stopped.calendar_summary_result_json)
+    assert stopped.status == "failed"
+    assert stopped.available_at == ""
+    assert receipt["state"] == "retry_exhausted"
+    assert receipt["failure_count"] == receipt["retry_limit"] == 2
+    assert json.loads(stopped.send_result_json)["status"] == "sent"
+    assert meeting_delivery_summary(stopped) == "消息已发送，日历更新失败"
+    assert dws.update_attempts == 2
+    assert len(dws.send_calls) == 1
+
+
 def test_calendar_summary_readback_already_contains_exact_sent_summary(tmp_path):
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     dws = ConsumerDws()
