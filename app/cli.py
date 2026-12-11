@@ -1399,10 +1399,8 @@ def run_agent_cron_dispatcher_loop(
             "agent-cron-dispatcher",
             state="healthy",
             status="running",
-            detail="",
             latest_tick_at=datetime.now(timezone.utc).isoformat(),
-            latest_error="",
-            latest_error_at="",
+            heartbeat_only=True,
         )
         dispatcher.run(stop_event=stop_event or threading.Event())
         dispatcher.drain()

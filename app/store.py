@@ -25054,8 +25054,9 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
         latest_tick_at: str | None = None,
         latest_error: str | None = None,
         latest_error_at: str | None = None,
+        heartbeat_only: bool = False,
     ) -> None:
-        """Persist the current health of a service component, not a task."""
+        """Persist component health or refresh its liveness timestamp alone."""
         normalized_component = component.strip()
         normalized_state = state.strip().lower()
         if not normalized_component:
@@ -25090,6 +25091,8 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                     else str(existing.get("latest_error_at") or "")
                 ),
             }
+            if heartbeat_only and str(existing.get("state") or "") in SERVICE_HEALTH_STATES:
+                payload = {**existing, "latest_tick_at": payload["latest_tick_at"]}
             upsert_state(
                 db, 'service_state',
                 {'key': key, 'value': json.dumps(payload, ensure_ascii=False, sort_keys=True)},
