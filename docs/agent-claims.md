@@ -58,6 +58,7 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-ceo-lean-mail-source | app/email_worker.py source-read retry at email task consumer, tests/test_email_worker.py transient provider regressions, scoped architecture/runtime docs | Apply shared bounded source decision and preserve provider failure code. | 2026-12-11 |
 
 
 
