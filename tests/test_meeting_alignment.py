@@ -4799,3 +4799,41 @@ def test_group_members_and_messages_are_reused_for_one_day(tmp_path):
     clock["now"] += timedelta(days=1, minutes=1)
     cached.list_group_members(group)
     assert calls == ["members", "messages", "members"]
+
+
+def test_meeting_todo_timeout_recovers_provider_record_without_another_create(tmp_path):
+    from app.meeting_alignment_models import MeetingFollowUpTodo
+    from app.meeting_follow_up import deliver_meeting_todos, meeting_todo_record
+
+    todo = MeetingFollowUpTodo(
+        kind="delivery", title="确认功能交付", executor_user_id="u-a", executor_name="A",
+        source_excerpt="A 负责确认功能交付", due="",
+    )
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+
+    class TodoProvider:
+        def __init__(self):
+            self.create_calls = 0
+
+        def search_todo_tasks(self, title):
+            return [{"subject": title, "taskId": "verified-todo"}] if self.create_calls else []
+
+        def create_todo_task(self, **kwargs):
+            self.create_calls += 1
+            raise DwsError("provider response timed out after creating the TODO")
+
+        def get_todo_task(self, task_id):
+            return {"result": {"todoDetailModel": {
+                "taskId": task_id, "subject": todo.title, "executorIds": ["u-a"],
+            }}}
+
+    provider = TodoProvider()
+    with pytest.raises(DwsError, match="response timed out"):
+        deliver_meeting_todos(store, provider, 42, [todo])
+    assert meeting_todo_record(store, 42, todo) == {"status": "creating"}
+
+    deliver_meeting_todos(store, provider, 42, [todo])
+    deliver_meeting_todos(store, provider, 42, [todo])
+
+    assert provider.create_calls == 1
+    assert meeting_todo_record(store, 42, todo) == {"status": "verified", "task_id": "verified-todo"}
