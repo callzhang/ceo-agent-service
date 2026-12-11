@@ -58,7 +58,6 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-ceo-lean-operator-attention | app/audit_web.py current source operator rows, app/external_failures.py operator login classification, tests/test_audit_web.py and scoped runtime docs | Show Dingteam login and source permission problems that require Derek while retaining ordinary external failure suppression. | 2026-12-11 |
 
 
 

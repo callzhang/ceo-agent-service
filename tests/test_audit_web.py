@@ -11313,8 +11313,7 @@ def test_attention_skips_all_typed_unsubscribe_failures(tmp_path: Path):
         ).fetchone()[0] == 7
 
 
-def test_attention_skips_an_expired_dingteam_okr_login(tmp_path: Path):
-    # Derek, 2026-09-25: only a person can log in again; it is not an Attention item.
+def test_attention_shows_an_expired_dingteam_okr_login_as_an_operator_action(tmp_path: Path):
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     task = store.ensure_reply_task(
         conversation_id="cid-okr",
@@ -11333,7 +11332,11 @@ def test_attention_skips_an_expired_dingteam_okr_login(tmp_path: Path):
 
     rows = audit_web_module._queue_attention_rows(store)
 
-    assert not any(row["category"] in {"Reply task", "Reply"} for row in rows)
+    (item,) = [row for row in rows if row["category"] == "Reply task"]
+    assert item["id"] == str(task.id)
+    assert item["error_code"] == "okr_headless_session_expired"
+    assert item["root_cause"] == "请重新登录 Dingteam，再继续读取 OKR。"
+    assert item["error"].startswith("okr_headless_session_expired:")
     with store._connect() as db:
         assert db.execute(
             f"select count(*) from ({REPLY_TASK_SQL}) where status='failed'"

@@ -43,7 +43,7 @@ from fastapi.staticfiles import StaticFiles
 if TYPE_CHECKING:
     from app.agent_cron.context import ScheduledAgentContext
 
-from app.external_failures import external_task_error_sql
+from app.external_failures import external_task_error_without_operator_sql, source_operator_action
 from app.attempt_rerun_presentation import RerunPresentation, attempt_rerun_presentation
 from app.agent_contracts import (
     DecisionOption,
@@ -3293,6 +3293,10 @@ def _clean_work_item_attention_summary(summary: str) -> str:
 
 def _reply_task_attention_diagnostics(raw: str, task_error: str) -> dict[str, str]:
     """Read current-run diagnostics without treating Agent prose as provider evidence."""
+    operator = source_operator_action(task_error)
+    if operator is not None:
+        code, instruction = operator
+        return {"error": task_error, "error_code": code, "root_cause": instruction}
     try:
         data = json.loads(raw or "{}")
     except (json.JSONDecodeError, TypeError):
@@ -3469,9 +3473,8 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                     current_business_object.reply_task_id is null
                     or current_business_object.reply_task_id=reply_tasks.id
                   )
-                  -- Failed for a reason outside this service: History keeps it,
-                  -- Attention does not (Derek 2026-09-25).
-                  and not """ + external_task_error_sql() + """
+                  -- External reasons only qualify if an operator can help.
+                  and not """ + external_task_error_without_operator_sql() + """
                   -- Email unsubscribe failures stay visible in History and
                   -- follow their own retry/reconciliation path, never manager
                   -- Attention, including unresolved execution-fence errors.
@@ -3542,9 +3545,8 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                 else ""
             )
             if table == "okr_review_requests":
-                # An expired Dingteam OKR login is an external cause (Derek 2026-09-25).
                 current_generation_filter = (
-                    f"and not {external_task_error_sql(error_column)}"
+                    f"and not {external_task_error_without_operator_sql(error_column)}"
                 )
             candidate_sql = (
                 f"select id from ({WORK_SUMMARY_INPUT_SQL}) where lower({status_column}) in ({status_placeholders})"
@@ -3586,6 +3588,8 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                         "summary": summary,
                         "updated_at": str(row["updated_at"] or ""),
                         "error": str(row["error"] or ""),
+                        **(_reply_task_attention_diagnostics("", str(row["error"] or ""))
+                           if table == "okr_review_requests" else {}),
                     }
                 )
         if _sqlite_table_exists(db, "email_classification_inputs"):

@@ -26,6 +26,13 @@ EXTERNAL_UNSUBSCRIBE_CATEGORIES = (
     UnsubscribeBrowserFailure.CONTROL_UNAVAILABLE,
 )
 
+_OPERATOR_SOURCE_REMEDIES = {
+    "okr_headless_session_expired": "请重新登录 Dingteam，再继续读取 OKR。",
+    "okr_authorization_required": "请恢复 Dingteam 的 OKR 读取权限，再继续处理。",
+}
+_OPERATOR_SOURCE_FORMS = tuple((code, ":") for code in _OPERATOR_SOURCE_REMEDIES)
+
+
 # Each persisted code can stand alone. Additional detail must follow the
 # delimiter used by its writer. Historical browser records use the same enum.
 _EXTERNAL_ERROR_FORMS = (
@@ -38,8 +45,7 @@ _EXTERNAL_ERROR_FORMS = (
     ("unsubscribe_operation_rejected:TimeoutError", ";operation="),
     ("email_provider_transient", ":"),
     ("email_unsubscribe_external_dependency_unavailable", ":"),
-    ("okr_headless_session_expired", ":"),
-    ("okr_authorization_required", ":"),
+    *_OPERATOR_SOURCE_FORMS,
 )
 _ERROR_WHITESPACE = " \t\n\r\v\f"
 
@@ -51,16 +57,32 @@ def is_external_task_error(error: str | None) -> bool:
                for code, delimiter in _EXTERNAL_ERROR_FORMS)
 
 
-def external_task_error_sql(column: str = "reply_tasks.error") -> str:
-    """Compile the same exact codes and delimiters for an SQL projection."""
+def source_operator_action(error: str) -> tuple[str, str] | None:
+    code = error.strip(_ERROR_WHITESPACE).partition(":")[0]
+    instruction = _OPERATOR_SOURCE_REMEDIES.get(code)
+    return (code, instruction) if instruction else None
+
+
+def _error_form_sql(column: str, forms: tuple[tuple[str, str], ...]) -> str:
     value = f"trim(coalesce({column}, ''), char(9,10,11,12,13,32))"
 
     def literal(text: str) -> str:
         return "'" + text.replace("'", "''") + "'"
 
-    exact = ", ".join(literal(code) for code, _ in _EXTERNAL_ERROR_FORMS)
+    exact = ", ".join(literal(code) for code, _ in forms)
     detailed = " or ".join(
         f"instr({value}, {literal(code + delimiter)}) = 1"
-        for code, delimiter in _EXTERNAL_ERROR_FORMS
+        for code, delimiter in forms
     )
     return f"({value} in ({exact}) or {detailed})"
+
+
+def external_task_error_sql(column: str = "reply_tasks.error") -> str:
+    """Compile the same exact codes and delimiters for an SQL projection."""
+    return _error_form_sql(column, _EXTERNAL_ERROR_FORMS)
+
+
+def external_task_error_without_operator_sql(column: str = "reply_tasks.error") -> str:
+    """Only suppress an external failure if it has no required operator action."""
+    forms = tuple(form for form in _EXTERNAL_ERROR_FORMS if form not in _OPERATOR_SOURCE_FORMS)
+    return _error_form_sql(column, forms)
