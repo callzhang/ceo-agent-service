@@ -70,21 +70,24 @@ describe("HistoryTaskPage", () => {
     expect(screen.getByRole("region", { name: "执行过程" })).toHaveTextContent("Audit");
     expect(screen.getByRole("region", { name: "执行过程" })).toHaveTextContent("当前代");
   });
-  it("applies a displayed recovery operation to a failed task without an Attempt", async () => {
+  it.each([
+    ["failed", "retry_current_input", "用当前输入重新处理", "已使用当前输入重新提交。"],
+    ["processing", "resume_stalled", "恢复中断任务", "中断的任务已交回队列。"],
+  ])("applies a displayed recovery operation to a %s task without an Attempt", async (status, operation, label, message) => {
     const { item, meta } = await getResource();
-    const failedTask = { ...item, task: { ...item.task, status: "failed" }, attempts: [] };
+    const taskHistory = { ...item, task: { ...item.task, status }, attempts: [] };
     getResource
-      .mockResolvedValueOnce({ item: failedTask, meta })
+      .mockResolvedValueOnce({ item: taskHistory, meta })
       .mockResolvedValueOnce({
         item: {
           execution_generation: "g2",
           reason: "原读取失败",
-          operations: [{ operation: "retry_current_input", label: "用当前输入重新处理", effect: "现有记录保留。", run_id: 2 }],
+          operations: [{ operation, label, effect: "现有记录保留。", run_id: 2 }],
         },
         meta,
       })
-      .mockResolvedValueOnce({ item: { ...failedTask, task: { ...failedTask.task, status: "pending" } }, meta });
-    command.mockResolvedValue({ ok: true, message: "已使用当前输入重新提交。" });
+      .mockResolvedValueOnce({ item: { ...taskHistory, task: { ...taskHistory.task, status: "pending" } }, meta });
+    command.mockResolvedValue({ ok: true, message });
     const user = userEvent.setup();
 
     renderHistoryTask();
@@ -92,12 +95,12 @@ describe("HistoryTaskPage", () => {
     await user.click(await screen.findByRole("button", { name: "查看恢复选项" }));
     expect(await screen.findByText("现有记录保留。")).toBeVisible();
     expect(command).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "用当前输入重新处理" }));
+    await user.click(screen.getByRole("button", { name: label }));
     expect(command).toHaveBeenCalledWith("/api/console/recovery/reply-task/7", {
-      operation: "retry_current_input",
+      operation,
       execution_generation: "g2",
       run_id: 2,
     });
-    expect(await screen.findByText("已使用当前输入重新提交。")).toBeVisible();
+    expect(await screen.findByText(message)).toBeVisible();
   });
 });

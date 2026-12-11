@@ -19,6 +19,7 @@ from app.agent_reported_error import (
     PROVIDER_RISK_REJECTION_RERUN_BLOCK_REASON,
     is_provider_risk_rejection,
 )
+from app.reply_task_recovery import preview_stalled_reply_task, recover_stalled_reply_task
 from app.store import AgentRole, AutoReplyStore, ReplyTask
 from app.web_api.common import json_safe, normalize_display_value, snapshot_at
 from app.web_api.recovery import recovery_error
@@ -204,7 +205,7 @@ def build_task_history(store: Any, task_id: int) -> dict[str, Any] | None:
 
 class ReplyTaskRecoveryInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    operation: Literal["retry_current_input"]
+    operation: Literal["retry_current_input", "resume_stalled"]
     execution_generation: str = Field(min_length=1)
     run_id: int = Field(gt=0)
 
@@ -215,10 +216,18 @@ class ReplyTaskRetry:
     run_id: int | None = None
     failure_code: str = ""
     error_code: str = "reply_task_retry_not_allowed"
+    operation_type: Literal["retry_current_input", "resume_stalled"] = "retry_current_input"
 
     def operation(self) -> dict[str, Any] | None:
         if self.run_id is None:
             return None
+        if self.operation_type == "resume_stalled":
+            return {
+                "operation": "resume_stalled",
+                "label": "恢复中断任务",
+                "effect": "原执行已中断且没有外部动作记录。将当前执行代交回队列。",
+                "run_id": self.run_id,
+            }
         return {
             "operation": "retry_current_input",
             "label": "用当前输入重新处理",
@@ -273,6 +282,11 @@ def _retry_current_reply_input(
 
 
 def _reply_task_recovery_choice(store: AutoReplyStore, task: ReplyTask) -> ReplyTaskRetry:
+    if task.status == "processing" and task.channel != "email":
+        run_id = preview_stalled_reply_task(store, task.id, task.execution_generation)
+        if run_id is not None:
+            return ReplyTaskRetry("", run_id=run_id, operation_type="resume_stalled")
+        return ReplyTaskRetry("原任务仍在处理，或当前缺少可恢复的证据。")
     choice = _reply_task_retry(store, task)
     if choice.run_id is None:
         return choice
@@ -327,10 +341,22 @@ def register_history_task_routes(app: FastAPI, store_factory: Any, *, dws_factor
             return recovery_error("not_found", "任务不存在。", status=404)
         choice = _reply_task_recovery_choice(store, task)
         current = _reply_task_recovery_state(task, choice)
-        if binding.execution_generation != task.execution_generation or binding.run_id != choice.run_id:
+        if (
+            binding.execution_generation != task.execution_generation
+            or binding.run_id != choice.run_id
+            or binding.operation != choice.operation_type
+        ):
             return recovery_error("recovery_changed", "任务进度已变化。", current=current)
         try:
-            retried = _retry_current_reply_input(store, task, choice)
+            if binding.operation == "resume_stalled":
+                retried = recover_stalled_reply_task(
+                    store, task.id, expected_execution_generation=binding.execution_generation,
+                    expected_run_id=binding.run_id,
+                )
+                message = "中断的任务已交回队列。"
+            else:
+                retried = _retry_current_reply_input(store, task, choice)
+                message = "已使用当前输入重新提交。"
         except ValueError:
             task = store.get_reply_task(task_id)
             if task is None:
@@ -339,7 +365,7 @@ def register_history_task_routes(app: FastAPI, store_factory: Any, *, dws_factor
             return recovery_error("recovery_changed", "任务进度已变化。", current=current)
         return {
             "ok": True,
-            "message": "已使用当前输入重新提交。",
+            "message": message,
             "item": {
                 "operation": binding.operation,
                 "source_run_id": binding.run_id,
@@ -351,8 +377,6 @@ def register_history_task_routes(app: FastAPI, store_factory: Any, *, dws_factor
 
     @app.post("/api/console/history/tasks/{task_id}/recover-stalled")
     def console_history_task_recover_stalled(task_id: int, binding: StalledRecoveryInput):
-        from app.reply_task_recovery import recover_stalled_reply_task
-
         try:
             task = recover_stalled_reply_task(store_factory(), task_id,
                 expected_execution_generation=binding.execution_generation)

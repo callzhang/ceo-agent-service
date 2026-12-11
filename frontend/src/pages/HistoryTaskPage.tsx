@@ -61,7 +61,7 @@ function HistoryTaskContent({ taskId }: { taskId: string }) {
             <div><dt>创建</dt><dd>{shortTime(task.created_at)}</dd></div>
             <div><dt>最近更新</dt><dd>{shortTime(task.updated_at)}</dd></div>
           </dl>
-          {task.channel !== "email" && <RecoveryPanel url={`/api/console/recovery/reply-task/${task.id}`} enabled={task.status === "failed"} onChange={() => setRefresh((value) => value + 1)} />}
+          {task.channel !== "email" && <RecoveryPanel key={task.id} url={`/api/console/recovery/reply-task/${task.id}`} enabled={task.status === "failed" || task.status === "processing"} onChange={() => setRefresh((value) => value + 1)} />}
         </section>
         <section className="console-card" aria-label="处理结果">
           <h2>处理结果 · {history.attempts.length}</h2>

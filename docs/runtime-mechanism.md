@@ -2492,7 +2492,7 @@ Audit 的业务正文视图复用发送前准备阶段的钉钉正文定位。�
 
 结果保存与原生结果恢复复用调用方既有的类型化敏感值校验；Audit 对精确绑定候选的系统反馈后缀使用同一既有规则，不改写结果正文。正文凭据、非绑定链接、大小和文档字段检查保持不变。
 
-按任务恢复停滞运行：History 的 `recover-stalled` POST 与 `app.reply_task_recovery` CLI 复用同一事务，必须明确 Task ID 和当前执行代次。沿用既有停滞阈值，Task 锁、Run、活动原生调用仍有近期推进时拒绝；存在外部动作、执行意图或回执时拒绝。通过后复用正常 requeue，未结束的运行记录真实失败、Task 回到 pending，保留候选和历史，再经原 Consumer→Audit→System 处理；不领取其他任务，不跳过部署静默门禁。
+按任务恢复停滞运行：History 的 `recover-stalled` POST 与 `app.reply_task_recovery` CLI 复用同一事务，必须明确 Task ID 和当前执行代次。详情的「恢复中断任务」也使用同一事务，预览用相同的资格条件，提交时另核对预览绑定的最新 Run。沿用既有停滞阈值，Task 锁、Run、活动原生调用仍有近期推进时拒绝；存在外部动作、执行意图或回执时拒绝。通过后复用正常 requeue，未结束的运行记录真实失败、Task 回到 pending，保留候选和历史，再经原 Consumer→Audit→System 处理；不领取其他任务，不跳过部署静默门禁。
 
 Stalled recovery also refuses live dispatcher owners, unexpired or unparseable Run/runtime leases, and missing dispatcher ownership history. These checks run inside the same immediate transaction as the task/generation transition.
 
