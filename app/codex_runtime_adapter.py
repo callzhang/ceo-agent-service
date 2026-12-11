@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 from app.agent_runtime_config import AgentRuntimeConfig
@@ -123,6 +124,21 @@ def _insert_service_mcp_options(
     command[prompt_index:prompt_index] = options
 
 
+def _output_instructions(
+    openai_responses: bool, instructions: str | None, schema_path: Path | None,
+    use_output_schema: bool,
+) -> tuple[str | None, bool]:
+    # OpenAI limits the schema to the final message. Compatible providers can
+    # constrain the whole turn, including tool calls, so give them schema text.
+    if use_output_schema and not openai_responses:
+        text = "\n\n".join(
+            part for part in ((instructions or "").strip(), output_schema_instructions(schema_path))
+            if part
+        )
+        return text, False
+    return instructions, use_output_schema
+
+
 class CodexRuntimeAdapter:
     """Build isolated native Codex invocations for configured runtime routes."""
 
@@ -157,21 +173,10 @@ class CodexRuntimeAdapter:
     ) -> list[str]:
         configured_route = self._configured_route(route)
         provider = self._provider_for(configured_route)
-        # Only OpenAI's own Responses service applies the output schema to the
-        # final message alone. An OpenAI-compatible server such as vLLM
-        # constrains every token of the turn to it, so the model can never
-        # call a tool: on 2026-12-09 qwen3.8-27b answered all 52 Consumer turns
-        # without one. Those routes get the schema as instruction text; the
-        # service validates the result as it does for every route.
         openai_responses = provider in {"", "openai"}
-        if use_output_schema and not openai_responses:
-            developer_instructions = "\n\n".join(
-                part for part in (
-                    (developer_instructions or "").strip(),
-                    output_schema_instructions(output_schema_path),
-                ) if part
-            )
-            use_output_schema = False
+        developer_instructions, use_output_schema = _output_instructions(
+            openai_responses, developer_instructions, output_schema_path, use_output_schema,
+        )
         command = self.runner.build_command(
             prompt=prompt,
             session_id=session_id,
@@ -215,6 +220,39 @@ class CodexRuntimeAdapter:
             defer_tool_discovery=openai_responses,
         )
         return command
+
+    def build_role_invocation(
+        self,
+        *,
+        route: RuntimeRoute,
+        configure_command: Callable[[list[str]], None],
+        render_context: Callable[[list[str]], str],
+        developer_instructions: str,
+        output_schema_path: Path | None,
+        **options,
+    ) -> tuple[list[str], str, str]:
+        """Return the settled role command and the text used by its snapshot."""
+        from app.prompt_composition import append_runtime_context
+        from app.wechat.codex_safety import disable_automatic_review
+
+        provider = self._provider_for(self._configured_route(route))
+        instructions, use_schema = _output_instructions(
+            provider in {"", "openai"}, developer_instructions, output_schema_path,
+            output_schema_path is not None,
+        )
+        command = self.build_command(
+            route=route, developer_instructions=instructions,
+            output_schema_path=output_schema_path, use_output_schema=use_schema, **options,
+        )
+        configure_command(command)
+        if not route.automatic_review:
+            disable_automatic_review(command)
+        runtime_context = render_context(command)
+        submitted_instructions = append_runtime_context(instructions or "", runtime_context)
+        for i, arg in enumerate(command[:-1]):
+            if arg == "-c" and command[i + 1].startswith("developer_instructions="):
+                command[i + 1] = "developer_instructions=" + json.dumps(submitted_instructions)
+        return command, submitted_instructions, runtime_context
 
     def build_env(
         self,

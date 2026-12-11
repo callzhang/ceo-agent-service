@@ -1947,6 +1947,8 @@ execution_claim_unavailable 是未取得执行领取的等待，至少延后 60 
 
 ## 运行环境与能力说明、Settings 完整输入预览
 
+Codex 适配器完成角色参数、线路选项和最终调用指令的组装。回合执行器记录适配器返回的实际指令和运行上下文。
+
 Consumer/Audit 的稳定指令包含原请求交付、按需取证、部分事实先交付及参与者时区原则。
 稳定规则参与 Consumer 契约 hash；本轮时间与任务事实不因每次变化强制创建新 session。
 每次实际 route 与角色 CLI 配置完成后，运行时追加「运行环境与能力说明（Runtime Context）」：

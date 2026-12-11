@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import tomllib
 import logging
 import os
 import time
@@ -64,7 +63,6 @@ from app.codex_failure import (
     CODEX_PROVIDER_UNAVAILABLE,
     classify_codex_process_failure,
 )
-from app.wechat.codex_safety import disable_automatic_review
 from app.codex_history import (
     count_codex_session_lines,
     extract_codex_assistant_messages_from_session,
@@ -1254,6 +1252,44 @@ class AgentTurnProcess(Generic[ResultT]):
                     else 0
                 )
                 attempt_is_preclaimed = False
+                from app.runtime_prompt_context import render_runtime_context, runtime_prompt_snapshot
+                from app.prompt_composition import append_runtime_context
+
+                rendered_at = datetime.now().astimezone().isoformat()
+                # A failed native attempt can grow or compact its session. The
+                # original context proof only permits the first submission;
+                # any retry carries the complete current task input.
+                scoped_prompt_for_attempt = session_scoped_prompt
+                session_scoped_prompt = None
+                turn_prompt, turn_invocation_facts = _prompt_for_runtime_route(
+                    route,
+                    route_session_id,
+                    prompt,
+                    invocation_facts or {},
+                    scoped_prompt_for_attempt,
+                )
+                route_prompt_sections = (prompt_sections_by_runtime or {}).get(
+                    route.runtime_kind.value
+                )
+                if scoped_prompt_for_attempt is not None:
+                    route_prompt_sections = (
+                        (scoped_prompt_for_attempt.get("prompt_sections_by_runtime") or {}).get(
+                            route.runtime_kind.value
+                        )
+                        or route_prompt_sections
+                    )
+                context_facts = {
+                    **turn_invocation_facts,
+                    "proposal_revision": run.proposal_revision,
+                }
+                if route_prompt_sections is not None:
+                    context_facts["prompt_sections"] = route_prompt_sections
+                def render_context(command: list[str]) -> str:
+                    return render_runtime_context(
+                        role=run.role.value, route=route, command=command, task=self.task,
+                        current_time=rendered_at, invocation_facts=context_facts,
+                    )
+
                 if route.runtime_kind is RuntimeKind.CLAUDE_CLI:
                     claude_adapter = self._claude_adapter()
                     claude_schema = (
@@ -1298,85 +1334,35 @@ class AgentTurnProcess(Generic[ResultT]):
                     native_schema_path = _native_output_schema_for_route(
                         route.runtime_kind, run.role, purpose=consumer_purpose,
                     )
-                    command = self.codex_adapter.build_command(
-                        route=route,
-                        prompt=prompt,
-                        session_id=route_session_id,
-                        image_paths=image_paths,
-                        output_schema_path=native_schema_path,
-                        use_output_schema=native_schema_path is not None,
-                        approval_policy="on-failure",
-                        developer_instructions=developer_instructions_for(route.runtime_kind),
-                        use_approval_bypass=True,
-                        reasoning_effort=self.reasoning_effort or None,
-                        tool_approval_modes_by_server=(
-                            service_mcp_tool_approval_modes_for_agent_role(
-                                run.role.value
-                            )
-                            or None
-                        ),
+                    command, submitted_developer_instructions, runtime_context = (
+                        self.codex_adapter.build_role_invocation(
+                            route=route,
+                            configure_command=configure_command,
+                            render_context=render_context,
+                            prompt=prompt,
+                            session_id=route_session_id,
+                            image_paths=image_paths,
+                            output_schema_path=native_schema_path,
+                            approval_policy="on-failure",
+                            developer_instructions=developer_instructions_for(route.runtime_kind),
+                            use_approval_bypass=True,
+                            reasoning_effort=self.reasoning_effort or None,
+                            tool_approval_modes_by_server=(
+                                service_mcp_tool_approval_modes_for_agent_role(
+                                    run.role.value
+                                )
+                                or None
+                            ),
+                        )
                     )
-                    configure_command(command)
-                    if not route.automatic_review:
-                        # The route's provider does not serve the automatic
-                        # reviewer model, so a review request would be rejected.
-                        disable_automatic_review(command)
                     command_env = self.codex_adapter.build_env(route)
                 if command_env is not None:
                     command_env.update(self.execution_mode_environment)
-                from app.runtime_prompt_context import render_runtime_context, runtime_prompt_snapshot
-                from app.prompt_composition import append_runtime_context
-
-                rendered_at = datetime.now().astimezone().isoformat()
-                # A failed native attempt can grow or compact its session. The
-                # original context proof only permits the first submission;
-                # any retry carries the complete current task input.
-                scoped_prompt_for_attempt = session_scoped_prompt
-                session_scoped_prompt = None
-                turn_prompt, turn_invocation_facts = _prompt_for_runtime_route(
-                    route,
-                    route_session_id,
-                    prompt,
-                    invocation_facts or {},
-                    scoped_prompt_for_attempt,
-                )
-                route_prompt_sections = (prompt_sections_by_runtime or {}).get(
-                    route.runtime_kind.value
-                )
-                if scoped_prompt_for_attempt is not None:
-                    route_prompt_sections = (
-                        (scoped_prompt_for_attempt.get("prompt_sections_by_runtime") or {}).get(
-                            route.runtime_kind.value
-                        )
-                        or route_prompt_sections
+                if route.runtime_kind is not RuntimeKind.CODEX_CLI:
+                    runtime_context = render_context(command)
+                    submitted_developer_instructions = append_runtime_context(
+                        developer_instructions_for(route.runtime_kind), runtime_context,
                     )
-                context_facts = {
-                    **turn_invocation_facts,
-                    "proposal_revision": run.proposal_revision,
-                }
-                if route_prompt_sections is not None:
-                    context_facts["prompt_sections"] = route_prompt_sections
-                runtime_context = render_runtime_context(
-                    role=run.role.value, route=route, command=command, task=self.task,
-                    current_time=rendered_at, invocation_facts=context_facts,
-                )
-                # The Codex adapter may have added to the instructions (the
-                # output schema on an OpenAI-compatible route), so the runtime
-                # context is appended to what the command already carries.
-                built_developer_instructions = next(
-                    (tomllib.loads(value)["developer_instructions"] for value in command
-                     if value.startswith("developer_instructions=")),
-                    developer_instructions_for(route.runtime_kind),
-                ) if route.runtime_kind is RuntimeKind.CODEX_CLI else developer_instructions_for(route.runtime_kind)
-                submitted_developer_instructions = append_runtime_context(
-                    built_developer_instructions, runtime_context
-                )
-                if route.runtime_kind is RuntimeKind.CODEX_CLI:
-                    command = [
-                        "developer_instructions=" + json.dumps(submitted_developer_instructions)
-                        if value.startswith("developer_instructions=") else value
-                        for value in command
-                    ]
                 executor_prompt = (
                     _claude_input_contract(prompt=turn_prompt, developer_instructions=submitted_developer_instructions)
                     if route.runtime_kind is RuntimeKind.CLAUDE_CLI else turn_prompt

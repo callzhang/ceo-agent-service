@@ -1002,3 +1002,45 @@ def test_api_route_gets_the_output_schema_as_instructions_so_tools_stay_callable
     oauth_command = build("codex_oauth")
     assert oauth_command[oauth_command.index("--output-schema") + 1] == str(schema_path)
     assert not any("# Output JSON Schema" in item for item in oauth_command)
+
+
+@pytest.mark.parametrize("route_name", ["codex_oauth", "codex_api"])
+@pytest.mark.parametrize("with_schema", [False, True])
+def test_role_invocation_returns_final_instructions_and_native_options(
+    adapter, config, tmp_path, route_name, with_schema,
+):
+    schema_path = tmp_path / "role.schema.json"
+    schema_path.write_text('{"type":"object"}', encoding="utf-8")
+    selected = route(config, route_name)
+
+    def configure(command):
+        command[1:1] = ["-c", "features.shell_tool=false"]
+
+    def render_context(command):
+        assert "features.shell_tool=false" in command
+        return "Effective runtime context."
+
+    command, instructions, runtime_context = adapter.build_role_invocation(
+        route=selected,
+        configure_command=configure,
+        render_context=render_context,
+        developer_instructions="Role instructions.",
+        output_schema_path=schema_path if with_schema else None,
+        prompt="hello",
+        session_id=None,
+        image_paths=None,
+        approval_policy="on-failure",
+        use_approval_bypass=True,
+    )
+    (native_instructions,) = [
+        item.removeprefix("developer_instructions=")
+        for item in command if item.startswith("developer_instructions=")
+    ]
+    assert json.loads(native_instructions) == instructions
+    assert instructions.startswith("Role instructions.")
+    assert instructions.endswith(runtime_context)
+    assert instructions.count("# Output JSON Schema") == int(with_schema and route_name == "codex_api")
+    assert ("--output-schema" in command) == (with_schema and route_name == "codex_oauth")
+    if route_name == "codex_api":
+        assert 'approval_policy="never"' in command
+        assert 'approvals_reviewer="auto_review"' not in command

@@ -1829,6 +1829,8 @@ DWS 网关自己的 5xx 失败（stderr 里 `error.code=1`、`error.reason=http_
 
 ## Runtime Context 与 Settings 渲染输入
 
+Codex 适配器先应用角色和线路配置，从该组配置渲染运行上下文，再将输出格式说明和上下文写入最终调用。运行快照复用同一次组装的文本。
+
 后台 Consumer/Audit 在实际 route 和角色工具配置确定后追加动态 Runtime Context；fallback
 使用新 route 的模型、thinking、native cwd 和声明目录重新生成。目录来自最终 CLI allowlist 与
 role server 描述，仅证明本轮声明的入口，不证明连接/认证/读取成功。资料根目录与任务工件目录
