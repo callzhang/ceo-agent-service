@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 
 import { command, displayValue, getResource } from "../api/console";
 import { ConsolePageLayout } from "../components/layout/ConsolePageLayout";
+import { RecoveryPanel } from "../components/RecoveryPanel";
 import { SnapshotBadge } from "../components/status/SnapshotBadge";
 import { StatusBadge } from "../components/status/StatusBadge";
 import type { ApprovalReview } from "../api/attempts";
@@ -161,6 +162,7 @@ function MeetingAttemptContent({ endpoint, runId }: { endpoint: string; runId: s
       <section className="console-card compact-card meeting-conversation-banner">
         <div className="meeting-conversation-main"><div className="meeting-conversation-label">{payload.conversation.label}</div><div className="meeting-conversation-title">{payload.conversation.title}</div>{payload.conversation.subtitle && <div className="meeting-conversation-sub">{payload.conversation.subtitle}</div>}</div>
         <div className="meeting-banner-actions">
+          <RecoveryPanel url={`/api/console/recovery/meeting-attempt/${payload.id}`} enabled={payload.status === "failed"} />
           {payload.actions.dingtalk_url && <a className="compact-button open-dingtalk-action" href={payload.actions.dingtalk_url} target="ceo-open-dingtalk" rel="noopener">查看钉钉消息</a>}
           {payload.actions.agent_url ? <Link className="agent-log-button" to={payload.actions.agent_url}>agent 执行记录</Link> : <span className="muted">No agent execution record</span>}
         </div>

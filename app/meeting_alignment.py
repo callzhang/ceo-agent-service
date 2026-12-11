@@ -1,6 +1,7 @@
 import hashlib
 import json
 import subprocess
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping, Protocol, Sequence
 
@@ -59,6 +60,7 @@ from app.meeting_alignment_delivery import (
 )
 from app.meeting_alignment_models import (
     MeetingAlignmentDecision,
+    MeetingAlignmentJob,
     previous_meeting_audit_feedback,
     persist_audited_meeting_decision,
     meeting_decision_audit_is_approved,
@@ -79,6 +81,7 @@ from app.meeting_alignment_source import (
     read_meeting_source,
     transcript_speaker_names,
 )
+from app.outbound_postfix import PreparedOutboundMessage
 from app.notification import (
     dingtalk_conversation_notification_url,
     meeting_attempt_notification_url,
@@ -931,19 +934,39 @@ def recover_meeting_alignment_jobs(store: AutoReplyStore) -> int:
     return len(recovered)
 
 
-def reconcile_confirmed_meeting_delivery(
-    store: AutoReplyStore, dws: Any, job_id: int, *, apply: bool = False,
-) -> dict[str, object]:
-    """Restore a verified existing primary receipt, never send a message."""
+@dataclass(frozen=True)
+class MeetingReceiptReadback:
+    job: MeetingAlignmentJob
+    delivery_key: str
+    message: PreparedOutboundMessage
+    provider_receipt: dict[str, Any]
+
+    @property
+    def version(self) -> str:
+        bound = json.dumps({
+            "job_id": self.job.id,
+            "decision": self.job.decision_json,
+            "source": self.job.source_json,
+            "updated_at": self.job.updated_at,
+            "delivery_key": self.delivery_key,
+            "body": self.message.final_body,
+            "receipt": self.provider_receipt,
+        }, sort_keys=True)
+        return hashlib.sha256(bound.encode()).hexdigest()
+
+    def verified_by(self, dws: Any) -> bool:
+        return dws.verify_message_send_result(self.provider_receipt).get("state") == "sent"
+
+
+def meeting_receipt_for_readback(store: AutoReplyStore, job_id: int) -> MeetingReceiptReadback | None:
     job = store.get_meeting_alignment_job(job_id)
-    report: dict[str, object] = {"job_id": job_id, "eligible": False, "applied": False}
-    if job.status != "failed" or job.locked_at or job.send_result_json != "{}":
-        return report
+    if job is None or job.status != "failed" or job.locked_at or job.send_result_json != "{}":
+        return None
     decision, _ = load_persisted_meeting_alignment_decision(job.decision_json)
     if decision.ordinary_follow_up_messages or decision.sensitive_private_messages or decision.target is None:
-        return report
+        return None
     if decision.target.kind != job.target_kind:
-        return report
+        return None
     target_kind = "group" if job.target_kind == "group" else "user"
     target_id = (
         decision.target.conversation_id
@@ -956,21 +979,30 @@ def reconcile_confirmed_meeting_delivery(
         else "open_user"
     )
     if target_id != job.target_id:
-        return report
-    legacy_key = f"meeting-alignment:{job.id}:{job.meeting_id}"
+        return None
+    legacy_key = store.get_meeting_delivery_key(job.id)
     key = store.resolve_meeting_alignment_delivery_key(
         legacy_key, target_kind=binding_target_kind, target_id=target_id
     )
     prepared = store.get_outbound_postfix("dingtalk", key)
     receipt = store.get_outbound_postfix_receipt("dingtalk", key)
-    if prepared is None or receipt is None or store.get_outbound_postfix("dingtalk", f"{key}:sensitive"):
-        return report
+    if prepared is None or not isinstance(receipt, dict) or store.get_outbound_postfix("dingtalk", f"{key}:sensitive"):
+        return None
     store.verify_meeting_alignment_target(
         key, target_kind=binding_target_kind, target_id=target_id
     )
-    verification = dws.verify_message_send_result(receipt)
-    if verification.get("state") != "sent":
+    return MeetingReceiptReadback(job, key, prepared, receipt)
+
+
+def reconcile_confirmed_meeting_delivery(
+    store: AutoReplyStore, dws: Any, job_id: int, *, apply: bool = False,
+) -> dict[str, object]:
+    """Restore a verified existing primary receipt, never send a message."""
+    snapshot = meeting_receipt_for_readback(store, job_id)
+    report: dict[str, object] = {"job_id": job_id, "eligible": False, "applied": False}
+    if snapshot is None or not snapshot.verified_by(dws):
         return report
+    job, key, prepared, receipt = snapshot.job, snapshot.delivery_key, snapshot.message, snapshot.provider_receipt
     result = MeetingDeliveryResult(
         target_kind=job.target_kind, target_id=job.target_id, target_title=job.target_title,
         resolved_mentions=[], unresolved_mention_names=[], send_result=receipt,

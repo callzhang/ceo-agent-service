@@ -106,3 +106,83 @@ def register_reply_attempt_recovery_routes(app: FastAPI, store_factory: Any, *, 
             "item": {"operation": request.operation, "action_attempt_id": binding.action_attempt_id, "current": current},
             "meta": {"snapshot_at": snapshot_at()},
         }
+
+
+class MeetingReceiptRecoveryInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    operation: Literal["check_meeting_delivery"]
+    version: str = Field(min_length=1)
+    delivery_key: str = Field(min_length=1)
+
+
+def _meeting_recovery_state(store: AutoReplyStore, run_id: int):
+    from app.meeting_alignment import meeting_receipt_for_readback
+
+    run = store.get_meeting_alignment_run(run_id)
+    if run is None:
+        return None, None
+    snapshot = None
+    job = store.get_meeting_alignment_job(run.task_id) if run.task_id is not None else None
+    if job is not None and not store.has_later_meeting_alignment_run(job.id, run.id):
+        try:
+            snapshot = meeting_receipt_for_readback(store, job.id)
+        except ValueError:
+            pass
+    current = {
+        "object_type": "meeting_attempt",
+        "object_id": run.id,
+        "status": job.status if job else run.status,
+        "version": snapshot.version if snapshot else "",
+        "reason": "" if snapshot else "当前没有可核对的原会议投递回执。",
+        "operations": [],
+    }
+    if snapshot:
+        current["operations"].append({
+            "operation": "check_meeting_delivery",
+            "label": "核对原会议消息",
+            "effect": "只查询原消息在钉钉中的投递结果。",
+            "delivery_key": snapshot.delivery_key,
+        })
+    return current, snapshot
+
+
+def register_meeting_recovery_routes(app: FastAPI, store_factory: Any, *, dws_factory: Any) -> None:
+    @app.get("/api/console/recovery/meeting-attempt/{run_id}")
+    def list_meeting_recovery(run_id: int):
+        store = store_factory()
+        with store.read_snapshot():
+            current, _ = _meeting_recovery_state(store, run_id)
+        if current is None:
+            return recovery_error("not_found", "会议处理记录不存在。", status=404)
+        return {"item": current, "meta": {"snapshot_at": snapshot_at()}}
+
+    @app.post("/api/console/recovery/meeting-attempt/{run_id}")
+    def read_meeting_delivery(run_id: int, request: MeetingReceiptRecoveryInput):
+        store = store_factory()
+        with store.read_snapshot():
+            current, snapshot = _meeting_recovery_state(store, run_id)
+        if current is None:
+            return recovery_error("not_found", "会议处理记录不存在。", status=404)
+        if (
+            snapshot is None or snapshot.version != request.version
+            or snapshot.delivery_key != request.delivery_key
+        ):
+            return recovery_error("recovery_changed", "原会议投递或处理进度已变化。", current=current)
+        if dws_factory is None:
+            return recovery_error("dingtalk_readback_unavailable", "暂时无法查询钉钉投递。", status=503)
+        try:
+            verified = snapshot.verified_by(dws_factory())
+        except DwsError:
+            return recovery_error("dingtalk_readback_unavailable", "暂时无法查询钉钉投递。", status=502)
+        with store.read_snapshot():
+            current, latest = _meeting_recovery_state(store, run_id)
+        if latest is None or latest.version != snapshot.version:
+            return recovery_error("recovery_changed", "原会议投递或处理进度已变化。", current=current)
+        if not verified:
+            return recovery_error("retry_unresolved", "原会议消息的投递结果仍待核实。", current=current)
+        return {
+            "ok": True,
+            "message": "已在钉钉确认原会议消息送达。",
+            "item": {"operation": request.operation, "delivery_confirmed": True, "current": current},
+            "meta": {"snapshot_at": snapshot_at()},
+        }

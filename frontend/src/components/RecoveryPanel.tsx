@@ -5,15 +5,17 @@ import { command, getResource } from "../api/console";
 type RecoveryOperation = { label: string; effect: string } & (
   | { operation: "retry_current_input"; run_id: number }
   | { operation: "check_oa_return"; candidate_id: number; review_id: number; action_attempt_id: number }
+  | { operation: "check_meeting_delivery"; delivery_key: string }
 );
 
 interface Recovery {
-  execution_generation: string;
+  execution_generation?: string;
+  version?: string;
   reason: string;
   operations: RecoveryOperation[];
 }
 
-export function RecoveryPanel({ url, enabled, onChange }: { url: string; enabled: boolean; onChange: () => void }) {
+export function RecoveryPanel({ url, enabled, onChange }: { url: string; enabled: boolean; onChange?: () => void }) {
   const [recovery, setRecovery] = useState<Recovery | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -29,13 +31,12 @@ export function RecoveryPanel({ url, enabled, onChange }: { url: string; enabled
     try {
       if (operation && recovery) {
         const { label, effect, ...binding } = operation;
-        const result = await command(url, {
-          ...binding,
-          execution_generation: recovery.execution_generation,
-        });
+        const version = binding.operation === "check_meeting_delivery"
+          ? { version: recovery.version } : { execution_generation: recovery.execution_generation };
+        const result = await command(url, { ...binding, ...version });
         setRecovery(null);
         setMessage(result.message);
-        onChange();
+        onChange?.();
       } else {
         const response = await getResource(url);
         setRecovery(response.item as unknown as Recovery);
@@ -43,7 +44,7 @@ export function RecoveryPanel({ url, enabled, onChange }: { url: string; enabled
     } catch (reason: unknown) {
       setRecovery(null);
       setError(reason instanceof Error ? reason.message : "恢复操作失败");
-      if (operation) onChange();
+      if (operation) onChange?.();
     } finally {
       pending.current = false;
       setBusy(false);
