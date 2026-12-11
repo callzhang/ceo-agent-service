@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-11 — 修复 main 上已失败的 CI 用例
+
+- 通知页文案已改为「浏览器通知」（35563db81），`test_browser_notifications_page_is_available` 仍断言旧的「Chrome 通知」，改为断言现行文案。
+- 代码默认 seed 为 12 个任务（9 个服务命令，没有 Chrome 登录态同步），README 仍写 13/10；README 对齐代码，`test_cron_docs_list_all_default_seeds` 改为要求「12 个」。
+- 退订 e2e 用例通过专用档案启动本机安装的 Ego Lite（`app.service_browser.EGO_EXECUTABLE`），CI 的 Linux 上没有它，恒为 `failed_browser`；改为 Ego Lite 不存在时跳过。
+
+## 2026-12-11 — 主服务启动脚本恢复 OKR 实时来源命令
+
+- d5055b07a 把 launchd 主任务改成独立脚本 `scripts/ceo-agent-service` 时丢掉了 `CEO_OKR_LIVE_SOURCE_COMMAND` 默认值，OKR 读取会报 "required"，`test_main_launch_agent_runs_single_keepalive_supervisor` 在 main 上同样失败。脚本现在在该变量为空时恢复默认的 headless 来源命令。
+
+## 2026-12-11 — 退订导航停在浏览器错误页时如实记录导航失败
+
+- 退订 `open_entry` 的 `goto` 因 `ERR_ABORTED`/超时/连接关闭失败后，浏览器会停在 `chrome-error://` 错误页；旧代码把这个页面当作「已提交的提供方页面」去校验，抛出 `navigation_target_invalid`，掩盖真实的导航失败（Attempt #19425，同类任务近期反复出现）。现在抛出原始导航异常，归为 `operation_failed`/`operation_timeout`。新增回归用例。
+
 ## 2026-11-13 — Claude 连接被重置归为传输失败
 
 - Claude CLI 重试耗尽后只留下 `API Error: Connection dropped (ECONNRESET)`，旧分类器不认这两个标记，记为 `claude_runtime_unclassified`（错误 #16373）。现在归为 `claude_transport_failed`（传输类，允许换路由）。新增回归用例。
