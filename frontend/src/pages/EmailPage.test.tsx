@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { EmailClassificationListParams } from "../api/console";
-const api = vi.hoisted(() => Object.fromEntries(["listEmailClassifications", "confirmEmailClassification", "listEmailConfigs", "saveEmailConfig", "createEmailCategory", "listEmailLearning", "requestEmailTraining", "previewEmailTraining", "getEmailClassification", "getEmailUnsubscribeEntryUrl", "setEmailProviderSignal", "getEmailProcessingProgress", "getEmailModelVersion", "saveEmailRuntimeMode", "saveEmailPromotionConfig", "listEmailCategoryHistory", "markEmailRead"].map(key => [key, vi.fn()])));
+const api = vi.hoisted(() => Object.fromEntries(["listEmailClassifications", "confirmEmailClassification", "listEmailConfigs", "saveEmailConfig", "createEmailCategory", "listEmailLearning", "requestEmailTraining", "previewEmailTraining", "getEmailClassification", "getEmailUnsubscribeEntryUrl", "setEmailProviderSignal", "getEmailProcessingProgress", "getEmailModelVersion", "saveEmailRuntimeMode", "saveEmailPromotionConfig", "listEmailCategoryHistory", "markEmailRead", "getResource", "command"].map(key => [key, vi.fn()])));
 vi.mock("../api/console", async importOriginal => ({ ...await importOriginal<object>(), ...api }));
 import { EmailPage } from "./EmailPage";
 const idleProgress = { window_hours: 24, throughput: {window_minutes: 30, finished: 0, per_minute: 0, median_seconds: null}, provider_actions: {done: 0, pending: 0, processing: 0, failed: 0, skipped: 0, failed_retriable: 0, failed_not_retriable: 0}, provider_action_backlog: {pending: 0, processing: 0}, classification_queue: {pending: 0, processing: 0}, unsubscribe_queue: {pending: 0, processing: 0}, waiting_for_owner: 0, scans: [] };
@@ -781,3 +781,40 @@ it("marks a message read only after it has stayed open for three seconds",async(
   await waitFor(()=>expect(api.markEmailRead).toHaveBeenCalledTimes(1),{timeout:4000});
   expect(api.markEmailRead).toHaveBeenCalledWith("2");
 },10000);
+
+
+it("uses the current mail recovery binding and refreshes the queued actions", async () => {
+  const user = userEvent.setup();
+  const item = { ...row("1", "processed"), message_text: "邮件正文" };
+  api.getEmailClassification
+    .mockResolvedValueOnce({ item: { ...item, mailbox_actions: [
+      { type: "move", status: "done" }, { type: "flag_important", status: "skipped" },
+    ] }, observability: [] })
+    .mockResolvedValue({ item: { ...item, mailbox_actions: [
+      { type: "flag_important", status: "pending" },
+    ] }, observability: [] });
+  api.getResource.mockResolvedValue({ item: {
+    version: "mail-state", reason: "", operations: [{
+      operation: "continue_email_after_move",
+      label: "继续剩余邮件动作",
+      effect: "原移动已核对。将剩余动作交回队列。",
+      move_action_id: "30",
+    }],
+  } });
+  api.command.mockResolvedValue({ message: "剩余邮件动作已交回队列。" });
+
+  show("/email?tab=all&selected=1");
+  const url = "/api/console/recovery/email-classification/1";
+  await user.click(await screen.findByRole("button", { name: "查看恢复选项" }));
+  expect(api.getResource).toHaveBeenCalledWith(url);
+  expect(api.command).not.toHaveBeenCalled();
+  await user.click(await screen.findByRole("button", { name: "继续剩余邮件动作" }));
+  expect(api.command).toHaveBeenCalledExactlyOnceWith(url, {
+    operation: "continue_email_after_move",
+    move_action_id: "30",
+    version: "mail-state",
+  });
+  expect(await screen.findByText("剩余邮件动作已交回队列。")).toBeInTheDocument();
+  expect(await screen.findByText("标重要 待执行")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "查看恢复选项" })).not.toBeInTheDocument();
+});

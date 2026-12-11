@@ -6,6 +6,7 @@ type RecoveryOperation = { label: string; effect: string } & (
   | { operation: "retry_current_input"; run_id: number }
   | { operation: "check_oa_return"; candidate_id: number; review_id: number; action_attempt_id: number }
   | { operation: "check_meeting_delivery"; delivery_key: string }
+  | { operation: "continue_email_after_move"; move_action_id: string }
 );
 
 interface Recovery {
@@ -31,8 +32,8 @@ export function RecoveryPanel({ url, enabled, onChange }: { url: string; enabled
     try {
       if (operation && recovery) {
         const { label, effect, ...binding } = operation;
-        const version = binding.operation === "check_meeting_delivery"
-          ? { version: recovery.version } : { execution_generation: recovery.execution_generation };
+        const version = recovery.version === undefined
+          ? { execution_generation: recovery.execution_generation } : { version: recovery.version };
         const result = await command(url, { ...binding, ...version });
         setRecovery(null);
         setMessage(result.message);

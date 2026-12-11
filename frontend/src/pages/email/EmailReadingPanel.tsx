@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Flag, Maximize2, Minimize2, Star, X } from "lucide-react";
 import { setEmailProviderSignal, type EmailClassificationDetail, type EmailCategoryConfig } from "../../api/console";
+import { RecoveryPanel } from "../../components/RecoveryPanel";
 import { ObservabilityDetails, ProcessedClassificationEvidence, unsubscribeStateLabel } from "./Evidence";
 import { errorMessage, localTime, measured, sourceLabel, statusLabel } from "./shared";
 
@@ -25,6 +26,7 @@ interface Props {
   onNext: () => void;
   onExpand: () => void;
   onSignalChanged: () => void;
+  onRecoveryChanged: () => void;
 }
 
 const ACTION_TYPE_LABELS: Record<string, string> = {label: "打标签", mark_read: "标已读", archive: "归档", move: "移动", trash: "移到垃圾箱", flag_important: "标重要", auto_reply: "自动回复", unsubscribe: "退订"};
@@ -70,6 +72,10 @@ export function EmailReadingPanel(props: Props) {
   const rawSignals = Array.isArray(provider?.important_signals) ? provider.important_signals.join("、") || "无" : "未同步";
   const editable = item?.status === "pending_feedback" || item?.status === "processed";
   const events = detail?.observability || [];
+  const hasBlockedMailAction = item?.mailbox_actions?.some(action =>
+    (action.type === "flag_important" || action.type === "mark_read") &&
+    (action.status === "failed" || action.status === "skipped")
+  ) ?? false;
   const newestUnsubscribe = [...events].reverse().find(event => event.kind === "unsubscribe");
   const unsubscribe = newestUnsubscribe ? unsubscribeStateLabel({status: newestUnsubscribe.status, outcome: newestUnsubscribe.outcome ?? null, error: newestUnsubscribe.error ?? null}) : null;
   const ranked = Object.entries(item?.probabilities || {}).sort(([, a], [, b]) => b - a);
@@ -109,6 +115,8 @@ export function EmailReadingPanel(props: Props) {
       <section aria-label="处理记录" className="email-reading-body email-reading-activity">
         <h3>处理记录 · {events.length}</h3>
         <ObservabilityDetails key={item.id} events={events} classificationId={item.id} entry={detail?.unsubscribe_entry}/>
+        <RecoveryPanel url={`/api/console/recovery/email-classification/${item.id}`}
+          enabled={hasBlockedMailAction && !saving} onChange={props.onRecoveryChanged}/>
         {provider && <p aria-label="邮箱观察事实" role="region" className="email-provider-state">邮箱文件夹：{String(provider.provider_folder_name || provider.category_key || "未知")} · 原始信号：{rawSignals}</p>}
       </section>
       <section aria-label="原文" className="email-reading-body">

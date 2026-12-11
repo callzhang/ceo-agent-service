@@ -1,6 +1,7 @@
 """Current recovery choices and their original action bindings."""
 
 from dataclasses import asdict
+from datetime import datetime, timezone
 from typing import Any, Literal
 
 from fastapi import FastAPI
@@ -8,6 +9,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.dws_client import DwsError
+from app.email_store import EmailActionPlanConflict, EmailStore
 from app.oa_reconciliation import OAReturnBinding, preview_oa_return_binding, reconcile_oa_return_attempt
 from app.store import AutoReplyStore, ReplyAttempt
 from app.web_api.common import snapshot_at
@@ -184,5 +186,65 @@ def register_meeting_recovery_routes(app: FastAPI, store_factory: Any, *, dws_fa
             "ok": True,
             "message": "已在钉钉确认原会议消息送达。",
             "item": {"operation": request.operation, "delivery_confirmed": True, "current": current},
+            "meta": {"snapshot_at": snapshot_at()},
+        }
+
+
+class EmailMoveContinuationInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    operation: Literal["continue_email_after_move"]
+    version: str = Field(pattern=r"^[a-f0-9]{64}$")
+    move_action_id: str = Field(pattern=r"^[1-9][0-9]*$")
+
+
+def _email_recovery_state(store: EmailStore, classification_id: int) -> dict[str, Any] | None:
+    status, binding = store.preview_email_move_continuation(classification_id)
+    if status is None:
+        return None
+    operations = []
+    if binding is not None:
+        operations.append({
+            "operation": "continue_email_after_move",
+            "label": "继续剩余邮件动作",
+            "effect": "原移动已核对。将原计划中未完成的标重要或标已读交回邮件队列。",
+            "move_action_id": binding.move_action_id,
+        })
+    return {
+        "object_type": "email_classification",
+        "object_id": classification_id,
+        "status": status,
+        "version": binding.version if binding else "",
+        "reason": "" if operations else "当前没有可继续的邮件动作。",
+        "operations": operations,
+    }
+
+
+def register_email_recovery_routes(app: FastAPI, store_factory: Any) -> None:
+    @app.get("/api/console/recovery/email-classification/{classification_id}")
+    def list_email_recovery(classification_id: int):
+        current = _email_recovery_state(store_factory(), classification_id)
+        if current is None:
+            return recovery_error("not_found", "邮件处理记录不存在。", status=404)
+        return {"item": current, "meta": {"snapshot_at": snapshot_at()}}
+
+    @app.post("/api/console/recovery/email-classification/{classification_id}")
+    def apply_email_recovery(classification_id: int, request: EmailMoveContinuationInput):
+        store = store_factory()
+        try:
+            result = store.continue_actions_after_reconciled_move(
+                classification_id,
+                move_action_id=request.move_action_id,
+                resumed_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                expected_version=request.version,
+            )
+        except EmailActionPlanConflict:
+            current = _email_recovery_state(store, classification_id)
+            return recovery_error("recovery_changed", "邮件处理已有变化，请刷新恢复选项。", current=current)
+        if result is None:
+            return recovery_error("not_found", "邮件处理记录不存在。", status=404)
+        return {
+            "ok": True,
+            "message": "剩余邮件动作已交回队列。",
+            "item": {"operation": request.operation, "action_plan_id": result["current_action_plan_id"]},
             "meta": {"snapshot_at": snapshot_at()},
         }

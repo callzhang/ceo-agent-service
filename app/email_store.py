@@ -378,6 +378,13 @@ class EmailUnsubscribeClaimConflict(RuntimeError):
 
 
 @dataclass(frozen=True)
+class EmailMoveContinuation:
+    version: str
+    move_action_id: str
+    blocked: bool
+
+
+@dataclass(frozen=True)
 class StoredEmailLocator:
     """Provider coordinates plus the durable message identity used for receipts."""
 
@@ -10649,12 +10656,124 @@ class EmailStore:
         assert updated is not None
         return self._classification_row(updated, plan_rows)
 
+    def _email_move_continuation(
+        self,
+        db: sqlite3.Connection,
+        classification: sqlite3.Row,
+        move_action_id: str | None = None,
+    ) -> tuple[EmailActionPlan, list[EmailAction], EmailMoveContinuation]:
+        plan_row = db.execute(
+            f"select * from ({EMAIL_PLAN_SQL}) where action_plan_id=? and classification_id=?",
+            (classification["current_action_plan_id"], classification["id"]),
+        ).fetchone()
+        if plan_row is None:
+            raise EmailActionPlanConflict("current ActionPlan is unavailable")
+        plan = self._stored_action_plan(plan_row)
+        action_rows = db.execute(
+            f"select * from ({DIRECT_EMAIL_ACTION_SQL}) where action_plan_id=?",
+            (plan.action_plan_id,),
+        ).fetchall()
+        actions_by_type = {row["action_type"]: row for row in action_rows}
+        move_candidates = db.execute(
+            f"""
+            select * from ({DIRECT_EMAIL_ACTION_SQL})
+            where classification_id=? and action_type='move' and status='done'
+              and provider_operation='reconciled_dws_readback' and provider_target=?
+            """,
+            (classification["id"], classification["stable_message_identity"]),
+        ).fetchall()
+        move = move_candidates[0] if len(move_candidates) == 1 else None
+        if (
+            move is None
+            or (move_action_id is not None and str(move["action_id"]) != move_action_id)
+            or re.fullmatch(r"dws-readback:[^:]+:\d+:[0-9a-f]{64}", str(move["provider_result_id"] or "")) is None
+            or (EmailAction.MOVE in plan.actions and (
+                "move" not in actions_by_type or actions_by_type["move"]["action_id"] != move["action_id"]
+            ))
+        ):
+            raise EmailActionPlanConflict(
+                "current plan lacks the exact completed DWS move readback"
+            )
+        if any(row["status"] == "processing" for row in action_rows):
+            raise EmailActionPlanConflict("current ActionPlan has an active action")
+        if EmailAction.UNSUBSCRIBE in plan.actions or EmailAction.AUTO_REPLY in plan.actions:
+            raise EmailActionPlanConflict("ActionPlan contains an unrelated external action")
+
+        remaining: list[EmailAction] = []
+        for action in plan.actions:
+            if action is EmailAction.MOVE:
+                continue
+            if action not in {EmailAction.FLAG_IMPORTANT, EmailAction.MARK_READ}:
+                raise EmailActionPlanConflict(
+                    "only flag-important and mark-read may follow a reconciled move"
+                )
+            row = actions_by_type.get(action.value)
+            if row is None:
+                raise EmailActionPlanConflict("current ActionPlan action is missing")
+            if row["status"] == "done":
+                continue
+            if row["status"] == "skipped" and (
+                row["provider_operation"] != "readback_missing"
+                or not str(row["provider_result_id"] or "").startswith(
+                    "message-unavailable:"
+                )
+            ):
+                raise EmailActionPlanConflict(
+                    "skipped dependent action was not blocked by a missing readback"
+                )
+            if row["status"] == "failed":
+                if (
+                    row["provider_operation"] != "dws_mail_action"
+                    or str(row["provider_result_id"] or "")
+                    or row["error"] != "dws_provider_error:ValueError"
+                ):
+                    raise EmailActionPlanConflict(
+                        "failed dependent action lacks a no-effect DWS readback failure"
+                    )
+            elif row["status"] not in {"pending", "skipped"}:
+                raise EmailActionPlanConflict(
+                    "dependent action is not eligible for readback continuation"
+                )
+            remaining.append(action)
+
+        version = sha256(json.dumps([
+            plan.action_plan_id,
+            str(move["action_id"]),
+            str(move["provider_result_id"]),
+            [
+                [row["action_id"], row["status"], row["attempt_count"], row["provider_result_id"]]
+                for row in sorted(action_rows, key=lambda row: row["action_id"])
+            ],
+        ]).encode()).hexdigest()
+        blocked = any(actions_by_type[action.value]["status"] in {"failed", "skipped"} for action in remaining)
+        binding = EmailMoveContinuation(version, str(move["action_id"]), blocked)
+        return plan, remaining, binding
+
+    def preview_email_move_continuation(
+        self, classification_id: int,
+    ) -> tuple[str | None, EmailMoveContinuation | None]:
+        with self._connect() as db:
+            db.execute("begin")
+            classification = db.execute(
+                f"select * from ({EMAIL_CLASSIFICATION_SQL}) where id=?",
+                (classification_id,),
+            ).fetchone()
+            if classification is None:
+                return None, None
+            status = str(classification["status"])
+            try:
+                _, _, binding = self._email_move_continuation(db, classification)
+            except EmailActionPlanConflict:
+                return status, None
+            return status, binding if binding.blocked else None
+
     def continue_actions_after_reconciled_move(
         self,
         classification_id: int,
         *,
         move_action_id: str,
         resumed_at: str,
+        expected_version: str | None = None,
     ) -> dict[str, Any] | None:
         """Create a new plan for only authorized actions blocked by a verified DWS move."""
 
@@ -10669,79 +10788,11 @@ class EmailStore:
             ).fetchone()
             if classification is None:
                 return None
-            plan_row = db.execute(
-                f"select * from ({EMAIL_PLAN_SQL}) where action_plan_id=? and classification_id=?",
-                (classification["current_action_plan_id"], classification_id),
-            ).fetchone()
-            if plan_row is None:
-                raise EmailActionPlanConflict("current ActionPlan is unavailable")
-            plan = self._stored_action_plan(plan_row)
-            action_rows = db.execute(
-                f"select * from ({DIRECT_EMAIL_ACTION_SQL}) where action_plan_id=?",
-                (plan.action_plan_id,),
-            ).fetchall()
-            actions_by_type = {row["action_type"]: row for row in action_rows}
-            move_candidates = db.execute(
-                f"""
-                select * from ({DIRECT_EMAIL_ACTION_SQL})
-                where classification_id=? and action_type='move' and action_id=?
-                """,
-                (classification_id, move_action_id),
-            ).fetchall()
-            move = move_candidates[0] if len(move_candidates) == 1 else None
-            readback_id = "" if move is None else str(move["provider_result_id"] or "")
-            if (
-                move is None
-                or str(move["action_id"]) != move_action_id
-                or move["status"] != "done"
-                or move["provider_operation"] != "reconciled_dws_readback"
-                or move["provider_target"] != classification["stable_message_identity"]
-                or re.fullmatch(r"dws-readback:[^:]+:\d+:[0-9a-f]{64}", readback_id) is None
+            plan, remaining, binding = self._email_move_continuation(db, classification, move_action_id)
+            if expected_version is not None and (
+                binding.version != expected_version or not binding.blocked
             ):
-                raise EmailActionPlanConflict(
-                    "current plan lacks the exact completed DWS move readback"
-                )
-            if any(row["status"] == "processing" for row in action_rows):
-                raise EmailActionPlanConflict("current ActionPlan has an active action")
-            if EmailAction.UNSUBSCRIBE in plan.actions or EmailAction.AUTO_REPLY in plan.actions:
-                raise EmailActionPlanConflict("ActionPlan contains an unrelated external action")
-
-            remaining: list[EmailAction] = []
-            for action in plan.actions:
-                if action is EmailAction.MOVE:
-                    continue
-                if action not in {EmailAction.FLAG_IMPORTANT, EmailAction.MARK_READ}:
-                    raise EmailActionPlanConflict(
-                        "only flag-important and mark-read may follow a reconciled move"
-                    )
-                row = actions_by_type.get(action.value)
-                if row is None:
-                    raise EmailActionPlanConflict("current ActionPlan action is missing")
-                if row["status"] == "done":
-                    continue
-                if row["status"] == "skipped" and (
-                    row["provider_operation"] != "readback_missing"
-                    or not str(row["provider_result_id"] or "").startswith(
-                        "message-unavailable:"
-                    )
-                ):
-                    raise EmailActionPlanConflict(
-                        "skipped dependent action was not blocked by a missing readback"
-                    )
-                if row["status"] == "failed":
-                    if (
-                        row["provider_operation"] != "dws_mail_action"
-                        or str(row["provider_result_id"] or "")
-                        or row["error"] != "dws_provider_error:ValueError"
-                    ):
-                        raise EmailActionPlanConflict(
-                            "failed dependent action lacks a no-effect DWS readback failure"
-                        )
-                elif row["status"] not in {"pending", "skipped"}:
-                    raise EmailActionPlanConflict(
-                        "dependent action is not eligible for readback continuation"
-                    )
-                remaining.append(action)
+                raise EmailActionPlanConflict("email recovery state changed")
             if not remaining:
                 plan_rows = self._current_action_plan_rows(db, [classification])
                 return self._classification_row(classification, plan_rows)

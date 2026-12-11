@@ -4772,17 +4772,17 @@ def test_the_detail_carries_the_mailbox_actions_of_the_message(tmp_path: Path) -
 def test_a_failed_action_says_whether_it_will_be_retried() -> None:
     from app.email_store import _direct_action_retry_outlook as outlook
 
-    def failed(attempts, next_at, *, error="provider_read_failed:ImapConnectionError", operation="READ", action="move"):
-        return {"attempt_count": attempts, "next_attempt_at": next_at, "error": error,
-                "provider_operation": operation, "action_type": action}
+    def failed(attempts, next_at, *, retry_after_exhaustion=False, operation="READ"):
+        return {"attempt_count": attempts, "next_attempt_at": next_at,
+                "provider_operation": operation, "retry_after_exhaustion": retry_after_exhaustion}
 
     assert outlook(failed(1, "2099-01-01T00:00:00+00:00")) == {
         "retriable": True, "retry_note": "将自动重试（已试 1/4 次）"}
     assert outlook(failed(1, "")) == {"retriable": False, "retry_note": "这个错误不可重试"}
-    assert outlook(failed(4, "", error="provider_read_failed:ImapMessageUnavailable"))["retriable"] is True
-    assert outlook(failed(4, "", error="provider_read_failed:ImapMessageUnavailable", action="move"))["retriable"] is True
-    # A trash whose message is briefly unreadable keeps being tried after the budget.
-    assert outlook(failed(4, "", error="provider_read_failed:ImapMessageUnavailable", action="trash"))["retriable"] is True
+    assert outlook(failed(4, "", retry_after_exhaustion=True))["retriable"] is True
+    assert outlook(failed(4, ""))["retriable"] is False
+    assert outlook(failed(4, "", operation="move_readback_unresolved")) == {
+        "retriable": False, "retry_note": "原邮件移动结果仍待核实"}
 
 
 def test_a_listed_message_carries_its_mailbox_actions_and_why_one_failed(tmp_path: Path) -> None:
