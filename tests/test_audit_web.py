@@ -7764,6 +7764,57 @@ def test_attention_includes_open_global_service_error(tmp_path: Path):
     }
 
 
+def test_dispatcher_incident_groups_100_due_replies_and_preserves_uncertain_effect(tmp_path):
+    from app.cli import _record_successful_component_tick
+    from app.web_api.attention import DISPATCHER_COMPONENT, group_attention_rows
+    from app.web_api.status import AttentionRow
+
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    task_ids = []
+    for index in range(100):
+        task = store.ensure_reply_task(
+            conversation_id="incident-fixture",
+            conversation_title=f"Blocked reply {index}",
+            trigger_message_id=f"trigger-{index}",
+            trigger_create_time="2026-10-12T00:00:00Z",
+            trigger_sender="system",
+            trigger_text="Test affected task",
+            single_chat=False,
+            channel="scheduled" if index < 50 else "dingtalk",
+        )
+        task_ids.append(task.id)
+    failure = datetime.now(timezone.utc)
+    store.record_error(None, None, DISPATCHER_COMPONENT, "Dispatcher failed")
+    store.set_service_health_component(
+        DISPATCHER_COMPONENT, state="degraded", status="failed",
+        latest_error="Dispatcher failed", latest_error_at=failure.isoformat(),
+    )
+    row, = audit_web_module._queue_attention_rows(store)
+    assert len(AttentionRow.model_validate(row).affected_tasks) == 100
+    incident, = group_attention_rows([row])
+    assert incident.category == "组件故障"
+    assert incident.count == 1
+    assert {task.id for task in incident.affected_tasks} == set(task_ids)
+
+    _record_successful_component_tick(store, DISPATCHER_COMPONENT, failure + timedelta(seconds=2))
+    for task_id in task_ids:
+        claimed = store.claim_reply_task(task_id)
+        assert claimed is not None
+        if task_id == task_ids[-1]:
+            store.fail_reply_task(
+                task_id, "external_action_uncertain",
+                expected_execution_generation=claimed.execution_generation,
+            )
+        else:
+            store.complete_reply_task(task_id, expected_execution_generation=claimed.execution_generation)
+
+    remaining, = group_attention_rows(audit_web_module._queue_attention_rows(store))
+    assert remaining.category == "Reply task"
+    assert remaining.records[0].id == str(task_ids[-1])
+    assert remaining.affected_tasks == []
+    assert store.get_reply_task(task_ids[-1]).error == "external_action_uncertain"
+
+
 def test_runtime_route_failure_detail_shows_later_task_recovery(tmp_path: Path):
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     store.enqueue_reply_task(

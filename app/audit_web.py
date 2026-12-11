@@ -3323,6 +3323,7 @@ def _reply_task_attention_diagnostics(raw: str, task_error: str) -> dict[str, st
 def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) -> list[dict[str, object]]:
     from app.automatic_repair_store import active_service_error_repair_sql
     from app.attempt_projection import oa_review_keeps_pending
+    from app.web_api.attention import DISPATCHER_COMPONENT, dispatcher_failure_attention_row
     from app.web_api.attempts import preceding_verified_oa_decision
 
     specs = [
@@ -3372,7 +3373,8 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
             ("failed",),
         ),
     ]
-    rows: list[dict[str, str]] = []
+    dispatcher_failure = dispatcher_failure_attention_row(store)
+    rows: list[dict[str, object]] = [dispatcher_failure] if dispatcher_failure else []
     pending_oa_rows: list[dict[str, str]] = []
     with store._connect() as db:
         state = db.execute(
@@ -3778,6 +3780,9 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                 """,
                 recovered_statuses,
             ).fetchall():
+                if (dispatcher_failure and row["kind"] == DISPATCHER_COMPONENT
+                        and not row["conversation_id"] and not row["message_id"]):
+                    continue
                 detail = str(row["detail"] or row["kind"] or "unresolved service error")
                 conversation_id = str(row["conversation_id"] or "")
                 scheduled_match = re.fullmatch(r"scheduled-task:(\d+)", conversation_id)

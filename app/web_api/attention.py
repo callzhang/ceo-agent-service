@@ -2,11 +2,13 @@
 
 import re
 import sqlite3
+from datetime import UTC, datetime
 from typing import Any, Iterable
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.action_storage import REPLY_ATTEMPT_COMMON_SQL
+from app.dispatcher.adapters import ReplyQueueAdapter, ScheduledExecutionQueueAdapter
 from app.store import NATIVE_AGENT_RUN_SQL, NATIVE_MEETING_RUN_SQL, NATIVE_REPLY_TASK_CURRENT_SQL
 from app.web_api.common import ApiListMeta, normalize_display_value
 
@@ -28,6 +30,14 @@ class AttentionRecord(BaseModel):
     detail_url: str = ""
 
 
+class AffectedReplyTask(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: int
+    title: str
+    detail_url: str
+
+
 class AttentionGroup(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -43,6 +53,7 @@ class AttentionGroup(BaseModel):
     detail: str = ""
     updated_at: str
     records: list[AttentionRecord] = Field(default_factory=list)
+    affected_tasks: list[AffectedReplyTask] = Field(default_factory=list)
 
 
 class AttentionListEnvelope(BaseModel):
@@ -131,13 +142,46 @@ def _detail(status: str, error: str) -> tuple[str, str]:
     return "状态", f"当前状态：{status or '未提供'}。"
 
 
+DISPATCHER_COMPONENT = "agent-cron-dispatcher"
+
+
+def dispatcher_failure_attention_row(store) -> dict[str, Any] | None:
+    """Project one confirmed component failure and the Reply Tasks it blocks."""
+    component = next((item for item in store.list_service_health_components()
+                      if item["component"] == DISPATCHER_COMPONENT), None)
+    if (component is None or component["state"] != "degraded"
+            or component["status"] != "failed" or not component["latest_error_at"]):
+        return None
+    now = datetime.now(UTC)
+    affected = [
+        {"id": task_id, "title": title or f"Task #{task_id}", "detail_url": f"/history/tasks/{task_id}"}
+        for queue in (ReplyQueueAdapter(store), ScheduledExecutionQueueAdapter(store))
+        for task_id, title in queue.unclaimed_due_tasks(now)
+    ]
+    return {
+        "category": "组件故障",
+        "id": f"{DISPATCHER_COMPONENT}:{component['latest_error_at']}",
+        "status": "failed",
+        "context": DISPATCHER_COMPONENT,
+        "root_cause": "任务派发组件不可用",
+        "summary": f"{len(affected)} 个已到期的回复任务等待派发。",
+        "error": component["latest_error"] or component["detail"],
+        "updated_at": component["latest_error_at"],
+        "detail_url": "/status",
+        "affected_tasks": affected,
+    }
+
+
 def group_attention_rows(rows: Iterable[dict[str, Any]]) -> list[AttentionGroup]:
     grouped: dict[tuple[str, str, str], list[AttentionRecord]] = {}
+    affected_by_group: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
     for row in rows:
         record = _record(row)
         cause_key = record.root_cause or record.error_code or "unknown"
         key = (record.category, cause_key, record.context)
         grouped.setdefault(key, []).append(record)
+        if row.get("affected_tasks"):
+            affected_by_group[key] = row["affected_tasks"]
     result = []
     for (category, root_cause, context), records in grouped.items():
         latest = max(records, key=lambda item: item.updated_at)
@@ -159,6 +203,7 @@ def group_attention_rows(rows: Iterable[dict[str, Any]]) -> list[AttentionGroup]
                 detail=latest.detail,
                 updated_at=latest.updated_at,
                 records=records,
+                affected_tasks=affected_by_group.get((category, root_cause, context), []),
             )
         )
     return sorted(result, key=lambda group: (group.updated_at, group.category), reverse=True)

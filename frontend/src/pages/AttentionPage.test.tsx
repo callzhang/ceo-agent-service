@@ -23,6 +23,27 @@ describe("AttentionPage", () => {
     });
   });
 
+  it("expands the affected replies inside one component incident", async () => {
+    listAttention.mockResolvedValueOnce({
+      items: [{
+        id: "dispatcher", category: "组件故障", root_cause: "任务派发组件不可用",
+        context: "agent-cron-dispatcher", severity: "error", count: 1,
+        summary: "100 个已到期的回复任务等待派发。", updated_at: "2026-12-11", links: [],
+        affectedTasks: Array.from({ length: 100 }, (_, index) => ({
+          id: index + 1, title: `回复任务 ${index + 1}`, href: `/history/tasks/${index + 1}`,
+        })),
+      }],
+      meta: { total: 1, snapshot_at: "2026-12-11T00:00:00Z" },
+    });
+    render(<MemoryRouter><AttentionPage /></MemoryRouter>);
+    const card = await screen.findByRole("listitem");
+    expect(within(card).queryByRole("list", { name: "受影响的回复任务" })).not.toBeInTheDocument();
+    fireEvent.click(within(card).getByRole("button", { name: "查看详情" }));
+    const tasks = within(card).getByRole("list", { name: "受影响的回复任务" });
+    expect(within(tasks).getAllByRole("link")).toHaveLength(100);
+    expect(within(tasks).getByRole("link", { name: "回复任务 100 · #100" })).toHaveAttribute("href", "/history/tasks/100");
+  });
+
   afterEach(() => {
     vi.useRealTimers();
   });
