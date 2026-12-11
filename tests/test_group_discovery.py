@@ -37,6 +37,9 @@ class FakePolicy:
     def minimum_title_score(self, request):
         return 0.5
 
+    def select_groups_to_read(self, request, groups):
+        return groups
+
     def discussion_score(self, request, messages):
         return DiscussionEvidence(1.0 if any(request.subject in m.text_excerpt for m in messages) else 0.0)
 

@@ -121,6 +121,9 @@ class FakeMeetingDws:
     def search_user_profiles(self, query):
         return []
 
+    def recent_group_activity(self):
+        return {}
+
     def search_conversations(self, query):
         from app.dingtalk_models import DingTalkConversation
 

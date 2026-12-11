@@ -7447,3 +7447,23 @@ def test_parse_current_typed_message_ledger_preserves_exact_original_object(stab
     unknown = message.model_copy(update={'raw_payload':dict(row, senderId='someone-else')})
     with pytest.raises(DwsError, match='unique DingTalk sender'):
         client.is_current_user_message(unknown)
+
+
+def test_recent_group_activity_reads_last_message_times_from_one_chat_list_page():
+    from datetime import datetime, timedelta, timezone
+
+    client = DwsClient.__new__(DwsClient)
+    client.dws_bin = "dws"
+    commands = []
+    client.run_json = lambda command, **kwargs: commands.append(command) or {
+        "chats": [
+            {"openConversationId": "cid-a", "lastMsgCreateAt": "2026-12-11T18:12:37.855+08:00"},
+            {"openConversationId": "cid-b", "lastMsgCreateAt": ""},
+        ],
+        "complete": False,
+    }
+
+    activity = client.recent_group_activity()
+
+    assert commands == [["dws", "chat", "+chat-list", "--page-size", "100", "--format", "json"]]
+    assert activity == {"cid-a": datetime(2026, 12, 11, 18, 12, 37, 855000, tzinfo=timezone(timedelta(hours=8)))}

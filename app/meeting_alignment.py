@@ -1,7 +1,7 @@
 import json
 import subprocess
-from datetime import datetime, timedelta
-from typing import Any, Callable, Protocol
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable, Mapping, Protocol, Sequence
 
 from pydantic import ValidationError
 
@@ -28,12 +28,14 @@ from app.external_retry import (
     retry_delay_seconds,
 )
 from app.group_discovery import (
+    DailyCachedGroupReads,
     DingTalkGroupDiscoveryProvider,
     DiscussionEvidence,
     GroupCandidate,
     GroupDiscoveryRequest,
     GroupDiscoveryService,
     GroupMessage,
+    GroupRef,
     MemberRef,
     MemberPrecisionEvidence,
     ProviderScope,
@@ -1045,10 +1047,34 @@ def _meeting_fts_text(text: str) -> str:
 
 
 class _MeetingGroupDiscoveryPolicy:
-    def __init__(self, title_terms: list[str], summary_text: str) -> None:
+    def __init__(
+        self,
+        title_terms: list[str],
+        summary_text: str,
+        recent_activity: Mapping[str, datetime] | None = None,
+    ) -> None:
         self.title_terms = title_terms
         self.summary_text = summary_text
         self.topic_terms = set(_meeting_topic_terms(summary_text)) | set(title_terms)
+        self.recent_activity = dict(recent_activity or {})
+        self.found_count = 0
+
+    def select_groups_to_read(
+        self, request: GroupDiscoveryRequest, groups: Sequence[GroupRef]
+    ) -> list[GroupRef]:
+        # Derek 2026-12-11: a meeting is usually about a recently active group.
+        # Read only the most recently active found groups, then by title.
+        self.found_count = len(groups)
+        oldest = datetime.min.replace(tzinfo=timezone.utc)
+        ranked = sorted(
+            groups,
+            key=lambda group: (
+                self.recent_activity.get(group.external_group_id, oldest),
+                self.title_score(request, group.display_name),
+            ),
+            reverse=True,
+        )
+        return ranked[:MEETING_GROUP_CANDIDATE_LIMIT]
 
     def build_queries(self, request: GroupDiscoveryRequest) -> tuple[str, ...]:
         return tuple(
@@ -1115,8 +1141,12 @@ def _search_meeting_group_candidates(
         for participant in source.participants
         if participant.open_dingtalk_id
     )
-    policy = _MeetingGroupDiscoveryPolicy(title_terms, summary_text)
-    provider = DingTalkGroupDiscoveryProvider(dws)
+    recent_activity = dws.recent_group_activity()
+    policy = _MeetingGroupDiscoveryPolicy(title_terms, summary_text, recent_activity)
+    provider = DailyCachedGroupReads(
+        DingTalkGroupDiscoveryProvider(dws), store,
+        now=lambda: datetime.now(timezone.utc),
+    )
     request = GroupDiscoveryRequest(
         provider_scope=provider.scope,
         subject=source.title,
@@ -1160,6 +1190,10 @@ def _search_meeting_group_candidates(
             "member_roster_complete": evidence.members is not None,
             "reference_audience_complete": request.audience_is_complete,
             "history_read_status": "denied" if evidence.history_read_denial else "read" if provider.capabilities.message_history else "unavailable",
+            "last_active_at": (
+                recent_activity[item.group.external_group_id].isoformat()
+                if item.group.external_group_id in recent_activity else ""
+            ),
         }
         if evidence.history_read_denial is not None:
             candidate.update(
@@ -1188,22 +1222,22 @@ def _search_meeting_group_candidates(
             _group_title, sent_count = recurring_by_id[item.group.external_group_id]
             candidate.update(prior_sent_count=sent_count)
         candidates.append(candidate)
-    return _top_meeting_group_candidates(candidates)
+    return _top_meeting_group_candidates(candidates, found=policy.found_count)
 
 
 # Derek 2026-12-11: a meeting whose summary shares a word with most group
-# names listed 836 groups (1.1 MB of input); Claude could not take it and Codex
-# timed out reading it. The Agent gets the best-ranked groups only, in the
-# discovery order (topic discussion, then title, then attendee match; Derek
-# 2026-09-23), each with its rank among all found, and searches DingTalk
+# names found 836 groups; reading every one took 38 minutes and gave Claude
+# 1.1 MB of input. Only the ten most recently active found groups are read
+# (members and messages, cached for a day), ranked in the discovery order, and
+# each carries its place among all groups found. The Agent searches DingTalk
 # itself when none fits.
-MEETING_GROUP_CANDIDATE_LIMIT = 30
+MEETING_GROUP_CANDIDATE_LIMIT = 10
 
 
 def _top_meeting_group_candidates(
-    candidates: list[dict[str, Any]],
+    candidates: list[dict[str, Any]], *, found: int = 0,
 ) -> list[dict[str, Any]]:
-    total = len(candidates)
+    total = max(found, len(candidates))
     return [
         {**candidate, "rank": f"{index}/{total}"}
         for index, candidate in enumerate(candidates[:MEETING_GROUP_CANDIDATE_LIMIT], 1)

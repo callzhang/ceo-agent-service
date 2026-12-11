@@ -9,7 +9,8 @@ from __future__ import annotations
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime
+import json
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any, Callable, Iterator, Mapping, Protocol, Sequence, TypeVar
 
@@ -210,6 +211,12 @@ class GroupDiscoveryPolicy(Protocol):
 
     def minimum_title_score(self, request: GroupDiscoveryRequest) -> float: ...
 
+    def select_groups_to_read(
+        self, request: GroupDiscoveryRequest, groups: Sequence[GroupRef]
+    ) -> Sequence[GroupRef]:
+        """Choose which found groups get their members and messages read."""
+        ...
+
     def accepts(self, request: GroupDiscoveryRequest, candidate: GroupCandidate) -> bool: ...
 
 
@@ -295,6 +302,9 @@ class GroupDiscoveryService:
                 if title_selected:
                     candidate_groups = title_selected
 
+            candidate_groups = tuple(
+                self.policy.select_groups_to_read(request, candidate_groups)
+            )
             staged: list[tuple[GroupRef, GroupEvidence]] = []
 
             def read_members(group: GroupRef) -> tuple[MemberRef, ...]:
@@ -467,3 +477,71 @@ class DingTalkConversationShim:
     # DWS message-list reads use the same conversation contract as the worker.
     # Meeting discovery has no cursor, so an unset timestamp means "recent".
     last_message_create_at: int | None = None
+
+
+GROUP_READ_CACHE_TTL = timedelta(days=1)
+
+
+class DailyCachedGroupReads:
+    """Reuse a group's members and recent messages for one day.
+
+    Derek 2026-12-11: every meeting, and every revision of one, read the same
+    groups again. Only successful reads are kept; a denial or failure is read
+    again next time.
+    """
+
+    def __init__(self, provider: Any, store: Any, *, now: Callable[[], datetime]) -> None:
+        self._provider = provider
+        self._store = store
+        self._now = now
+        self.scope = provider.scope
+        self.capabilities = provider.capabilities
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._provider, name)
+
+    def _key(self, group: GroupRef, kind: str) -> str:
+        return (
+            f"group_read_cache:v1:{group.provider_scope.platform}:"
+            f"{group.provider_scope.workspace_key}:{group.external_group_id}:{kind}"
+        )
+
+    def _cached(self, key: str) -> Any | None:
+        raw = self._store.get_service_state(key)
+        if not raw:
+            return None
+        try:
+            entry = json.loads(raw)
+            read_at = datetime.fromisoformat(entry["read_at"])
+        except (ValueError, KeyError, TypeError):
+            return None
+        if self._now() - read_at > GROUP_READ_CACHE_TTL:
+            return None
+        return entry["value"]
+
+    def _keep(self, key: str, value: Any) -> None:
+        self._store.set_service_state(
+            key,
+            json.dumps({"read_at": self._now().isoformat(), "value": value}, ensure_ascii=False),
+        )
+
+    def list_group_members(self, group: GroupRef) -> tuple[MemberRef, ...]:
+        key = self._key(group, "members")
+        cached = self._cached(key)
+        if cached is None:
+            members = tuple(self._provider.list_group_members(group))
+            self._keep(key, [member.external_user_id for member in members])
+            return members
+        return tuple(MemberRef(self.scope, str(value)) for value in cached)
+
+    def read_recent_group_messages(self, group: GroupRef, *, limit: int) -> tuple[GroupMessage, ...]:
+        key = self._key(group, f"messages:{limit}")
+        cached = self._cached(key)
+        if cached is None:
+            messages = tuple(self._provider.read_recent_group_messages(group, limit=limit))
+            self._keep(key, [message.text_excerpt for message in messages])
+            return messages
+        return tuple(
+            GroupMessage(self.scope, str(index), group, None, None, str(text))
+            for index, text in enumerate(cached)
+        )

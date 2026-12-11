@@ -2,6 +2,7 @@ import json
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from app.group_discovery import GroupMessage, GroupRef, MemberRef, ProviderScope
 
 from types import SimpleNamespace
 
@@ -659,6 +660,9 @@ class FakeDws:
 
     def search_conversations(self, query: str) -> list[DingTalkConversation]:
         return []
+
+    def recent_group_activity(self):
+        return {}
 
     def is_hr_user(self, user_id: str) -> bool:
         return False
@@ -2843,7 +2847,10 @@ def test_denied_candidate_serializes_actual_roster_not_meeting_audience(roster_c
     def deny(conversation, limit):
         raise DwsError("read refused", code="1001", business_message="该群为保密群，无法获取消息记录")
     dws.read_recent_messages = deny
-    store = SimpleNamespace(recurring_meeting_group_targets=lambda title: [("cid-first", "上线项目群", 2)])
+    store = SimpleNamespace(
+        recurring_meeting_group_targets=lambda title: [("cid-first", "上线项目群", 2)],
+        get_service_state=lambda key: None, set_service_state=lambda key, value: None,
+    )
     [candidate] = meeting_alignment._search_meeting_group_candidates(dws, source, store)
     assert candidate["title"] == "上线项目群"
     assert candidate["member_count"] == 3
@@ -4564,12 +4571,59 @@ def test_approved_important_meeting_can_notify_without_any_outbound_message(tmp_
     assert dws.send_calls == []
 
 
-def test_meeting_group_candidates_list_only_the_best_ranked_thirty():
-    found = [{"conversation_id": f"cid-{index}", "title": f"群{index}"} for index in range(836)]
+def test_meeting_group_candidates_list_ten_with_their_place_among_all_found():
+    read = [{"conversation_id": f"cid-{index}", "title": f"群{index}"} for index in range(12)]
 
-    listed = meeting_alignment._top_meeting_group_candidates(found)
+    listed = meeting_alignment._top_meeting_group_candidates(read, found=836)
 
-    assert len(listed) == meeting_alignment.MEETING_GROUP_CANDIDATE_LIMIT == 30
-    assert [item["conversation_id"] for item in listed] == [f"cid-{index}" for index in range(30)]
-    assert listed[0]["rank"] == "1/836" and listed[-1]["rank"] == "30/836"
-    assert "rank" not in found[0]
+    assert len(listed) == meeting_alignment.MEETING_GROUP_CANDIDATE_LIMIT == 10
+    assert [item["conversation_id"] for item in listed] == [f"cid-{index}" for index in range(10)]
+    assert listed[0]["rank"] == "1/836" and listed[-1]["rank"] == "10/836"
+
+
+def test_meeting_reads_only_the_most_recently_active_found_groups(tmp_path):
+    from datetime import timezone
+
+    scope = ProviderScope("dingtalk", "default")
+    groups = [GroupRef(scope, f"cid-{index}", f"项目群{index}") for index in range(14)]
+    active = {f"cid-{index}": datetime(2026, 12, 11, index, tzinfo=timezone.utc) for index in (2, 5, 9)}
+    policy = meeting_alignment._MeetingGroupDiscoveryPolicy(["项目"], "项目", active)
+
+    chosen = policy.select_groups_to_read(SimpleNamespace(), groups)
+
+    assert [group.external_group_id for group in chosen[:3]] == ["cid-9", "cid-5", "cid-2"]
+    assert len(chosen) == 10 and policy.found_count == 14
+
+
+def test_group_members_and_messages_are_reused_for_one_day(tmp_path):
+    from datetime import timedelta, timezone
+
+    from app.group_discovery import DailyCachedGroupReads
+
+    scope = ProviderScope("dingtalk", "default")
+    group = GroupRef(scope, "cid-1", "项目群")
+    calls = []
+
+    class Provider:
+        capabilities = SimpleNamespace(member_lists=True, message_history=True)
+
+        def __init__(self):
+            self.scope = scope
+
+        def list_group_members(self, group):
+            calls.append("members")
+            return (MemberRef(scope, "open-a"),)
+
+        def read_recent_group_messages(self, group, *, limit):
+            calls.append("messages")
+            return (GroupMessage(scope, "0", group, None, None, "项目进展"),)
+
+    clock = {"now": datetime(2026, 12, 11, 8, tzinfo=timezone.utc)}
+    cached = DailyCachedGroupReads(Provider(), AutoReplyStore(tmp_path / "cache.sqlite3"), now=lambda: clock["now"])
+    for _ in range(2):
+        assert cached.list_group_members(group) == (MemberRef(scope, "open-a"),)
+        assert [m.text_excerpt for m in cached.read_recent_group_messages(group, limit=30)] == ["项目进展"]
+    assert calls == ["members", "messages"]
+    clock["now"] += timedelta(days=1, minutes=1)
+    cached.list_group_members(group)
+    assert calls == ["members", "messages", "members"]

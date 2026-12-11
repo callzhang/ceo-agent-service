@@ -653,7 +653,7 @@ def build_meeting_alignment_prompt(
             "Candidate excerpts and prior deliveries "
             "do not verify the audience. Denied history is unresolved access evidence, not empty "
             "discussion, no-group evidence, or permission to send; never use a self fallback. "
-            "Only the best-ranked groups are listed; rank N/M places each among all M groups "
+            "Only the most recently active groups found are listed; rank N/M places each among all M groups "
             "found. When none of them carries this meeting, search DingTalk groups yourself.\n"
             + group_candidates_text
         )
