@@ -23,3 +23,5 @@ current projection while the original Attempt and old effect remain in the
 history chain. If the page is still not operable, the original skip remains
 the current result. A `durable_context_entry_unavailable` result has no
 recoverable persisted entry and is not batch-retried.
+
+A direct unsubscribe whose dedicated browser profile cannot be opened still reports `email_unsubscribe_browser_session_unavailable`, and now also records the redacted exception class/message as the failure detail so the cause (profile lock, Chrome launch, restore rejection) is diagnosable from the Attempt.

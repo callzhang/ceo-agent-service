@@ -46,6 +46,7 @@ from app.email_unsubscribe_direct import (
     DirectEmailUnsubscribeOperation,
     opening_operation,
     run_direct_unsubscribe,
+    run_unsubscribe_in_dedicated_profile,
 )
 from app.store import AutoReplyStore
 
@@ -1553,3 +1554,25 @@ def test_settlement_failure_keeps_the_recorded_attempt_without_a_duplicate(tmp_p
     assert result["attempt_id"] == rows[0]["id"]
     assert rows[0]["send_status"] == "completed"
     assert "Observed confirmation." in json.loads(rows[0]["mail_action_result_json"])["result_text"]
+
+
+def test_a_profile_that_will_not_open_records_why_not_just_that_it_did_not() -> None:
+    class _Manager:
+        def start(self, **_kwargs: object) -> object:
+            raise OSError(
+                "launch failed for https://secret.example.com/x?token=abc123"
+            )
+
+        def close_action(self, _identity: str) -> None:
+            return None
+
+    result = run_unsubscribe_in_dedicated_profile(
+        _effect(), ENTRY, profile=object(), session_manager=_Manager()
+    )
+
+    assert result.outcome is UnsubscribeOutcome.FAILED_BROWSER
+    assert result.error_code == "email_unsubscribe_browser_session_unavailable"
+    # The code alone left Attempt 19332 undiagnosable: the cause was dropped.
+    assert "OSError" in result.error_detail
+    assert "secret.example.com" not in result.error_detail
+    assert "abc123" not in result.error_detail
