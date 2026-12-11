@@ -5,7 +5,7 @@ const channel = createConnection({path: sessionConfig.socketPath});
 const frames = createInterface({input: channel, crlfDelay: Infinity});
 
 const {openOwnedTab} = await import(sessionConfig.tabModule);
-const sdk = {listTaskSpaces, claimTaskSpace, taskSpace};
+const sdk = {taskSpace};
 let owned;
 let keepPage = false;
 let page;

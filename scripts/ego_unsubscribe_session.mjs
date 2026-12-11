@@ -15,7 +15,7 @@ let owned;
 let guard;
 async function execute(request) {
   if (request.op === "open" && !owned) {
-    owned = await openOwnedTab({listTaskSpaces, claimTaskSpace});
+    owned = await openOwnedTab({taskSpace});
     guard = await installEgoUnsubscribeGuard(owned.page, request.entry);
     return;
   }

@@ -169,7 +169,7 @@ OKR 评审的实时数据读取由业务 Skill 选择当前可用的 provider �
 `availability.status=goals_not_established` 收据；它是一种可用实现而非应用层命令契约。
 Codex 路线将服务进程配置的该命令传给 `agent_cli` 子进程，避免子进程因环境筛选回读旧 `.env` 入口。
 
-周报的实时 OKR 读取由 `CEO_OKR_LIVE_SOURCE_COMMAND` 选择。Ego Lite 来源在操作者已打开的窗口中临时打开叮当 OKR 并复用登录态，校验指定组织、应用和套件，并按请求成员及季度读取提供方原生结果。读取和评分遇到钉钉登录时尝试一次当前账号的一键登录，仍需人工完成时保留认证标签。周期、目标、评论和进展明细经完整性校验后交给现有周报分析入口。提供方来源不受 Agent 运行路由影响。
+周报的实时 OKR 读取由 `CEO_OKR_LIVE_SOURCE_COMMAND` 选择。Ego Lite 来源在本次运行新开的 Ego Lite 空间中打开叮当 OKR 并复用浏览器登录态，校验指定组织、应用和套件，并按请求成员及季度读取提供方原生结果。读取和评分遇到钉钉登录时尝试一次当前账号的一键登录，仍需人工完成时保留认证标签。周期、目标、评论和进展明细经完整性校验后交给现有周报分析入口。提供方来源不受 Agent 运行路由影响。
 
 即时叮当 OKR 评分与定时周报分析是两种任务。绑定 `dingtang-okr-review` 的 Consumer 可用
 `read_okr_member` 和 `read_dingtang_okr_score_detail` 取得实时目标、当前评分批次、
@@ -312,7 +312,7 @@ scheduled trigger、scheduled execution、普通 reply、meeting、work summary�
 
 启动时以稳定 migration key 幂等创建默认任务，清单以 `app/agent_cron/seeds.py::seed_scheduled_tasks`
 为准（当前 14 项）。
-听记权限命令在已打开的 Ego Lite 工作区中使用原生钉钉登录，只创建和关闭本次运行的标签。现有会话失效时记录真实认证失败，由操作者在原有 Ego Lite 应用中恢复登录。组织选择和控制台跳转各限 10 秒，后续运行读回实际状态后才确认恢复。
+听记权限命令在本次运行新开的 Ego Lite 空间中使用原生钉钉登录，结束即关闭该空间。现有会话失效时记录真实认证失败，由操作者在原有 Ego Lite 应用中恢复登录。组织选择和控制台跳转各限 10 秒，后续运行读回实际状态后才确认恢复。
 `scan-meetings-once` 服务命令只发现符合条件的已结束会议，并报告新建的会议任务数。
 默认定义保留服务命令与普通 Agent 两种执行形式；以稳定 migration key 原地升级默认配置，
 保留名称、Cron、时区和用户修改。已删除的旧任务不动，服务命令通过 Console API 不可修改。新安装创建的全部
@@ -703,7 +703,7 @@ durable 状态读取 ActionPlan 已授权的 entry，一次调用完成整件事
 兼容调用语义仍称为 `unsubscribe_email(task_id)`，但它由 worker 直接执行；没有 proposal 要抄写、没有
 acceptance 要绑定、没有 Audit turn，也没有 continuation 要续。
 
-Ego Lite 是服务的默认浏览器（Derek 2026-12-10）：直接 Email 退订的页面执行在操作者已打开的 Ego Lite 窗口中进行。每次执行只创建并关闭自己的标签，复用原 ActionPlan、页面判读、结果持久化与幂等逻辑。原邮箱读取和分类不需要浏览器。浏览器以已授权入口为源，限制跨源请求、弹窗、下载和 Service Worker；正常表单仍由浏览器原生控件提交。Ego Lite 会话无法建立或送达状态未知时，沿用原故障和核对路径。
+Ego Lite 是服务的默认浏览器（Derek 2026-12-10）：直接 Email 退订的页面执行在为本次运行新开的 Ego Lite 空间中进行，结束即关闭该空间，不占用操作者的窗口。复用原 ActionPlan、页面判读、结果持久化与幂等逻辑。原邮箱读取和分类不需要浏览器。浏览器以已授权入口为源，限制跨源请求、弹窗、下载和 Service Worker；正常表单仍由浏览器原生控件提交。Ego Lite 会话无法建立或送达状态未知时，沿用原故障和核对路径。
 
 幂等性使用动作级 receipt：`email_unsubscribe_receipts` 里每个动作身份一条。除下述既有可重新判读的跳过结果外，已有终态 receipt 时只返回其业务结果与引用，不再读取页面，不会重复退订；本次 Attempt 明确记录 `reused_receipt=true`，不复制原页面和原时间作为新观察。首次外部调用前会持久化执行标记。只有执行返回明确的瞬时浏览器错误码时，标记才转成带错误码和
 重试次数的 retryable 状态；任务按现有指数退避及四次预算恢复同一 ActionPlan、entry 和输入摘要。任务层失败计数达到 3 时仍调度第 4 次调用，第 4 次失败后才终止。
@@ -1527,7 +1527,7 @@ Audit 对已配置 AI Services 的 OCR/转写调用，不因来源字节交给�
 
 OA 表单附件的临时文件路径由下载材料层直接返回；表格抽取结果本身可以没有 `path`，角色读取器仍以该真实临时文件缓存来源并返回表格内容、原审批实例/文件 ID 和原字节 SHA-256。此路径修复不改变 OA 下载权限、钉盘拒绝结果或审核动作。
 
-钉盘里以“仅可查看”（READER）共享的文件可以由有权限的钉钉账号在原生预览页打开。两角色通过 `preview_dingtalk_drive_file(node_id, page_number)` 在已打开的 Ego Lite 工作区中使用本次运行的标签，逐页截取最多 30 页。首次返回标题和 `ocr_page_numbers`，随后按页返回适合交给 `ai_services.ocr_document` 的 JPEG。需要登录时在原 Ego Lite 应用中打开钉盘。
+钉盘里以“仅可查看”（READER）共享的文件可以由有权限的钉钉账号在原生预览页打开。两角色通过 `preview_dingtalk_drive_file(node_id, page_number)` 在本次运行新开的 Ego Lite 空间中逐页截取最多 30 页。首次返回标题和 `ocr_page_numbers`，随后按页返回适合交给 `ai_services.ocr_document` 的 JPEG。需要登录时在原 Ego Lite 应用中打开钉盘。
 
 部分 OA 表单图片字段直接保存 DingTalk static media URL，而不是附件 file ID。两角色可用 `read_dingtalk_oa_form_image` 读取；工具先从该流程的实时表单值确认 URL 完全匹配，再使用评论图片相同的域名、重定向、大小、OCR 和临时文件限制。跨流程 URL 在请求网络前被拒绝。
 
