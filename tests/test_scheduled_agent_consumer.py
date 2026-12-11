@@ -28,7 +28,10 @@ from app.agent_cron.models import ScheduledTaskSkillRef
 from app.agent_cron.options import ScheduledRuntimeTemporarilyUnavailable
 from app.agent_orchestrator import AgentOrchestrator, MAX_CONSECUTIVE_FAILED_TURNS
 from app.agent_result import AgentError
-from app.agent_runtime_config import load_runtime_config
+from app.agent_runtime_production import (
+    RuntimeCapabilityRegistry,
+    build_production_agent_runtime,
+)
 from app.agent_runtime_contracts import CredentialMode, RuntimeKind, RuntimeRoute
 from app.agent_runtime_contracts import LOCAL_SERVICE_RUNTIME_CAPABILITIES
 from app.agent_turn_runner import AgentTurnRunResult
@@ -499,14 +502,13 @@ def test_scheduled_orchestrator_pins_parent_execution_mode_for_both_roles(
     monkeypatch.setenv("CEO_NOT_SEND_MESSAGE", ambient)
     store, run, options = fixture(tmp_path)
     built = ScheduledAgentContextBuilder(options).build(run, reply_task_id=7)
-    runtime_config = load_runtime_config(
-        {"CEO_AGENT_RUNTIME_ROUTES": "codex_oauth"}
-    )
+    monkeypatch.setenv("CEO_AGENT_RUNTIME_ROUTES", "codex_oauth")
+    runtime = build_production_agent_runtime(store=store, workspace=tmp_path)
 
     orchestrator = build_scheduled_orchestrator(
         store=store,
         built=built,
-        runtime_config=runtime_config,
+        runtime=runtime,
         dry_run=dry_run,
     )
 
@@ -542,19 +544,18 @@ def test_legacy_scheduled_execution_protocol_remains_explicit_custom(tmp_path):
     assert restored.context.skill_protocol_source == "explicit_custom"
 
 
-def test_scheduled_orchestrator_starts_on_the_saved_route_and_keeps_the_fallback(tmp_path):
+def test_scheduled_orchestrator_starts_on_the_saved_route_and_keeps_the_fallback(tmp_path, monkeypatch):
     store, run, options = fixture(tmp_path)
     built = ScheduledAgentContextBuilder(options).build(run, reply_task_id=7)
-    runtime_config = load_runtime_config(
-        {"CEO_AGENT_RUNTIME_ROUTES": "claude_oauth,codex_oauth"}
-    )
+    monkeypatch.setenv("CEO_AGENT_RUNTIME_ROUTES", "claude_oauth,codex_oauth")
+    runtime = build_production_agent_runtime(store=store, workspace=tmp_path)
     built = replace(
         built,
-        route=next(route for route in runtime_config.routes if route.name == "codex_oauth"),
+        route=next(route for route in runtime.config.routes if route.name == "codex_oauth"),
     )
 
     orchestrator = build_scheduled_orchestrator(
-        store=store, built=built, runtime_config=runtime_config
+        store=store, built=built, runtime=runtime
     )
 
     for role in (orchestrator.consumer, orchestrator.audit):
@@ -565,15 +566,14 @@ def test_scheduled_orchestrator_starts_on_the_saved_route_and_keeps_the_fallback
         ]
 
 
-def test_scheduled_audit_is_read_only_and_system_executor_owns_actions(tmp_path):
+def test_scheduled_audit_is_read_only_and_system_executor_owns_actions(tmp_path, monkeypatch):
     from app.system_executor import SystemExecutor
 
     store, run, options = fixture(tmp_path)
     built = ScheduledAgentContextBuilder(options).build(run, reply_task_id=7)
-    orchestrator = build_scheduled_orchestrator(
-        store=store, built=built,
-        runtime_config=load_runtime_config({"CEO_AGENT_RUNTIME_ROUTES": "codex_oauth"}),
-    )
+    monkeypatch.setenv("CEO_AGENT_RUNTIME_ROUTES", "codex_oauth")
+    runtime = build_production_agent_runtime(store=store, workspace=tmp_path)
+    orchestrator = build_scheduled_orchestrator(store=store, built=built, runtime=runtime)
 
     assert isinstance(orchestrator.system_executor, SystemExecutor)
     assert not hasattr(orchestrator.audit, "domain_continuation")
@@ -1712,41 +1712,31 @@ def test_scheduled_context_lists_current_task_artifacts_without_their_contents(
     assert "do not expose" not in json.dumps(context)
 
 
-def test_scheduled_roles_fall_back_on_the_service_route_health(tmp_path):
-    from types import SimpleNamespace
-
+def test_scheduled_roles_fall_back_on_the_service_route_health(tmp_path, monkeypatch):
     from app.agent_runtime_contracts import RuntimeCapabilitySnapshot
-    from app.agent_runtime_router import AgentRuntimeRouter
 
     store, run, options = fixture(tmp_path)
     built = ScheduledAgentContextBuilder(options).build(run, reply_task_id=7)
-    runtime_config = load_runtime_config(
-        {"CEO_AGENT_RUNTIME_ROUTES": "claude_oauth,codex_oauth"}
+    monkeypatch.setenv("CEO_AGENT_RUNTIME_ROUTES", "claude_oauth,codex_oauth")
+    registry = RuntimeCapabilityRegistry()
+    runtime = build_production_agent_runtime(
+        store=store, workspace=tmp_path, capability_registry=registry,
     )
     built = replace(
         built,
-        route=next(route for route in runtime_config.routes if route.name == "codex_oauth"),
+        route=next(route for route in runtime.config.routes if route.name == "codex_oauth"),
     )
+    orchestrator = build_scheduled_orchestrator(store=store, built=built, runtime=runtime)
     now = datetime.now(UTC)
     health = {"claude_oauth": RuntimeCapabilitySnapshot(
         route_name="claude_oauth", healthy=True,
         capabilities=frozenset({"structured_output", "local_schema_validation"}),
         checked_at=now.isoformat(), expires_at=(now + timedelta(hours=1)).isoformat(),
     )}
-    service = SimpleNamespace(router=AgentRuntimeRouter(
-        routes=runtime_config.routes, store=store, snapshots=health,
-    ))
-
-    orchestrator = build_scheduled_orchestrator(
-        store=store, built=built, runtime_config=runtime_config, runtime=service,
-    )
+    registry.refresh(health)
 
     for role in (orchestrator.consumer, orchestrator.audit):
         router = role.runtime_router
-        assert router._snapshots is health
-        assert [route.name for route in router._routes] == ["codex_oauth", "claude_oauth"]
-        # codex_oauth failed this turn: the next route is the healthy one,
-        # not "no eligible route" from an empty, never-refreshed registry.
         decision = router.first_route_decision(
             required_capabilities=frozenset(), excluded_routes=frozenset({"codex_oauth"}),
         )

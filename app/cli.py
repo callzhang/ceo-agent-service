@@ -1229,10 +1229,7 @@ def run_agent_cron_dispatcher_loop(
     execution_consumer = ScheduledAgentConsumer(
         store=store, option_service=options,
         orchestrator_factory=lambda built: build_scheduled_orchestrator(
-            store=store, built=built, runtime_config=runtime.config,
-            dry_run=settings.dry_run,
-            refresh_runtime_capabilities=runtime.refresh_runtime_capabilities,
-            runtime=runtime,
+            store=store, built=built, runtime=runtime, dry_run=settings.dry_run,
         ),
     )
     def consume_reply(envelope, guard) -> None:

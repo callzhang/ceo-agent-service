@@ -1156,7 +1156,7 @@ Agent 执行使用 trigger 快照中的精确 managed Skill revision。该 revis
 事务中创建或复用唯一 `reply_tasks.channel=scheduled` 输入、保存 execution link，并把 trigger
 标记 `dispatched`；`scheduled_execution` adapter 再领取该未结算 execution source，按派发时冻结的
 prompt、Skill protocol、首选 route、model、thinking 和 workdir 启动 Agent；首选线路失败时按统一
-fallback 换到其余配置线路（Derek 2026-09-24，此前定时任务固定单线路、从不 fallback）。定时任务的两个角色与消息任务共用服务进程的线路健康记录（`AgentRuntimeRouter.with_routes` 只换顺序）；2026-12-10 之前它们各自持有一份空记录，首选 codex 一失败就找不到下一条线路，回退实际从未生效。managed Skill
+fallback 换到其余配置线路（Derek 2026-09-24，此前定时任务固定单线路、从不 fallback）。定时任务从同一个服务运行时取得线路配置、健康记录和刷新入口。Consumer 与 Audit 共用按任务首选线路排序的路由器，探针刷新后两者立即看到新的健康记录。managed Skill
 使用精确 revision。已派发的 execution 在预检发现全部候选线路因探针过期或其他暂时性 provider 状态不可用时，
 用 `scheduled_task_runtime_unavailable` 记录原因，并在同一执行代按现有任务尝试上限退避。线路恢复后从已有运行和动作回执继续；
 耗尽时保存失败 Attempt 和路由原因，按常规失败路径通知。配置性线路不可用、Skill revision 或工作目录已不可用时，

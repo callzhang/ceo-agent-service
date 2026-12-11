@@ -56,6 +56,8 @@ reverts committed work they did not author.
 
 ## Current claims
 
+| codex-scheduled-runtime-dependency-20261210 | app/agent_cron/consumer.py scheduled factory; app/cli.py factory call; tests/test_scheduled_agent_consumer.py; matching runtime paragraph | Require the already shared service routing dependency and remove the empty-route constructor path. | 2026-12-10 |
+
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
 
