@@ -58,7 +58,6 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-ceo-lean-external-code | app/external_failures.py, tests/test_external_failures.py and scoped runtime docs | Make the persisted external failure registry use exact code boundaries for single-record and SQL reads. | 2026-12-11 |
 
 
 

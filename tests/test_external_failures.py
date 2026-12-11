@@ -77,3 +77,27 @@ def test_terminal_provider_read_failure_is_classified_as_external(error):
     assert db.execute(
         f"select {external_task_error_sql()} from reply_tasks"
     ).fetchone()[0]
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (None, False),
+        ("", False),
+        ("email_provider_transient", True),
+        ("email_provider_transient:ConnectionResetError", True),
+        ("\t email_provider_transient:ConnectionResetError \n", True),
+        ("email_provider_transient_internal_bug", False),
+        ("emailXproviderXtransient:ConnectionResetError", False),
+        ("EMAIL_PROVIDER_TRANSIENT:ConnectionResetError", False),
+        ("failed_browser: category=operation_timeout;operation=open_entry", True),
+        ("failed_browser: category=operation_timeout_extra", False),
+        ("unsubscribe_operation_rejected:TimeoutError;operation=open_entry", True),
+    ],
+)
+def test_external_failure_code_has_exact_boundaries_in_python_and_sql(error, expected):
+    assert is_external_task_error(error) is expected
+    with sqlite3.connect(":memory:") as db:
+        db.execute("create table reply_tasks (error text)")
+        db.execute("insert into reply_tasks values (?)", (error,))
+        assert db.execute(f"select {external_task_error_sql()} from reply_tasks").fetchone()[0] == int(expected)

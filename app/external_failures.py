@@ -26,82 +26,41 @@ EXTERNAL_UNSUBSCRIBE_CATEGORIES = (
     UnsubscribeBrowserFailure.CONTROL_UNAVAILABLE,
 )
 
-# Exact task error texts of an unsubscribe that failed for an external reason.
-EXTERNAL_TASK_ERRORS = (
+# Each persisted code can stand alone. Additional detail must follow the
+# delimiter used by its writer. Historical browser records use the same enum.
+_EXTERNAL_ERROR_FORMS = (
     *(
-        f"email_unsubscribe_browser_failed: category={category.value}"
-        for category in EXTERNAL_UNSUBSCRIBE_CATEGORIES
-    ),
-    "email_unsubscribe_browser_timeout",
-    "unsubscribe_operation_rejected:TimeoutError",
-)
-
-
-def is_external_task_error(error: str) -> bool:
-    """Return whether a persisted task error has a known external cause.
-
-    The ``failed_browser`` form predates the current
-    ``email_unsubscribe_browser_failed`` code but still appears on historical
-    Attempts. Keep it aligned with the fixed external-category allowlist.
-    """
-    value = str(error or "").strip()
-    if value in EXTERNAL_TASK_ERRORS:
-        return True
-    if any(value.startswith(prefix) for prefix in EXTERNAL_TASK_ERROR_PREFIXES):
-        return True
-    category_prefixes = (
-        f"{code}: category={category.value}"
+        (f"{code}: category={category.value}", ";")
         for code in ("email_unsubscribe_browser_failed", "failed_browser")
         for category in EXTERNAL_UNSUBSCRIBE_CATEGORIES
-    )
-    if any(
-        value == prefix or value.startswith(prefix + ";")
-        for prefix in category_prefixes
-    ):
-        return True
-    operation_marker = ";operation="
-    if operation_marker in value:
-        base, _, _operation = value.partition(operation_marker)
-        if base in EXTERNAL_TASK_ERRORS:
-            return True
-    return False
-
-
-# Error texts that start with one of these: the Dingteam OKR session expired or
-# needs a login. Only a person can log in again, and a rerun reads the same
-# expired session (Derek 2026-09-25).
-EXTERNAL_TASK_ERROR_PREFIXES = (
-    "email_provider_transient",
-    "email_unsubscribe_external_dependency_unavailable",
-    "okr_headless_session_expired",
-    "okr_authorization_required",
+    ),
+    ("email_unsubscribe_browser_timeout", ";operation="),
+    ("unsubscribe_operation_rejected:TimeoutError", ";operation="),
+    ("email_provider_transient", ":"),
+    ("email_unsubscribe_external_dependency_unavailable", ":"),
+    ("okr_headless_session_expired", ":"),
+    ("okr_authorization_required", ":"),
 )
+_ERROR_WHITESPACE = " \t\n\r\v\f"
+
+
+def is_external_task_error(error: str | None) -> bool:
+    """Return whether the persisted error names a registered external failure."""
+    value = (error or "").strip(_ERROR_WHITESPACE)
+    return any(value == code or value.startswith(code + delimiter)
+               for code, delimiter in _EXTERNAL_ERROR_FORMS)
 
 
 def external_task_error_sql(column: str = "reply_tasks.error") -> str:
-    """SQL condition true when ``column`` holds an external-cause error text."""
-    quoted = ", ".join("'" + error.replace("'", "''") + "'" for error in EXTERNAL_TASK_ERRORS)
-    operation_context = (
-        f"(instr({column}, ';operation=') > 0 and "
-        f"substr({column}, 1, instr({column}, ';operation=') - 1) in ({quoted}))"
+    """Compile the same exact codes and delimiters for an SQL projection."""
+    value = f"trim(coalesce({column}, ''), char(9,10,11,12,13,32))"
+
+    def literal(text: str) -> str:
+        return "'" + text.replace("'", "''") + "'"
+
+    exact = ", ".join(literal(code) for code, _ in _EXTERNAL_ERROR_FORMS)
+    detailed = " or ".join(
+        f"instr({value}, {literal(code + delimiter)}) = 1"
+        for code, delimiter in _EXTERNAL_ERROR_FORMS
     )
-    prefixes = " or ".join(
-        f"{column} like '{prefix.replace(chr(39), chr(39) * 2)}%'"
-        for prefix in EXTERNAL_TASK_ERROR_PREFIXES
-    )
-    category_texts = " or ".join(
-        (
-            f"(substr({column}, 1, {len(prefix)}) = '{prefix}' and "
-            f"(length({column}) = {len(prefix)} or "
-            f"substr({column}, {len(prefix) + 1}, 1) = ';'))"
-        )
-        for prefix in (
-            f"{code}: category={category.value}"
-            for code in ("email_unsubscribe_browser_failed", "failed_browser")
-            for category in EXTERNAL_UNSUBSCRIBE_CATEGORIES
-        )
-    )
-    return (
-        f"({column} in ({quoted}) or {operation_context} or {prefixes} "
-        f"or {category_texts})"
-    )
+    return f"({value} in ({exact}) or {detailed})"
