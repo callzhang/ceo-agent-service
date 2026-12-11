@@ -180,6 +180,7 @@ class ScheduledTaskTriggerConsumer:
                     SERVICE_COMMAND_FAILED,
                     f"Scheduled task {run.snapshot.task_id} ({run.snapshot.name}) "
                     f"command {command} failed for event {run.event_id}: {exc}",
+                    exception=exc,
                 )
             guard.finish_source(failed_at, status="failed", reason=reason)
             if report_failure:

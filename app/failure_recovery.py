@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
 
 from app.agent_runtime_contracts import RuntimeFailureClass
 from app.codex_failure import CODEX_LOGIN_REQUIRED, CODEX_PROVIDER_AUTH_FAILED
@@ -30,6 +31,39 @@ class RecoveryDecision:
     category: FailureCategory
     action: RecoveryAction
     reason: str
+
+
+@dataclass(frozen=True)
+class SoftwareDefectEvidence:
+    module: str
+    function: str
+    line: int
+    exception_type: str
+
+
+_SERVICE_SOURCE = Path(__file__).resolve().parent
+
+
+def software_defect_evidence(exc: Exception | None) -> SoftwareDefectEvidence | None:
+    """Recognize an undefined name or local in service-owned Python source."""
+    if exc is None or type(exc) not in {NameError, UnboundLocalError}:
+        return None
+    if type(exc) is NameError and not exc.name:
+        return None
+    failure = exc.__traceback__
+    if failure is None:
+        return None
+    while failure.tb_next is not None:
+        failure = failure.tb_next
+    frame = failure.tb_frame
+    module = frame.f_globals.get("__name__", "")
+    if not isinstance(module, str) or not module.startswith("app."):
+        return None
+    if not Path(frame.f_code.co_filename).resolve().is_relative_to(_SERVICE_SOURCE):
+        return None
+    return SoftwareDefectEvidence(
+        module, frame.f_code.co_name, failure.tb_lineno, type(exc).__name__,
+    )
 
 
 def source_read_recovery(
