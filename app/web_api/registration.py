@@ -53,6 +53,7 @@ from app.skill_discovery import SkillDiscoveryService
 from app.skill_installation import SkillInstallationService
 from app.web_api.email import register_email_routes
 from app.web_api.history_tasks import annotate_task_identity, register_history_task_routes
+from app.web_api.recovery import register_reply_attempt_recovery_routes
 from app.web_api.scheduled_tasks import register_scheduled_task_routes
 from app.agent_cron.options import ScheduledTaskOptionService
 from app import history_types
@@ -846,6 +847,7 @@ def register_console_routes(
         })
 
     register_history_task_routes(app, store_factory, dws_factory=dws_factory)
+    register_reply_attempt_recovery_routes(app, store_factory, dws_factory=dws_factory)
 
     @app.get("/api/console/history/{attempt_id}")
     def console_history_detail(attempt_id: int):

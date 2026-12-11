@@ -21,6 +21,7 @@ from app.agent_reported_error import (
 )
 from app.store import AgentRole, AutoReplyStore, ReplyTask
 from app.web_api.common import json_safe, normalize_display_value, snapshot_at
+from app.web_api.recovery import recovery_error
 from app.wechat.reply_drafts import reply_drafts_for_tasks
 
 _CHUNK = 500
@@ -296,15 +297,6 @@ def _reply_task_recovery_state(
     }
 
 
-def _recovery_error(
-    code: str, message: str, *, status: int = 409, current: dict[str, Any] | None = None,
-) -> JSONResponse:
-    return JSONResponse(
-        {"ok": False, "code": code, "message": message, "details": {"current": current} if current else {}},
-        status_code=status,
-    )
-
-
 def register_history_task_routes(app: FastAPI, store_factory: Any, *, dws_factory: Any = None) -> None:
     @app.get("/api/console/history/tasks/{task_id}")
     def console_history_task(task_id: int):
@@ -321,7 +313,7 @@ def register_history_task_routes(app: FastAPI, store_factory: Any, *, dws_factor
         store = store_factory()
         task = store.get_reply_task(task_id)
         if task is None:
-            return _recovery_error("not_found", "任务不存在。", status=404)
+            return recovery_error("not_found", "任务不存在。", status=404)
         return {
             "item": _reply_task_recovery_state(task, _reply_task_recovery_choice(store, task)),
             "meta": {"snapshot_at": snapshot_at()},
@@ -332,19 +324,19 @@ def register_history_task_routes(app: FastAPI, store_factory: Any, *, dws_factor
         store = store_factory()
         task = store.get_reply_task(task_id)
         if task is None:
-            return _recovery_error("not_found", "任务不存在。", status=404)
+            return recovery_error("not_found", "任务不存在。", status=404)
         choice = _reply_task_recovery_choice(store, task)
         current = _reply_task_recovery_state(task, choice)
         if binding.execution_generation != task.execution_generation or binding.run_id != choice.run_id:
-            return _recovery_error("recovery_changed", "任务进度已变化。", current=current)
+            return recovery_error("recovery_changed", "任务进度已变化。", current=current)
         try:
             retried = _retry_current_reply_input(store, task, choice)
         except ValueError:
             task = store.get_reply_task(task_id)
             if task is None:
-                return _recovery_error("not_found", "任务不存在。", status=404)
+                return recovery_error("not_found", "任务不存在。", status=404)
             current = _reply_task_recovery_state(task, _reply_task_recovery_choice(store, task))
-            return _recovery_error("recovery_changed", "任务进度已变化。", current=current)
+            return recovery_error("recovery_changed", "任务进度已变化。", current=current)
         return {
             "ok": True,
             "message": "已使用当前输入重新提交。",
@@ -435,7 +427,7 @@ def register_history_task_routes(app: FastAPI, store_factory: Any, *, dws_factor
             }
         choice = _reply_task_retry(store, task)
         if choice.run_id is None:
-            return _recovery_error(choice.error_code, choice.reason)
+            return recovery_error(choice.error_code, choice.reason)
         try:
             retried = _retry_current_reply_input(store, task, choice)
         except ValueError as exc:
