@@ -3398,7 +3398,7 @@ def test_ready_delivery_source_failure_uses_counted_retry(tmp_path):
     assert runner.calls == 0
 
 
-def test_ready_delivery_retries_provider_outage_after_attempt_limit(tmp_path):
+def test_provider_outage_keeps_unknown_delivery_on_original_reviewed_plan(tmp_path):
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     dws = ConsumerDws()
     job_id = seed_consumer_job(store, dws)
@@ -3411,7 +3411,10 @@ def test_ready_delivery_retries_provider_outage_after_attempt_limit(tmp_path):
     )
     _set_meeting_job_fields(store, job_id, attempts=3)
 
+    attempts = []
+
     def unavailable_send(conversation_id, text, **kwargs):
+        attempts.append(conversation_id)
         raise DwsError("THREADPOOL_BUSY", retryable_external_dependency=True)
 
     dws.send_message = unavailable_send
@@ -3420,10 +3423,19 @@ def test_ready_delivery_retries_provider_outage_after_attempt_limit(tmp_path):
     ) == {job_id}
 
     job = store.get_meeting_alignment_job(job_id)
-    assert job.status == "retry"
+    assert job.status == "ready_to_send"
     assert "THREADPOOL_BUSY" in job.error
     assert job.available_at == "2026-07-14T10:14:00+08:00"
     assert job.send_result_json == "{}"
+
+
+    assert deliver_ready_meeting_alignment_jobs(
+        store, dws, now=NOW + timedelta(minutes=4), limit=1,
+    ) == {job_id}
+    result = store.get_meeting_alignment_job(job_id)
+    assert result.status == "failed"
+    assert result.decision_json == job.decision_json
+    assert len(attempts) == 1
 
 
 def test_requeue_failed_meeting_delivery_preserves_review_and_key(tmp_path):

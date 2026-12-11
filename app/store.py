@@ -1839,6 +1839,7 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             )
             if target is None:
                 insert_state(db, 'service_state', {'key': state_key, 'value': target_json})
+                shared_action_lifecycle.record_meeting_delivery_prepared(db, delivery_key=key)
             return message
 
     def resolve_meeting_alignment_delivery_key(
@@ -1990,6 +1991,46 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                 db, channel=channel, delivery_key=delivery_key, operation=operation,
             )
             return cursor.rowcount == 1
+
+    def claim_meeting_message_dispatch(self, delivery_key: str) -> int | None:
+        with self._immediate_write_transaction() as db:
+            if db.execute(
+                "select 1 from actions a join action_receipts r on r.action_id=a.id "
+                "where a.record_type='action' and a.action_delivery_channel='dingtalk' "
+                "and a.action_delivery_key=? and r.operation='prepare_meeting_delivery' "
+                "and r.target=a.action_delivery_key",
+                (delivery_key,),
+            ).fetchone() is None:
+                return None
+            claim = shared_action_lifecycle.claim_outbound_action(
+                db, channel="dingtalk", delivery_key=delivery_key, operation="send_message",
+                resume_preflight_rejection=True,
+            )
+            return claim.lastrowid if claim.rowcount == 1 else None
+
+    def record_meeting_message_preflight_rejection(
+        self, delivery_key: str, dispatch_id: int, *, error: str,
+    ) -> bool:
+        with self._immediate_write_transaction() as db:
+            return shared_action_lifecycle.record_outbound_preflight_rejection(
+                db, channel="dingtalk", delivery_key=delivery_key, operation="send_message",
+                dispatch_id=dispatch_id, error=error,
+            )
+
+    def get_prepared_dispatch_time(
+        self, channel: str, delivery_key: str, *, operation: str,
+    ) -> datetime | None:
+        """Read the dispatch fence, or the prepare time for readback of legacy actions."""
+        with self._connect() as db:
+            row = db.execute(
+                "select coalesce((select r.dispatched_at from action_receipts r "
+                "where r.action_id=a.id and r.operation=? and r.dispatched_at is not null "
+                "order by r.id desc limit 1),a.action_prepared_at) as first_possible_at "
+                "from actions a where a.record_type='action' and a.action_delivery_channel=? "
+                "and a.action_delivery_key=?",
+                (operation, channel, delivery_key),
+            ).fetchone()
+        return self._parse_stored_timestamp(row["first_possible_at"]) if row else None
 
     def get_outbound_postfix_receipt(
         self,

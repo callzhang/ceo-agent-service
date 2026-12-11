@@ -85,7 +85,7 @@ from app.notification import (
     send_macos_notification,
 )
 from app.store import AutoReplyStore
-from app.service_message_sender import ServiceMessageSender
+from app.service_message_sender import MeetingSendAwaitingProof, ServiceMessageSender
 from app.skill_features import FeatureRegistry
 from app.worker import (
     REPLY_TASK_RETRY_MAX_DELAY_SECONDS,
@@ -2026,6 +2026,14 @@ def _deliver_meeting_job(
             delivery_key=store.get_meeting_delivery_key(job.id),
         )
     except MeetingDeliveryRetry as exc:
+        if isinstance(exc.__cause__, MeetingSendAwaitingProof):
+            exhausted = job.attempts >= max_attempts
+            delay = timedelta(seconds=retry_delay_seconds(retry_delay.total_seconds(), max(job.attempts - 1, 0)))
+            store.schedule_ready_to_send_meeting_alignment_retry(
+                job.id, available_at="" if exhausted else (now + delay).isoformat(),
+                error=_error_json("meeting_delivery_readback_pending", str(exc)), exhausted=exhausted,
+            )
+            return
         values: dict[str, object] = {}
         if exc.result is not None:
             values["send_result_json"] = exc.result.model_dump_json()

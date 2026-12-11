@@ -21,7 +21,7 @@ from app.meeting_alignment_models import (
     meeting_ordinary_followup_recipient,
     meeting_source_direct_recipient,
 )
-from app.service_message_sender import ServiceMessageSender
+from app.service_message_sender import MeetingSendAwaitingProof, ServiceMessageSender
 
 
 class MeetingDeliveryError(RuntimeError):
@@ -421,7 +421,7 @@ def deliver_meeting_alignment(
                 **direct_target,
                 title=message_title,
             ).provider_result
-    except (DwsError, subprocess.TimeoutExpired, TimeoutError) as exc:
+    except (MeetingSendAwaitingProof, DwsError, subprocess.TimeoutExpired, TimeoutError) as exc:
         raise MeetingDeliveryRetry(f"meeting send failed: {exc}") from exc
     if send_result.get("success") is False:
         raise MeetingDeliveryError("provider rejected primary meeting message")
@@ -524,7 +524,7 @@ def _deliver_direct_messages(
                 user_id=recipient.user_id.strip(),
                 title=f"会议跟进｜{decision.message_title}",
             ).provider_result
-        except (DwsError, subprocess.TimeoutExpired, TimeoutError) as exc:
+        except (MeetingSendAwaitingProof, DwsError, subprocess.TimeoutExpired, TimeoutError) as exc:
             raise MeetingDeliveryRetry(f"{kind} meeting message send failed") from exc
         if send_result.get("success") is False:
             raise MeetingDeliveryError(f"provider rejected {kind} meeting message")

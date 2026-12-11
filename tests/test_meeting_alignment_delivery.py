@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from hashlib import sha256
 import json
 
@@ -23,6 +24,7 @@ class _MemoryPostfixStore:
         self.messages = {}
         self.receipts = {}
         self.targets = {}
+        self.dispatch_times = {}
 
     def prepare_meeting_alignment_message(self, *, delivery_key, target_kind, target_id, body, original_text, **kwargs):
         key = ("dingtalk", delivery_key)
@@ -68,6 +70,16 @@ class _MemoryPostfixStore:
 
     def get_outbound_postfix(self, channel, delivery_key):
         return self.messages.get((channel, delivery_key))
+
+    def claim_meeting_message_dispatch(self, delivery_key):
+        if delivery_key in self.dispatch_times:
+            return None
+        self.dispatch_times[delivery_key] = datetime.now(UTC)
+        return len(self.dispatch_times)
+
+    def get_prepared_dispatch_time(self, channel, delivery_key, *, operation):
+        assert channel == "dingtalk" and operation == "send_message"
+        return self.dispatch_times.get(delivery_key)
 
     def get_outbound_postfix_receipt(self, channel, delivery_key):
         return self.receipts.get((channel, delivery_key))
@@ -696,7 +708,9 @@ def test_private_retry_reuses_successful_group_delivery(tmp_path):
             )
             if conversation_id is None and self.private_failures == 0:
                 self.private_failures += 1
-                raise DwsError("temporary private delivery failure")
+                error = DwsError("temporary private delivery preflight failure")
+                error.pre_action_failure = True
+                raise error
             return self.send_result
 
     dws = PrivateFailsOnceDws()
@@ -1600,7 +1614,9 @@ def test_multiple_sensitive_messages_send_and_resume_by_exact_recipient(tmp_path
         def send_message(self, conversation_id, text, **kwargs):
             if kwargs.get("user_id") == "u-b" and self.blocked:
                 self.blocked = False
-                raise DwsError("provider unavailable before send")
+                error = DwsError("provider rejected the dry-run before send")
+                error.pre_action_failure = True
+                raise error
             return super().send_message(conversation_id, text, **kwargs)
 
     decision = _multi_private_decision()
@@ -1643,12 +1659,21 @@ def _ordinary_followup(name, user_id):
 def test_ordinary_followups_deliver_separately_and_resume_by_exact_recipient(tmp_path):
     class FailOnceDws(FakeDws):
         blocked = True
+        readback_ready = False
 
         def send_message(self, conversation_id, text, **kwargs):
             if kwargs.get("user_id") == "u-b" and "Ordinary task" in text and self.blocked:
                 self.blocked = False
-                raise DwsError("provider unavailable before send")
+                super().send_message(conversation_id, text, **kwargs)
+                raise TimeoutError("response lost after the provider accepted the message")
             return super().send_message(conversation_id, text, **kwargs)
+
+        def reconcile_message_send(self, conversation, text, *, not_before):
+            assert conversation.direct_user_id == "u-b"
+            assert conversation.single_chat
+            assert text == self.sent[2]["text"]
+            assert not_before.tzinfo is not None
+            return {"success": True, "result": {"openMessageId": "original-b"}} if self.readback_ready else None
 
     payload = _multi_private_decision().model_dump(mode="json")
     payload["ordinary_follow_up_messages"] = [
@@ -1661,8 +1686,16 @@ def test_ordinary_followups_deliver_separately_and_resume_by_exact_recipient(tmp
     sender = ServiceMessageSender(store=AutoReplyStore(db), dingtalk=dws)
     with pytest.raises(MeetingDeliveryRetry):
         deliver_meeting_alignment(decision, meeting_source(), dws, message_sender=sender, delivery_key=key)
-    assert [m.get("user_id") for m in dws.sent] == [None, "u-a"]
+    assert [m.get("user_id") for m in dws.sent] == [None, "u-a", "u-b"]
     assert "Ordinary task for A." in dws.sent[1]["text"]
+
+    with pytest.raises(MeetingDeliveryRetry):
+        deliver_meeting_alignment(
+            decision, meeting_source(), dws,
+            message_sender=ServiceMessageSender(store=AutoReplyStore(db), dingtalk=dws), delivery_key=key,
+        )
+    assert [m.get("user_id") for m in dws.sent] == [None, "u-a", "u-b"]
+    dws.readback_ready = True
 
     result = deliver_meeting_alignment(
         decision, meeting_source(), dws,
@@ -1671,8 +1704,38 @@ def test_ordinary_followups_deliver_separately_and_resume_by_exact_recipient(tmp
     assert [m.get("user_id") for m in dws.sent] == [None, "u-a", "u-b", "u-a", "u-b"]
     assert {r.target_id for r in result.ordinary_follow_up_deliveries} == {"u-a", "u-b"}
     assert {r.target_id for r in result.sensitive_private_deliveries} == {"u-a", "u-b"}
+    assert result.ordinary_follow_up_deliveries[1].send_result["result"]["openMessageId"] == "original-b"
     assert "Private feedback" not in dws.sent[1]["text"]
     assert "Ordinary task" not in dws.sent[3]["text"]
+
+
+def test_legacy_prepared_meeting_message_without_receipt_stays_read_only(tmp_path):
+    from app.service_message_sender import MeetingSendAwaitingProof
+
+    class ReadbackDws(FakeDws):
+        def reconcile_message_send(self, conversation, text, *, not_before):
+            assert conversation.open_conversation_id == "cid-first"
+            assert text == prepared.final_body
+            assert not_before.tzinfo is not None
+            return None
+
+    store = AutoReplyStore(tmp_path / "meeting.sqlite3")
+    dws = ReadbackDws()
+    sender = ServiceMessageSender(store=store, dingtalk=dws)
+    prepared = sender.prepare_meeting_alignment(
+        delivery_key="meeting-alignment:legacy", body="Prepared before the dispatch fence",
+        target_kind="group", target_id="cid-first",
+    )
+    with store._immediate_write_transaction() as db:
+        db.execute(
+            "delete from action_receipts where operation='prepare_meeting_delivery' and target=?",
+            (prepared.delivery_key,),
+        )
+    with pytest.raises(MeetingSendAwaitingProof, match="no verified delivery"):
+        sender.send_meeting_alignment_prepared(prepared, conversation_id="cid-first")
+
+    assert dws.sent == []
+    assert store.get_outbound_postfix_receipt("dingtalk", prepared.delivery_key) is None
 
 
 def test_unverified_ordinary_followup_blocks_every_send():
