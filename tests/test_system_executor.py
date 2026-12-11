@@ -1000,6 +1000,49 @@ def test_calendar_response_requires_matching_provider_readback():
     assert dws.calls == [("e1", "accepted")]
 
 
+def test_calendar_response_on_self_organized_event_is_confirmed_no_effect():
+    """The provider ignores an organizer's own response; never dispatch or report it uncertain."""
+    from types import SimpleNamespace
+
+    from app.system_action_handlers import native_dws_handlers
+
+    class Dws:
+        def __init__(self):
+            self.calls = []
+
+        def get_current_user_id(self):
+            return "account"
+
+        def respond_calendar_event(self, event_id, response_status):
+            self.calls.append((event_id, response_status))
+            return {"success": True}
+
+        def get_calendar_event(self, event_id):
+            return SimpleNamespace(
+                event_id=event_id, self_response_status="accepted",
+                organizer_details={"displayName": "me", "self": True},
+            )
+
+    dws = Dws()
+    store = SimpleNamespace(reserve_calendar_response=lambda *args: True)
+    handler = native_dws_handlers(store, dws)[("dingtalk-calendar", "respond_calendar_event")]
+    context = {"action_attempt": {"execution_id": 1, "action_index": 0}, "execution_owner": "worker"}
+
+    def action(status):
+        return _candidate(actions=[{
+            "description": "Respond", "action_identity": "calendar", "capability": "dingtalk-calendar",
+            "operation": "respond_calendar_event", "target": {"event_id": "e1"},
+            "payload": {"response_status": status},
+        }]).proposal.actions[0]
+
+    result = handler.dispatch(action("tentative"), action_key="key", candidate=context)
+    assert result.status == "confirmed_no_effect"
+    assert result.provider_result["reason"] == "calendar_organizer_response_not_changeable"
+    assert dws.calls == []
+    # An organizer is always accepted, so that request is already in effect.
+    assert handler.dispatch(action("accepted"), action_key="key", candidate=context).status == "verified"
+
+
 def test_oa_action_requires_exact_completed_task_and_result_readback():
     from app.system_action_handlers import OaDecisionHandler
 
