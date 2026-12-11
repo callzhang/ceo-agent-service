@@ -3495,9 +3495,16 @@ class PlaywrightUnsubscribeBrowser:
                     # reported a timeout or aborted provisional document. Read
                     # that page in this call; requesting the unsubscribe URL
                     # again could perform the external action twice.
-                    self._document_url = self._validate_navigation_target(
-                        current_url
-                    )
+                    try:
+                        self._document_url = self._validate_navigation_target(
+                            current_url
+                        )
+                    except UnsubscribeBrowserError:
+                        # The browser parked on its own error page (for example
+                        # chrome-error://): no provider document committed, so
+                        # the navigation itself failed. Report that, not an
+                        # invalid target the service never chose.
+                        raise exc from None
                 self._raise_if_blocked()
                 if not self._document_url:
                     self._document_url = self._validate_navigation_target(

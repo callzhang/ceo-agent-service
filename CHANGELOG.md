@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-11 — 退订导航停在浏览器错误页时如实记录导航失败
+
+- 退订 `open_entry` 的 `goto` 因 `ERR_ABORTED`/超时/连接关闭失败后，浏览器会停在 `chrome-error://` 错误页；旧代码把这个页面当作「已提交的提供方页面」去校验，抛出 `navigation_target_invalid`，掩盖真实的导航失败（Attempt #19425，同类任务近期反复出现）。现在抛出原始导航异常，归为 `operation_failed`/`operation_timeout`。新增回归用例。
+
 ## 2026-11-13 — Claude 连接被重置归为传输失败
 
 - Claude CLI 重试耗尽后只留下 `API Error: Connection dropped (ECONNRESET)`，旧分类器不认这两个标记，记为 `claude_runtime_unclassified`（错误 #16373）。现在归为 `claude_transport_failed`（传输类，允许换路由）。新增回归用例。
