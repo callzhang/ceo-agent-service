@@ -76,4 +76,4 @@ jobs:
       - run: npm ci --prefix frontend
       - run: npm run build:workbench
       - run: python -m playwright install --with-deps chromium
-      - run: WORKBENCH_BROWSER_TESTS=1 python -m pytest -q tests/test_workbench_browser.py tests/e2e/test_email_unsubscribe_audited.py
+      - run: WORKBENCH_BROWSER_TESTS=1 python -m pytest -q tests/test_workbench_browser.py

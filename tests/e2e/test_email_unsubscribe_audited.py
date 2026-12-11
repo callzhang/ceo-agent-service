@@ -18,6 +18,8 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from app.service_browser import EGO_EXECUTABLE
+
 from app.action_storage import email_action_projection
 from app.configs_definitions import config_projection
 from app.email_canonical_storage import email_message_projection
@@ -382,13 +384,12 @@ def _install_external_io_fences(
     return forbidden_calls, allowed_socket_calls, blocked_socket_calls
 
 
-# Drives a real Chromium. The python-tests job installs no browser, so the test
-# failed there as failed_browser; it runs in the workbench-browser job instead.
+# The dedicated profile launches the installed Ego Lite application
+# (app.service_browser.EGO_EXECUTABLE), which exists only on the owner's Mac.
 @pytest.mark.skipif(
-    os.environ.get("WORKBENCH_BROWSER_TESTS") != "1",
-    reason="set WORKBENCH_BROWSER_TESTS=1 to run local browser fixtures",
+    not EGO_EXECUTABLE.exists(),
+    reason="Ego Lite is not installed on this machine",
 )
-
 def test_direct_email_worker_unsubscribes_two_page_flow_and_preserves_evidence(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

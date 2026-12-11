@@ -4,7 +4,7 @@
 
 - 通知页文案已改为「浏览器通知」（35563db81），`test_browser_notifications_page_is_available` 仍断言旧的「Chrome 通知」，改为断言现行文案。
 - 代码默认 seed 为 12 个任务（9 个服务命令，没有 Chrome 登录态同步），README 仍写 13/10；README 对齐代码，`test_cron_docs_list_all_default_seeds` 改为要求「12 个」。
-- 真实 Chromium 的退订 e2e 用例在没有安装浏览器的 `python-tests` 任务里恒为 `failed_browser`；与同类浏览器用例一样用 `WORKBENCH_BROWSER_TESTS=1` 门控，并加入已安装 Chromium 的 `workbench-browser` 任务运行。
+- 退订 e2e 用例通过专用档案启动本机安装的 Ego Lite（`app.service_browser.EGO_EXECUTABLE`），CI 的 Linux 上没有它，恒为 `failed_browser`；改为 Ego Lite 不存在时跳过。
 
 ## 2026-12-11 — 主服务启动脚本恢复 OKR 实时来源命令
 
