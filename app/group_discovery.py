@@ -175,6 +175,7 @@ class GroupDiscoveryResult:
     queries: tuple[str, ...] = ()
     provider_error: str | None = None
     reads: int = 0
+    provider_failure: BaseException | None = field(default=None, compare=False, repr=False)
 
 
 class GroupDiscoveryProvider(Protocol):
@@ -418,6 +419,7 @@ class GroupDiscoveryService:
                 queries=queries,
                 provider_error=str(exc),
                 reads=reads,
+                provider_failure=exc.__cause__ or exc,
             )
 
     @staticmethod

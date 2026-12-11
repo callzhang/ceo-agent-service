@@ -2759,15 +2759,27 @@ def test_live_group_member_failure_retries_before_meeting_decision(tmp_path):
     assert dws.send_calls == []
 
 
-def test_meeting_group_discovery_failure_does_not_become_direct_fallback(tmp_path):
+@pytest.mark.parametrize(
+    ("source_code", "attempts", "status", "next_step"),
+    [
+        ("", 0, "retry", "retry"),
+        ("", 3, "failed", "stop"),
+        ("not_authenticated", 0, "failed", "operator"),
+        ("PAT_MEDIUM_RISK_NO_PERMISSION", 3, "failed", "operator"),
+    ],
+)
+def test_meeting_group_discovery_failure_does_not_become_direct_fallback(
+    tmp_path, source_code, attempts, status, next_step
+):
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     dws = ConsumerDws()
 
     def fail_search(_query: str) -> list[DingTalkConversation]:
-        raise DwsError("group search unavailable")
+        raise DwsError("group search unavailable", code=source_code or None)
 
     dws.search_conversations = fail_search
     job_id = seed_consumer_job(store, dws)
+    _set_meeting_job_fields(store, job_id, attempts=attempts)
     runner = FakeMeetingRunner(consumer_send_decision())
 
     assert consume_meeting_alignment_jobs(
@@ -2775,8 +2787,13 @@ def test_meeting_group_discovery_failure_does_not_become_direct_fallback(tmp_pat
     ) == 1
 
     job = store.get_meeting_alignment_job(job_id)
-    assert job.status == "retry"
-    assert json.loads(job.error)["kind"] == "meeting_group_discovery"
+    assert job.status == status
+    error = json.loads(job.error)
+    assert error["kind"] == "meeting_group_discovery"
+    if status == "failed":
+        assert error["failure_category"] == "source"
+        assert error["next_step"] == next_step
+        assert error.get("source_code", "") == source_code
     assert runner.calls == 0
     assert dws.send_calls == []
 

@@ -58,7 +58,6 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-ceo-lean-source-recovery | app/failure_recovery.py, app/meeting_alignment.py source retry only, tests/test_meeting_alignment.py and tests/test_failure_recovery.py, scoped architecture/runtime docs | Classify source and runtime failures from typed evidence and bound meeting source retries. | 2026-12-11 |
 
 
 

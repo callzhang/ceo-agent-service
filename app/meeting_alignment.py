@@ -27,6 +27,7 @@ from app.external_retry import (
     is_external_dependency_error,
     retry_delay_seconds,
 )
+from app.failure_recovery import RecoveryAction, source_read_recovery
 from app.group_discovery import (
     DailyCachedGroupReads,
     DingTalkGroupDiscoveryProvider,
@@ -1169,9 +1170,13 @@ def _search_meeting_group_candidates(
     try:
         result = GroupDiscoveryService(provider, policy).discover(request)
     except RetryableProviderError as exc:
+        if isinstance(exc.__cause__, DwsError):
+            raise exc.__cause__ from None
         raise DwsError(str(exc)) from exc
     if result.outcome.value == "retryable_failure":
-        raise DwsError(result.provider_error or "meeting group discovery failed")
+        if isinstance(result.provider_failure, DwsError):
+            raise result.provider_failure
+        raise DwsError(result.provider_error or "meeting group discovery failed") from result.provider_failure
 
     recurring_by_id = {
         group_id: (group_title, sent_count)
@@ -1403,7 +1408,7 @@ def _analyze_meeting_job(
             now=now,
             retry_delay=retry_delay,
             max_attempts=max_attempts,
-            external_dependency=isinstance(exc, DwsError),
+            source_read=True,
         )
         return
     except Exception as exc:
@@ -1421,7 +1426,7 @@ def _analyze_meeting_job(
             now=now,
             retry_delay=retry_delay,
             max_attempts=max_attempts,
-            external_dependency=True,
+            source_read=True,
         )
         return
 
@@ -1587,12 +1592,11 @@ def _analyze_meeting_job(
         )
         return
     except DwsError as exc:
-        error = _error_json("meeting_group_discovery", str(exc))
-        _record_agent_run(store, runner, run_id, status="retry", error=error)
-        _retry_or_fail(
+        status, error = _retry_or_fail(
             store, job, kind="meeting_group_discovery", exc=exc, now=now,
-            retry_delay=retry_delay, max_attempts=max_attempts, external_dependency=True,
+            retry_delay=retry_delay, max_attempts=max_attempts, source_read=True,
         )
+        _record_agent_run(store, runner, run_id, status=status, error=error)
         return
     except RuntimeError as exc:
         routed_exc = _find_routed_execution_error(exc)
@@ -2005,7 +2009,7 @@ def _deliver_meeting_job(
             now=now,
             retry_delay=retry_delay,
             max_attempts=max_attempts,
-            external_dependency=isinstance(exc, DwsError),
+            source_read=True,
         )
         return
     except Exception as exc:
@@ -2349,18 +2353,35 @@ def _retry_or_fail(
     max_attempts: int,
     extra_values: dict[str, object] | None = None,
     external_dependency: bool = False,
-) -> None:
-    error = _error_json(kind, str(exc))
-    if job.attempts >= max_attempts and not external_dependency:
+    source_read: bool = False,
+) -> tuple[str, str]:
+    stop = job.attempts >= max_attempts and not external_dependency
+    if source_read:
+        provider_error = exc if isinstance(exc, DwsError) else None
+        decision = source_read_recovery(
+            attempts=job.attempts,
+            max_attempts=max_attempts,
+            login_required=bool(provider_error and provider_error.needs_login),
+            authorization_required=bool(provider_error and provider_error.needs_authorization),
+        )
+        stop = decision.action is not RecoveryAction.RETRY
+        error = json.dumps({
+            "kind": kind, "message": str(exc), "failure_category": decision.category.value,
+            "next_step": decision.action.value, "recovery_reason": decision.reason,
+            **({"source_code": provider_error.code} if provider_error and provider_error.code else {}),
+        }, ensure_ascii=False, sort_keys=True)
+    else:
+        error = _error_json(kind, str(exc))
+    if stop:
         store.update_meeting_alignment_job(
             job.id,
             status="failed",
             error=error,
             **(extra_values or {}),
         )
-        return
+        return "failed", error
     delay = retry_delay
-    if external_dependency:
+    if external_dependency or (source_read and isinstance(exc, DwsError)):
         delay = timedelta(
             seconds=retry_delay_seconds(
                 retry_delay.total_seconds(),
@@ -2374,6 +2395,7 @@ def _retry_or_fail(
         error=error,
         **(extra_values or {}),
     )
+    return "retry", error
 
 
 def _outage_available_at(
