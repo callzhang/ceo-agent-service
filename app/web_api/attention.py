@@ -8,7 +8,9 @@ from typing import Any, Iterable
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.action_storage import REPLY_ATTEMPT_COMMON_SQL
+from app.agent_runtime_router import route_unavailable_code
 from app.dispatcher.adapters import ReplyQueueAdapter, ScheduledExecutionQueueAdapter
+from app.state_definitions import state_projection
 from app.store import NATIVE_AGENT_RUN_SQL, NATIVE_MEETING_RUN_SQL, NATIVE_REPLY_TASK_CURRENT_SQL
 from app.web_api.common import ApiListMeta, normalize_display_value
 
@@ -167,6 +169,50 @@ def dispatcher_failure_attention_row(store) -> dict[str, Any] | None:
         "summary": f"{len(affected)} 个已到期的回复任务等待派发。",
         "error": component["latest_error"] or component["detail"],
         "updated_at": component["latest_error_at"],
+        "detail_url": "/status",
+        "affected_tasks": affected,
+    }
+
+
+def runtime_route_outage_attention_row(
+    store, route_names: tuple[str, ...], *, now: datetime | None = None,
+) -> dict[str, Any] | None:
+    """Summarize one outage proved by the same active pauses used by routing."""
+    if not route_names:
+        return None
+    current_time = (now or datetime.now(UTC)).isoformat()
+    parameters = ", ".join("?" for _ in route_names)
+    with store._connect() as db:
+        rows = db.execute(
+            f"select route_name, failure_code, opened_at from ({state_projection('runtime_route_pauses')}) "
+            f"where route_name in ({parameters}) and julianday(retry_at)>julianday(?)",
+            (*route_names, current_time),
+        ).fetchall()
+        if {row["route_name"] for row in rows} != set(route_names):
+            return None
+        affected = [
+            {"id": int(row["id"]), "title": str(row["conversation_title"] or f"Task #{row['id']}"),
+             "detail_url": f"/history/tasks/{row['id']}"}
+            for row in db.execute(
+                f"select id,conversation_title from ({NATIVE_REPLY_TASK_CURRENT_SQL}) "
+                "where status='pending' and error in ('runtime_provider_unreachable','runtime_provider_auth_failed') "
+                "order by id",
+            )
+        ]
+    opened_at = max(str(row["opened_at"]) for row in rows)
+    code = route_unavailable_code(tuple((row["route_name"], f"paused:{row['failure_code']}") for row in rows))
+    signed_out = code == "runtime_provider_auth_failed"
+    return {
+        "category": "组件故障",
+        "id": f"runtime-routes:{opened_at}",
+        "status": "failed",
+        "context": "模型线路",
+        "root_cause": "所有模型线路均已暂停",
+        "error_code": code,
+        "summary": f"{len(affected)} 个回复任务正在等待模型线路恢复。",
+        "detail_label": "恢复方式",
+        "detail": "请恢复至少一条可用模型线路的登录。" if signed_out else "模型线路恢复后，等待任务按现有队列继续。",
+        "updated_at": opened_at,
         "detail_url": "/status",
         "affected_tasks": affected,
     }

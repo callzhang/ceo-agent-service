@@ -3321,9 +3321,12 @@ def _reply_task_attention_diagnostics(raw: str, task_error: str) -> dict[str, st
 
 
 def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) -> list[dict[str, object]]:
+    from app.agent_runtime_config import load_runtime_config
     from app.automatic_repair_store import active_service_error_repair_sql
     from app.attempt_projection import oa_review_keeps_pending
-    from app.web_api.attention import DISPATCHER_COMPONENT, dispatcher_failure_attention_row
+    from app.web_api.attention import (
+        DISPATCHER_COMPONENT, dispatcher_failure_attention_row, runtime_route_outage_attention_row,
+    )
     from app.web_api.attempts import preceding_verified_oa_decision
 
     specs = [
@@ -3375,6 +3378,13 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
     ]
     dispatcher_failure = dispatcher_failure_attention_row(store)
     rows: list[dict[str, object]] = [dispatcher_failure] if dispatcher_failure else []
+    try:
+        routes = load_runtime_config(os.environ).routes
+    except ValueError:
+        routes = ()
+    runtime_outage = runtime_route_outage_attention_row(store, tuple(route.name for route in routes))
+    if runtime_outage is not None:
+        rows.append(runtime_outage)
     pending_oa_rows: list[dict[str, str]] = []
     with store._connect() as db:
         state = db.execute(

@@ -374,3 +374,52 @@ def test_operator_handoff_only_leaves_current_unsent_request_in_attention(tmp_pa
             assert detail['delivery'] is None
     else:
         assert rows == []
+
+
+def test_attention_aggregates_only_current_pauses_of_all_configured_routes(tmp_path, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    from app import agent_runtime_config, task_entity_storage
+    from app.audit_web import _queue_attention_rows
+    from app.store import AutoReplyStore
+
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    monkeypatch.setattr(
+        agent_runtime_config, "load_runtime_config",
+        lambda _env: SimpleNamespace(routes=[SimpleNamespace(name=name) for name in ("one", "two")]),
+    )
+    now = datetime.now(UTC)
+    task_ids = [
+        store.ensure_reply_task(
+            channel="dingtalk", conversation_id=f"chat-{i}", conversation_title=f"Task {i}",
+            single_chat=True, trigger_message_id=f"trigger-{i}", trigger_sender="Sender",
+            trigger_text="request", trigger_create_time=now.isoformat(),
+        ).id
+        for i in range(2)
+    ]
+    with store._connect() as db:
+        task_entity_storage.update_task_cas(
+            db, task_id=task_ids[0], expected={"status": "pending"},
+            changes={"error": "runtime_provider_unreachable"},
+        )
+        task_entity_storage.update_task_cas(
+            db, task_id=task_ids[1], expected={"status": "pending"},
+            changes={"status": "failed", "error": "external_action_uncertain"},
+        )
+
+    def incidents():
+        return [item for item in _queue_attention_rows(store) if item["context"] == "模型线路"]
+
+    assert store.open_runtime_route_pause("one", "provider_capacity", now + timedelta(hours=1))
+    assert store.open_runtime_route_pause("unused", "provider_capacity", now + timedelta(hours=1))
+    assert incidents() == []
+    assert store.open_runtime_route_pause("two", "provider_capacity", now + timedelta(hours=1))
+    route_incident, = incidents()
+    assert route_incident["error_code"] == "runtime_provider_unreachable"
+    assert [task["id"] for task in route_incident["affected_tasks"]] == [task_ids[0]]
+    assert route_incident["detail_url"] == "/status"
+
+    assert store.close_runtime_route_pause("one")
+    assert incidents() == []
+    assert any(str(row["id"]) == str(task_ids[1]) for row in _queue_attention_rows(store))
