@@ -49,6 +49,7 @@ from app.email_unsubscribe_direct import (
     DirectEmailUnsubscribeOperation,
     run_unsubscribe_in_dedicated_profile,
 )
+from app.service_browser import EGO_EXECUTABLE
 from app.store import AutoReplyStore
 
 
@@ -382,6 +383,10 @@ def _install_external_io_fences(
     return forbidden_calls, allowed_socket_calls, blocked_socket_calls
 
 
+@pytest.mark.skipif(
+    not Path(EGO_EXECUTABLE).exists(),
+    reason="the service browser is the installed Ego Lite application, absent on this host",
+)
 def test_direct_email_worker_unsubscribes_two_page_flow_and_preserves_evidence(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

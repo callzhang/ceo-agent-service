@@ -594,7 +594,7 @@ plist 通过 `SoftResourceLimits/NumberOfFiles=4096` 提高进程可打开文件
 运行模型只有一个 launchd job。它的 supervisor 运行 worker 和审计 Web 两个独立子进程；它们共享 SQLite，但不共享 Python 解释器。任一子进程退出时，supervisor 只退避重启该子进程，另一方继续服务；不会创建 meeting crontab 或第二个 plist：
 
 - `com.ceo-agent-service.main`：唯一 launchd job，托管队列 worker 与本地审计页面。
-- Agent Cron scheduler：按任务自己的 Cron 和时区创建 trigger；停机不补跑，重叠轮次跳过，手动运行不移动计划。启动时按稳定 migration key 幂等 seed 13 个默认任务（10 个服务命令；CEO 日报、CEO 管理周报、OKR 管理周报是 Agent 任务）：邮件、钉钉消息、钉钉日历邀请、每小时 `:30` 的近期消息恢复、会议、OA、会议行动项、Chrome 登录态同步、听记权限申请、CEO 日报、CEO 管理周报、每周 OKR，以及每天 `20:00`（`Asia/Shanghai`）的 AI 听记同步。清单以 `app/agent_cron/seeds.py` 为准。
+- Agent Cron scheduler：按任务自己的 Cron 和时区创建 trigger；停机不补跑，重叠轮次跳过，手动运行不移动计划。启动时按稳定 migration key 幂等 seed 12 个默认任务（9 个服务命令；CEO 日报、CEO 管理周报、OKR 管理周报是 Agent 任务）：邮件、钉钉消息、钉钉日历邀请、每小时 `:30` 的近期消息恢复、会议、OA、会议行动项、听记权限申请、CEO 日报、CEO 管理周报、每周 OKR，以及每天 `20:00`（`Asia/Shanghai`）的 AI 听记同步。清单以 `app/agent_cron/seeds.py` 为准。
 - 服务命令任务：定时任务分两种执行形式。`command` 为空的任务由 Agent 按 prompt、Skill 和 Runtime 执行；`command` 非空的任务由 Dispatcher 在本进程内直接运行确定性发现代码，不创建 synthetic scheduled Agent 任务。当前 13 个种子任务中 10 个是服务命令，CEO 日报、CEO 管理周报和 OKR 管理周报是 Agent 任务。服务命令发现真实对象后，才由对应的 reply、meeting、work-summary 或 Email classifier Consumer 处理；其可编辑 prompt 和精确 Skill 选择随真实输入保存，不回退加载全部业务 Skill。OKR 周报也保留为服务命令：它要用无头浏览器逐个读取管理者的实时 OKR 并在同一受控流程内完成分析，整轮可能远超普通 Agent 任务的空闲与总时长上限。
 - Agent 执行容量：单一 launchd 服务内按 `CEO_CONSUMER_WORKERS` 限制所有 Agent 队列合计并发，默认 2；各队列独立调度，Meeting 单类最多 1 个，同一会话仍串行。无需 Agent 的 trigger 和 Todo outbox 不占用 Agent 容量。
 - Consumer Dispatcher：直接从 scheduled trigger/execution、reply、meeting、work summary、OKR 和 Todo outbox 的既有事实来源领取；内部唤醒、等待、租约和 recovery 没有用户设置。Dispatcher 面板的 `latest_error` 只反映当前可领取来源上的错误；终态失败请在 Queue、Attention 或历史中排查，reply 与 scheduled execution 分别按其 channel 显示。
