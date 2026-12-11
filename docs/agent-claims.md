@@ -14,6 +14,7 @@
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-ceo-agent-run-storage | app/store.py (Agent Run and runtime attempt access); app/agent_run_store.py; docs/store-layout.md | Move Run queries and lease/session methods to the existing Store composition without changing SQL or transactions | 2026-12-11 |
 
 Several agents (Claude Code sessions and Codex) edit this working tree at the
 same time. This file is the shared claim board: it exists so that two agents
