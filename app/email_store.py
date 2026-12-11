@@ -824,6 +824,8 @@ def _direct_action_retry_outlook(
         return {"retriable": True, "retry_note": "已安排一次明确恢复，不重置失败次数"}
     if explicit_retry_attempt:
         return {"retriable": False, "retry_note": "本次明确恢复已结束，不自动续试"}
+    if row["provider_operation"] == "move_readback_unresolved":
+        return {"retriable": False, "retry_note": "原邮件移动结果仍待核实"}
     if attempts < DIRECT_ACTION_MAX_ATTEMPTS:
         if row["next_attempt_at"]:
             return {

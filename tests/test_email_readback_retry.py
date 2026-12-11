@@ -112,11 +112,11 @@ def test_account_changed_after_release_cannot_claim(tmp_path, claim_exact):
     assert claim is None
     states = store.list_mailbox_action_states([failed.action.classification_id])
     assert states[failed.action.classification_id][0]["retriable"] is False
-    from app.email_store import _failed_action_retriable_sql
+    from app.email_store import direct_action_retriable_sql
     with store._connect() as db:
         count = db.execute(
             f"select count(*) from ({EMAIL_DIRECT_ACTION_LOCATOR_SQL}) a where a.action_id=? and "
-            + _failed_action_retriable_sql("a"), (action_id,),
+            + direct_action_retriable_sql("a"), (action_id,),
         ).fetchone()[0]
     assert count == 0
 
@@ -379,3 +379,45 @@ def test_interrupted_explicit_claim_does_not_renew(tmp_path: Path):
     assert not _action_row(store.path, action_id)["next_attempt_at"]
     assert store.claim_direct_action(action_id=action_id, claimed_at="2026-10-12T09:00:00+00:00") is None
     EmailStore(store.path)
+
+
+@pytest.mark.parametrize("delivered", [True, False])
+def test_restarted_mail_move_reads_original_outcome_without_dispatch(tmp_path, delivered):
+    from app.email_classifier_contracts import EmailClassificationStatus
+    from app.email_provider_actions import DeterministicEmailActionExecutor
+    from app.email_worker import _run_next_direct_action
+    from tests.test_email_action_reconcile import _classification, _persist_scan
+
+    store = EmailStore(tmp_path / "mail.sqlite3")
+    store.create_account(_task2_account_values(ACCOUNT))
+    classification = _classification(
+        status=EmailClassificationStatus.PROCESSED, message_id="restarted-move",
+        actions=(EmailAction.MOVE,), action_parameters={EmailAction.MOVE: {"target_folder": "Projects"}}, uid=7,
+    )
+    _persist_scan(store, classification)
+    action_id, = store.direct_action_ids_for_plan(classification.action_plan.action_plan_id)
+    first = store.claim_direct_action(action_id=action_id, claimed_at="2026-09-25T09:10:00+00:00")
+    assert first is not None
+    assert store.recover_stale_processing_actions(
+        stale_before="2026-09-25T09:20:00+00:00", recovered_at="2026-09-25T09:25:00+00:00",
+    ) == 1
+
+    reopened = EmailStore(store.path)
+    messages = (
+        {"Projects": {19: ("<restarted-move@example.com>", set())}}
+        if delivered else {"INBOX": {7: ("<restarted-move@example.com>", set())}}
+    )
+    session = ReadOnlyFakeSession(messages=messages)
+    result = _run_next_direct_action(
+        reopened, lambda _account: DeterministicEmailActionExecutor(_factory(session)()),
+        action_id=action_id,
+    )
+
+    assert result is not None
+    assert result.status == ("done" if delivered else "failed")
+    attempts = reopened.list_action_attempts(action_id)
+    assert [attempt["provider_operation"] for attempt in attempts] == [
+        "startup_recovery", "reconciled_readback" if delivered else "move_readback_unresolved",
+    ]
+    assert not _action_row(reopened.path, action_id)["next_attempt_at"]
+    assert _run_next_direct_action(reopened, lambda _account: pytest.fail("already settled"), action_id=action_id) is None

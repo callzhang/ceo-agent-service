@@ -2862,9 +2862,14 @@ def _run_next_direct_action(
     if action is None:
         return None
 
+    from app.email_classifier_contracts import EmailAction
     from app.email_provider_actions import ProviderActionResult
 
+    interrupted = False
     try:
+        if getattr(action, "attempt_number", 1) > 1 and action.action_type in (EmailAction.MOVE, EmailAction.TRASH):
+            attempts = email_store.list_action_attempts(action.action_id)
+            interrupted = bool(attempts and attempts[-1]["provider_operation"] == "startup_recovery")
         dws_move_context_reader = getattr(
             email_store, "verified_dws_move_context_for_action", None
         )
@@ -2894,18 +2899,26 @@ def _run_next_direct_action(
             executor = executor_factory(action.account_id)
         if executor is None:
             raise LookupError("provider executor unavailable")
-        result = executor.execute(action)
+        execute = getattr(executor, "reconcile_interrupted_move", None) if interrupted else executor.execute
+        if execute is None:
+            result = ProviderActionResult(
+                status="failed", provider_operation="move_readback_unresolved",
+                provider_target=action.locator.stable_message_identity, provider_result_id="",
+                error="stale_processing_recovered", retryable=False,
+            )
+        else:
+            result = execute(action)
     except Exception as exc:  # noqa: BLE001 - every durable claim is terminalized
         # `provider_factory_failed:` prefix is matched by the retryable-status
         # SQL (email_store.py) and must stay first; the message after it is
         # for diagnosis only, not for that match.
         result = ProviderActionResult(
             status="failed",
-            provider_operation="provider_factory",
+            provider_operation="move_readback_unresolved" if interrupted else "provider_factory",
             provider_target=action.locator.stable_message_identity,
             provider_result_id="",
             error=f"provider_factory_failed:{type(exc).__name__}: {exc}"[:300],
-            retryable=True,
+            retryable=not interrupted,
         )
     email_store.complete_direct_action_attempt(
         action,
