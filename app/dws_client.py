@@ -4825,6 +4825,9 @@ class DwsClient:
     def _automatic_retry_allowed(command: list[str]) -> bool:
         if len(command) >= 3 and command[1:3] == ["doc", "create"]:
             return False
+        if command[1:4] == ["mail", "message", "batch-update"]:
+            # The Email worker verifies any ambiguous write through a separate read.
+            return False
         if len(command) >= 4 and command[1:4] == ["chat", "message", "send"]:
             arguments = command[4:]
         elif len(command) >= 3 and command[1:3] == ["chat", "+messages-send"]:

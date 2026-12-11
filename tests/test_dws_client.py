@@ -6102,6 +6102,23 @@ def test_run_json_does_not_retry_chat_message_send_retryable_network_error(
     assert calls == [command]
 
 
+def test_run_json_leaves_timed_out_mail_update_for_readback(monkeypatch):
+    calls = []
+    command = ["dws", "mail", "message", "batch-update", "--action", "markRead"]
+
+    def fake_run(command_arg, text, capture_output, check, timeout, env=None):
+        calls.append(command_arg)
+        raise subprocess.TimeoutExpired(command_arg, timeout)
+
+    monkeypatch.setattr("app.dws_client.subprocess.run", fake_run)
+    monkeypatch.setattr("app.dws_client.time.sleep", lambda seconds: None)
+
+    with pytest.raises(DwsError) as error:
+        DwsClient(transient_retry_attempts=2).run_json(command)
+    assert isinstance(error.value.__cause__, subprocess.TimeoutExpired)
+    assert calls == [command]
+
+
 def test_run_json_still_retries_read_timeout(monkeypatch):
     calls = []
     command = ["dws", "chat", "message", "list", "--group", "cid-1"]

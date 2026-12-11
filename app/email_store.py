@@ -222,6 +222,7 @@ MAX_CLASSIFIER_RUNTIME_SAMPLES = 2048
 _RUNTIME_LATENCY_FALLBACK_SAMPLES = 200
 HISTORICAL_DEFER_RETRY_SECONDS = 60
 DIRECT_ACTION_MAX_ATTEMPTS = MAX_AUTOMATIC_ATTEMPTS
+STATE_READBACK_UNRESOLVED = "state_readback_unresolved"
 DIRECT_ACTION_EXHAUSTED_TRANSIENT_RETRY_SECONDS = 300
 # Cross-restart bound for one accepted unsubscribe effect lineage.  This is a
 # durable data limit, independent of any Agent process turn budget.
@@ -411,6 +412,7 @@ class StoredEmailAction:
     locator: StoredEmailLocator
     attempt_number: int
     claim_started_at: str
+    outcome_readback_only: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -833,6 +835,10 @@ def _direct_action_retry_outlook(
         return {"retriable": False, "retry_note": "本次明确恢复已结束，不自动续试"}
     if row["provider_operation"] == "move_readback_unresolved":
         return {"retriable": False, "retry_note": "原邮件移动结果仍待核实"}
+    if row["provider_operation"] == STATE_READBACK_UNRESOLVED:
+        if attempts < DIRECT_ACTION_MAX_ATTEMPTS and row["next_attempt_at"]:
+            return {"retriable": True, "retry_note": "将继续只读核对原邮件状态"}
+        return {"retriable": False, "retry_note": "原邮件动作结果仍待核实"}
     if attempts < DIRECT_ACTION_MAX_ATTEMPTS:
         if row["next_attempt_at"]:
             return {
@@ -12199,6 +12205,9 @@ class EmailStore:
             ),
             attempt_number=attempt_number,
             claim_started_at=claimed_at,
+            outcome_readback_only=row["provider_operation"] in {
+                "startup_recovery", STATE_READBACK_UNRESOLVED,
+            },
         )
 
     def complete_direct_action_attempt(

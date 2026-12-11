@@ -421,3 +421,107 @@ def test_restarted_mail_move_reads_original_outcome_without_dispatch(tmp_path, d
     ]
     assert not _action_row(reopened.path, action_id)["next_attempt_at"]
     assert _run_next_direct_action(reopened, lambda _account: pytest.fail("already settled"), action_id=action_id) is None
+
+
+@pytest.mark.parametrize(("kind", "parameters", "flags"), [
+    (EmailAction.MARK_READ, {}, {"\\Seen"}),
+    (EmailAction.FLAG_IMPORTANT, {}, {"\\Flagged", "$Important"}),
+    (EmailAction.LABEL, {"labels": ["work"]}, {"work"}),
+    (EmailAction.ARCHIVE, {}, set()),
+])
+@pytest.mark.parametrize("satisfied", [True, False])
+def test_restarted_mail_state_records_only_exact_current_state(
+    tmp_path, kind, parameters, flags, satisfied,
+):
+    from app.email_classifier_contracts import EmailClassificationStatus
+    from app.email_provider_actions import DeterministicEmailActionExecutor
+    from app.email_worker import _run_next_direct_action
+    from tests.test_email_action_reconcile import _classification, _persist_scan
+
+    store = EmailStore(tmp_path / "mail.sqlite3")
+    store.create_account(_task2_account_values(ACCOUNT))
+    classification = _classification(
+        status=EmailClassificationStatus.PROCESSED, message_id="interrupted-state",
+        actions=(kind,), action_parameters={kind: parameters}, uid=7,
+    )
+    _persist_scan(store, classification)
+    action_id, = store.direct_action_ids_for_plan(classification.action_plan.action_plan_id)
+    assert store.claim_direct_action(action_id=action_id, claimed_at="2026-09-25T09:10:00+00:00")
+    assert store.recover_stale_processing_actions(
+        stale_before="2026-09-25T09:20:00+00:00", recovered_at="2026-09-25T09:25:00+00:00",
+    ) == 1
+    message_id = "<interrupted-state@example.com>"
+    messages = {"INBOX": {7: (message_id, set())}}
+    if kind is EmailAction.ARCHIVE:
+        messages["Archive"] = {19: (message_id, set())}
+        if satisfied:
+            del messages["INBOX"]
+    elif satisfied:
+        messages["INBOX"][7] = (message_id, flags)
+    session = ReadOnlyFakeSession(
+        messages=messages, permanent_flags={"\\Seen", "\\Flagged", "$Important", "\\*"},
+    )
+    reopened = EmailStore(store.path)
+    result = _run_next_direct_action(
+        reopened, lambda _account: DeterministicEmailActionExecutor(_factory(session)()), action_id=action_id,
+    )
+
+    assert result is not None
+    assert bool(result.provider_result_id) is satisfied
+    assert result.status == ("done" if satisfied else "failed")
+    assert result.provider_operation == (
+        ("reconciled_readback" if kind is EmailAction.ARCHIVE else "reconciled_state_readback")
+        if satisfied else "state_readback_unresolved"
+    )
+    assert [row["provider_operation"] for row in reopened.list_action_attempts(action_id)] == [
+        "startup_recovery", result.provider_operation,
+    ]
+    assert not _action_row(reopened.path, action_id)["next_attempt_at"]
+    assert not {"UID STORE", "UID MOVE", "UID COPY", "SELECT"} & set(session.commands)
+
+
+def test_lost_store_response_and_read_timeout_only_repeat_the_read(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta
+    from app.email_classifier_contracts import EmailClassificationStatus
+    from app.email_provider_actions import DeterministicEmailActionExecutor, ImapDeterministicProvider
+    from app import email_worker
+    from tests.test_email_action_reconcile import _classification, _persist_scan
+    from tests.test_email_provider_actions import FakeWritableImapSession
+
+    class Clock(datetime):
+        at = datetime.fromisoformat("2026-09-25T09:25:00+00:00")
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.at.astimezone(tz)
+
+    monkeypatch.setattr(email_worker, "datetime", Clock)
+    store = EmailStore(tmp_path / "mail.sqlite3")
+    store.create_account(_task2_account_values(ACCOUNT))
+    classification = _classification(
+        status=EmailClassificationStatus.PROCESSED, message_id="lost-store",
+        actions=(EmailAction.MARK_READ,), action_parameters={}, uid=7,
+    )
+    _persist_scan(store, classification)
+    action_id, = store.direct_action_ids_for_plan(classification.action_plan.action_plan_id)
+    write = FakeWritableImapSession(
+        timeout_after_store=True, messages={"INBOX": {7: ("<lost-store@example.com>", set())}},
+    )
+    timed_out = ReadOnlyFakeSession(messages=write.messages, fail_fetch_uids={7})
+    read = ReadOnlyFakeSession(messages=write.messages)
+    for session, expected in [(write, "failed"), (timed_out, "failed"), (read, "done")]:
+        result = email_worker._run_next_direct_action(
+            EmailStore(store.path),
+            lambda _account: DeterministicEmailActionExecutor(ImapDeterministicProvider(session, account_id=ACCOUNT)),
+            action_id=action_id,
+        )
+        assert result is not None and result.status == expected
+        Clock.at += timedelta(minutes=1)
+        if session is write:
+            timed_out.messages = read.messages = write.messages
+
+    assert [call[:2] for call in write.calls].count(("uid", "STORE")) == 1
+    assert [entry["provider_operation"] for entry in store.list_action_attempts(action_id)] == [
+        "state_readback_unresolved", "state_readback_unresolved", "reconciled_state_readback",
+    ]
+    assert not {"UID STORE", "SELECT"} & (set(timed_out.commands) | set(read.commands))
