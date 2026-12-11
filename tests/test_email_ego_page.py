@@ -66,3 +66,23 @@ def test_native_form_receipts_are_kept_on_their_own_url_and_method():
     assert page.url == "about:blank"
     assert observed == [(entry, "POST", 204)]
     assert session.receipts == []
+
+
+def test_entry_that_moves_to_another_site_continues_on_that_site():
+    entry = "https://newsletter.example/entry"
+    moved = "https://preferences.mailer.example/manage"
+
+    class Moved(Session):
+        def read_signals(self):
+            result = super().read_signals()
+            if self.navigation:
+                result["origin"] = "https://preferences.mailer.example"
+            return result
+
+    session = Moved(moved)
+    page = EgoUnsubscribePage(session, entry, timeout_ms=100)
+
+    page.goto(entry, timeout=100, wait_until="domcontentloaded")
+
+    assert page.url == moved
+    assert page.origin == ("https", "preferences.mailer.example", 443)

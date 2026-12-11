@@ -153,3 +153,52 @@ test("releases only the observed document and publishes exact native form status
     await guard.close();
   }
 });
+
+test("the boundary follows the top-level page to another site, and only that page", async () => {
+  const page = fakePage();
+  const cdp = page.cdp;
+  page.cdp = async (method, params) => {
+    const value = await cdp(method, params);
+    if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main" } } };
+    return value;
+  };
+  const guard = await installEgoUnsubscribeGuard(page, entry);
+  const moved = "https://preferences.mailer.example/manage?id=synthetic";
+  try {
+    page.queue.push(
+      { method: "Fetch.requestPaused", params: { requestId: "child", frameId: "child", request: { url: "https://ads.example/" }, resourceType: "Document" } },
+    );
+    await waitForCall(page, ([method, params]) => method === "Fetch.failRequest" && params?.requestId === "child");
+    assert.equal(guard.readSignals().blockedNavigation, true);
+  } finally {
+    await guard.close();
+  }
+
+  const second = fakePage();
+  const secondCdp = second.cdp;
+  second.cdp = async (method, params) => {
+    const value = await secondCdp(method, params);
+    if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main" } } };
+    return value;
+  };
+  const following = await installEgoUnsubscribeGuard(second, entry);
+  try {
+    second.queue.push(
+      { method: "Fetch.requestPaused", params: { requestId: "redirected", frameId: "main", request: { url: moved }, resourceType: "Document" } },
+      paused("new-site-fetch", "https://preferences.mailer.example/api/state", "Fetch"),
+      paused("old-site-fetch", "https://newsletter.example/preferences", "Fetch"),
+    );
+    assert.deepEqual((await waitForCall(second, ([method, params]) =>
+      method === "Fetch.continueRequest" && params?.requestId === "redirected"))[1],
+    { requestId: "redirected", interceptResponse: true });
+    await waitForCall(second, ([method, params]) =>
+      method === "Fetch.continueRequest" && params?.requestId === "new-site-fetch");
+    await waitForCall(second, ([method, params]) =>
+      method === "Fetch.failRequest" && params?.requestId === "old-site-fetch");
+    const state = following.readSignals();
+    assert.equal(state.blockedNavigation, false);
+    assert.equal(state.origin, "https://preferences.mailer.example");
+  } finally {
+    await following.close();
+  }
+});

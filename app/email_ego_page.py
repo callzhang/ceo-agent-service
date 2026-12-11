@@ -34,6 +34,9 @@ class EgoUnsubscribePage:
 
     def _signals(self) -> dict:
         state = self.session.read_signals()
+        if state.get("origin"):
+            # The guard moves its boundary with the top-level page.
+            self.origin = _origin(state["origin"])
         if state["blockedNavigation"]:
             raise UnsubscribeBrowserError(
                 UnsubscribeBrowserFailure.NAVIGATION_TARGET_INVALID,

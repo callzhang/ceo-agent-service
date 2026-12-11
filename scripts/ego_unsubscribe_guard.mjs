@@ -1,4 +1,7 @@
-// Bound a single owned Ego Lite page to the origin of its approved entry.
+// Bound a single owned Ego Lite page to the origin of the page it shows. The
+// page starts on the approved entry; when the top-level page itself moves to
+// another site (a redirect or link from the entry), the boundary moves with it
+// (Derek 2026-12-10). Everything else stays bound to the current page's origin.
 const documentPolicy = [
   "sandbox allow-scripts allow-same-origin allow-forms",
   "default-src 'self'",
@@ -62,10 +65,11 @@ async function releaseRequest(page, event, origin) {
 }
 
 export async function installEgoUnsubscribeGuard(page, entry) {
-  const origin = originOf(entry);
+  let origin = originOf(entry);
   if (!origin) throw new Error("Ego unsubscribe entry has no web origin");
   if (await page.url() !== "about:blank") throw new Error("Ego unsubscribe requires an owned blank page");
 
+  const mainFrame = (await page.cdp("Page.getFrameTree"))?.frameTree?.frame?.id;
   await page.cdp("Page.enable");
   await page.cdp("Network.setBypassServiceWorker", { bypass: true });
   await page.cdp("Network.setCacheDisabled", { cacheDisabled: true });
@@ -96,8 +100,13 @@ export async function installEgoUnsubscribeGuard(page, entry) {
           } else if (method === "Page.domContentEventFired") {
             ready = true;
           } else if (method === "Fetch.requestPaused") {
-            const { request, resourceType, responseStatusCode } = params;
-            const sameOrigin = originOf(request.url) === origin;
+            const { request, resourceType, responseStatusCode, frameId } = params;
+            const target = originOf(request.url);
+            if (resourceType === "Document" && responseStatusCode === undefined
+                && mainFrame && frameId === mainFrame && target && target !== origin) {
+              origin = target;
+            }
+            const sameOrigin = target === origin;
             if (resourceType === "Document" && !sameOrigin) blockedNavigation = true;
             await releaseRequest(page, params, origin);
             if (sameOrigin && responseStatusCode === 204 && receipts.length < 32) {
@@ -122,7 +131,7 @@ export async function installEgoUnsubscribeGuard(page, entry) {
     assertActive,
     readSignals() {
       assertActive();
-      return { url, navigation, ready, blockedNavigation, receipts: receipts.splice(0) };
+      return { url, origin, navigation, ready, blockedNavigation, receipts: receipts.splice(0) };
     },
     async dispatchNavigation(target) {
       assertActive();
