@@ -512,6 +512,89 @@ def test_standard_execution_fails_over_from_oauth_to_api(store, config):
     )
 
 
+def test_failover_refreshes_snapshots_that_expired_during_the_failed_attempt(
+    store, config
+):
+    """A slow failed attempt must not strand the successor on a stale snapshot."""
+    key = seed_structured_parent(store)
+    clock = {"now": NOW}
+    snapshots = {
+        route.name: RuntimeCapabilitySnapshot(
+            route_name=route.name,
+            capabilities=CAPABILITIES,
+            healthy=True,
+            checked_at="2026-08-20T09:59:00+00:00",
+            expires_at="2026-08-20T10:00:30+00:00",
+        )
+        for route in config.routes
+    }
+    refreshes: list[bool] = []
+
+    def refresh(*, force=False):
+        refreshes.append(force)
+        if force:
+            for name in snapshots:
+                snapshots[name] = RuntimeCapabilitySnapshot(
+                    route_name=name,
+                    capabilities=CAPABILITIES,
+                    healthy=True,
+                    checked_at="2026-08-20T10:02:00+00:00",
+                    expires_at="2026-08-20T10:07:00+00:00",
+                )
+
+    def executor(command, **kwargs):
+        if kwargs["env"]["ROUTE"] == "codex_oauth":
+            # The first route hangs until its idle timeout; probes lapse meanwhile.
+            clock["now"] = datetime(2026, 8, 20, 10, 2, tzinfo=UTC)
+            return ProcessRunResult(
+                1,
+                json.dumps({"type": "thread.started", "thread_id": "oauth-session"}),
+                "idle",
+            )
+        return ProcessRunResult(
+            0,
+            "\n".join(
+                [
+                    json.dumps({"type": "thread.started", "thread_id": "api-session"}),
+                    json.dumps({"type": "result", "value": 7}),
+                ]
+            ),
+            "",
+        )
+
+    router = AgentRuntimeRouter(
+        routes=config.routes,
+        store=store,
+        snapshots=snapshots,
+        now=lambda: clock["now"],
+    )
+    routed = RoutedCodexExecution(
+        store=store,
+        config=config,
+        router=router,
+        adapter=FakeAdapter(),
+        executor=executor,
+        session_line_counter=lambda session_id: 1,
+        refresh_runtime_capabilities=refresh,
+    )
+
+    result = routed.execute(
+        workload_kind="structured",
+        workload_key=key,
+        prompt="analyze",
+        command_factory=CodexCommandFactory.standard(
+            developer_instructions="reviewed reads only"
+        ),
+        parser=lambda raw: json.loads(raw.splitlines()[-1])["value"],
+        result_codec=INT_CODEC,
+        conversation_id="cid-12",
+        required_capabilities=CAPABILITIES,
+    )
+
+    assert result.route_name == "codex_api"
+    assert refreshes[-1] is True
+
+
 def test_standard_execution_forwards_native_output_to_ui_projection(store, config):
     key = seed_structured_parent(store, 18)
     observed: list[str] = []
