@@ -16,7 +16,7 @@
 | `reason` | string | 选择该动作的说明，不能为空；服务不解析原因关键词来决定分流。 |
 | `target` | object | 该动作的准确业务目标，按动作分别校验。 |
 | `payload` | object | 该动作的参数，按动作分别校验。 |
-| `evidence_refs` | string[] | 支持判断的证据引用；`retry` 必须引用原权限申请的已核实回执。 |
+| `evidence_refs` | string[] | 支持判断的证据引用；`retry` 必须引用原权限申请的已核实回执；`handoff_*` 必须包含 `message:<原触发 message_id>`，schema 描述与校验错误都写明该格式。 |
 
 完整 wire 输出还保留 summary、评分、阶段绑定和长期记忆等元数据。
 下文 JSON 只展示五个业务核心字段，不能直接当成完整 wire 结果提交。
