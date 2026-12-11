@@ -13129,3 +13129,30 @@ def test_requeue_reply_task_fails_stale_run_and_records_terminal_event(tmp_path)
             "retryable": True,
         })
     ]
+
+
+def test_operator_can_close_any_failed_reply_task_keeping_its_error(tmp_path: Path) -> None:
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    store.enqueue_reply_task(
+        conversation_id="cid-stale", conversation_title="Stale", single_chat=True,
+        trigger_message_id="msg-stale", trigger_create_time="2026-10-22 09:00:00",
+        trigger_sender="Casey", trigger_text="Old request",
+    )
+    [task] = store.claim_reply_tasks(limit=1)
+    with store._connect() as db:
+        _update_current_task8(
+            db, "reply_tasks", {"status": "failed", "error": "agent_reported_failure"},
+            where_sql="and id=?", parameters=(task.id,),
+        )
+
+    assert store.skip_unresolved_reply_task(
+        task.id, expected_execution_generation=task.execution_generation,
+        reason="Closed by Derek: stale failure from October.",
+    )
+    updated = store.get_reply_task(task.id)
+    assert updated is not None
+    assert (updated.status, updated.error) == ("skipped", "agent_reported_failure")
+    assert not store.skip_unresolved_reply_task(
+        task.id, expected_execution_generation=task.execution_generation,
+        reason="again",
+    )

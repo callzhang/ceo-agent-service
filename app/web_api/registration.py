@@ -922,12 +922,12 @@ def register_console_routes(
                 {
                     "ok": False,
                     "code": "reply_task_not_skippable",
-                    "message": "Reply task is no longer a failed uncertain action in this execution generation",
+                    "message": "Reply task is no longer failed in this execution generation",
                     "details": {},
                 },
                 status_code=409,
             )
-        return command_result(message="已记录为 skipped；原外部动作不确定状态保留")
+        return command_result(message="已记录为 skipped；原失败原因保留")
 
     def _record_console_command(attempt_id: int, command: str, request: Request) -> None:
         """Keep who asked for an Attempt command: the console UI sends

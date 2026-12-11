@@ -16788,9 +16788,11 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
         expected_execution_generation: str,
         reason: str,
     ) -> bool:
-        """Stop an uncertain failed Reply task by an explicit operator decision.
+        """Close a failed Reply task by an explicit operator decision.
 
-        This does not assert that the external action succeeded. The original
+        Any failed Reply task can be closed this way (Derek 2026-12-10: close
+        stale failures instead of leaving them failed forever). This does not
+        assert that the work or an external action succeeded. The original
         task error and immutable Agent run history remain intact; the separate
         error row records why the operator chose not to continue the action.
         """
@@ -16807,12 +16809,12 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                 "where id=? and status='failed' and execution_generation=?",
                 (task_id, generation),
             ).fetchone()
-            if task is None or str(task["error"] or "") != "external_action_uncertain":
+            if task is None:
                 return False
             cursor = db.execute(
                 "update tasks set status='skipped',available_at='',locked_at=null,"
                 "updated_at=current_timestamp where id=? and kind='reply' and status='failed' "
-                "and error='external_action_uncertain' and execution_generation=?",
+                "and execution_generation=?",
                 (task_id, generation),
             )
             if cursor.rowcount != 1:
