@@ -604,3 +604,5 @@ reverts committed work they did not author.
 
 
 
+
+| codex-meeting-dingtalk-follow-up | Meeting planner/worker/model/schema, DingTalk TODO adapter and existing service-state claim, meeting detail API/UI, focused tests and runtime docs | Approved: replace meeting principal desktop alerts with existing DingTalk calendar references and separately assigned DingTalk TODOs. | Active in .worktrees/meeting-dingtalk-follow-up |

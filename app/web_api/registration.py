@@ -1097,6 +1097,31 @@ def register_console_routes(
             {"label": "ended at", "value": job.ended_at if job is not None else ""},
             {"label": "participants", "value": participant_preview},
         ]
+        if run_status in {"ready_to_send", "sent", "failed"}:
+            from app.meeting_alignment_models import MeetingAlignmentDecision
+            from app.meeting_follow_up import meeting_todo_record
+
+            try:
+                follow_ups = MeetingAlignmentDecision.model_validate(decision)
+            except ValueError:
+                follow_ups = None
+            if follow_ups is not None:
+                fields.extend(
+                    {"label": "钉钉日程", "value": f"{event.title} · {event.start_time} · {event.event_id}"}
+                    for event in follow_ups.follow_up_calendar_references
+                )
+                if job is not None:
+                    for todo in follow_ups.follow_up_todos:
+                        receipt = meeting_todo_record(store, job.id, todo)
+                        if receipt.get("status") == "verified":
+                            detail = f"已核验 · {receipt['task_id']}"
+                        else:
+                            detail = "待核验" if receipt else "未投递"
+                        fields.append({
+                            "label": "钉钉待办",
+                            "value": f"{todo.executor_name} · {todo.title} · {detail}",
+                            "href": receipt.get("url", ""),
+                        })
         principal_notification = None
         notification_reason = str(decision.get("principal_notification_reason") or "").strip()
         if notification_reason and (

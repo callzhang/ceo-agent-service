@@ -53,6 +53,7 @@ from app.meeting_alignment_delivery import (
     meeting_delivery_conversation_id,
     resolve_meeting_creator_identity,
 )
+from app.meeting_follow_up import deliver_meeting_todos
 from app.meeting_alignment_models import (
     MeetingAlignmentDecision,
     previous_meeting_audit_feedback,
@@ -77,7 +78,6 @@ from app.meeting_alignment_source import (
 )
 from app.notification import (
     dingtalk_conversation_notification_url,
-    meeting_attempt_notification_url,
     send_macos_notification,
 )
 from app.store import AutoReplyStore
@@ -844,6 +844,7 @@ def _audit_frozen_meeting_candidate(
             resummary=bool(extra_segment_ids and (job.final_message or "").strip()),
         )
         source = resolve_meeting_creator_identity(source, dws)
+        source = _with_follow_up_calendar(source, dws, now=now)
         group_candidates = _search_meeting_group_candidates(dws, source, store)
         similar_sessions = _search_similar_meeting_sessions(
             store, source, embedding_client=None,
@@ -1357,6 +1358,7 @@ def _analyze_meeting_job(
         _fail_job(store, job.id, "meeting_source", exc)
         return
 
+    source = _with_follow_up_calendar(source, dws, now=now)
     try:
         group_candidates = _search_meeting_group_candidates(dws, source, store)
     except DwsError as exc:
@@ -1832,8 +1834,6 @@ def _analyze_meeting_job(
             send_result_json="{}",
             error="",
         )
-        if decision.action == "skip_no_content":
-            _notify_principal_for_meeting(store, job.id, run_id, decision)
         return
 
     store.clear_codex_capacity_pause()
@@ -1865,8 +1865,6 @@ def _analyze_meeting_job(
         send_result_json="{}",
         error="",
     )
-
-    _notify_principal_for_meeting(store, job.id, run_id, decision)
 
 
 def _deliver_meeting_job(
@@ -2066,6 +2064,24 @@ def _write_meeting_summary_to_calendar_or_retry(
         )
         return
     decision, _ = load_persisted_meeting_alignment_decision(job.decision_json)
+    if decision.follow_up_todos:
+        if not meeting_decision_audit_is_approved(job.decision_json):
+            _fail_job(store, job.id, "meeting_audit", ValueError("follow-up TODOs require the approved candidate"))
+            return
+        try:
+            deliver_meeting_todos(store, dws, job.id, decision.follow_up_todos)
+        except (DwsError, TimeoutError, subprocess.TimeoutExpired) as exc:
+            if job.attempts >= max_attempts:
+                _fail_job(store, job.id, "meeting_todo", exc)
+            else:
+                store.schedule_ready_to_send_meeting_alignment_retry(
+                    job.id, error=_error_json("meeting_todo", str(exc)),
+                    available_at=(now + retry_delay).isoformat(),
+                )
+            return
+        except ValueError as exc:
+            _fail_job(store, job.id, "meeting_todo", exc)
+            return
     private_only = decision.target is None and bool(decision.sensitive_private_messages)
     if decision.sensitive_private_messages and not private_only:
         # Only the ordinary summary belongs in the shared calendar, even when
@@ -2682,31 +2698,12 @@ def _find_nested_value(payload: Any, key: str) -> str:
     return ""
 
 
-def _notify_principal_for_meeting(
-    store: AutoReplyStore, job_id: int, run_id: int, decision: MeetingAlignmentDecision,
-) -> None:
-    if not decision.principal_notification_reason.strip():
-        return
-    if not store.claim_meeting_principal_notification(job_id, run_id):
-        return
-    preview = {
-        "decision": "会议中有一项重要决定需要你拍板。点开查看要决定的事项。",
-        "confirmation": "会议中有一项重要事项等待你确认。点开查看要确认的内容。",
-        "time_sensitive_action": "会议中有一项后续工作需要你及时处理。点开查看具体待办。",
-    }.get(decision.principal_notification_kind, "会议中有一项重要事项需要你亲自处理。点开查看具体待办。")
-    send_macos_notification(
-        title="CEO 分身 · 重要事项",
-        message=preview,
-        url=meeting_attempt_notification_url(run_id),
-    )
-
-
 def _notify_meeting_sent(job: Any, result: MeetingDeliveryResult) -> None:
     conversation_id = meeting_delivery_conversation_id(result)
     title = job.title
     message = result.message_text or job.final_message
     decision, _ = load_persisted_meeting_alignment_decision(job.decision_json)
-    if decision.principal_notification_reason.strip():
+    if decision.follow_up_todos or decision.principal_notification_reason.strip():
         return
     if decision.sensitive_private_messages:
         title = decision.message_title
@@ -2753,8 +2750,42 @@ def _list_all_minutes(
     )
 
 
+def _with_follow_up_calendar(
+    source: MeetingSource, dws: MeetingProducerDws, *, now: datetime,
+) -> MeetingSource:
+    end = now + timedelta(days=14)
+    try:
+        events = _list_all_calendar_events(
+            dws, start=now.isoformat(), end=end.isoformat(), require_complete=True,
+        )
+    except DwsError:
+        return source
+    other_attendees = {
+        person.name for person in source.participants
+        if person.user_id != source.current_user_id
+    }
+    entries = [
+        {
+            "event_id": event.event_id,
+            "title": event.title,
+            "start_time": event.start_time,
+            "organizer": event.organizer,
+            "attendees": event.attendees,
+        }
+        for event in events
+        if event.event_id and event.title and event.start_time
+        and other_attendees.intersection([event.organizer, *event.attendees])
+        and event.status.casefold() not in {"cancelled", "canceled", "deleted"}
+        and event.self_response_status.casefold() not in {"declined", "decline"}
+    ]
+    return source.model_copy(update={
+        "follow_up_calendar": entries,
+        "follow_up_calendar_window": [now.isoformat(), end.isoformat()],
+    })
+
+
 def _list_all_calendar_events(
-    dws: MeetingProducerDws, *, start: str, end: str
+    dws: MeetingProducerDws, *, start: str, end: str, require_complete: bool = False,
 ) -> list[DwsCalendarEvent]:
     events: list[DwsCalendarEvent] = []
     cursor = ""
@@ -2778,6 +2809,8 @@ def _list_all_calendar_events(
         if not has_more:
             return events
         if cursor in seen_cursors:
+            if require_complete:
+                raise DwsError("calendar pagination repeated a continuation cursor")
             return events
         seen_cursors.add(cursor)
     raise DwsError(

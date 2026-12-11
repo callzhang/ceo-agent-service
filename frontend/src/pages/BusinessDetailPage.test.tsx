@@ -38,17 +38,16 @@ describe("BusinessDetailPage", () => {
     command.mockReset();
   });
 
-  it("shows the action and reason together before the meeting metadata", async () => {
+  it("shows DingTalk follow-up references without a console action", async () => {
     const response = await getResource();
     getResource.mockResolvedValue({ ...response, item: { ...response.item,
+      metadata: [{ label: "钉钉日程", value: "RSI立项需求确认（过文档）" }],
       principal_notification: { action: "决定是否确认上线范围。", reason: "会议把最终决定交给本人。" },
     } });
     renderDetail("Meeting Attempt", "/api/console/meeting-attempts/:id", "/meeting-attempts/:runId", "/meeting-attempts/1");
 
-    expect(await screen.findByRole("heading", { name: "需要你处理" })).toBeVisible();
-    expect(screen.getByText("决定是否确认上线范围。")).toBeVisible();
-    expect(screen.getByText("提醒原因")).toBeVisible();
-    expect(screen.getByText("会议把最终决定交给本人。")).toBeVisible();
+    expect(await screen.findByText("RSI立项需求确认（过文档）")).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "需要你处理" })).not.toBeInTheDocument();
   });
 
   it("shows Attempt commands on an Attempt detail", async () => {
