@@ -14,6 +14,7 @@
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-ceo-quality-mail-detail-fixture | tests/test_email_web_api.py (retry note test only); tests/support/native_email_actions.py (optional provider operation for test setup) | Cover retry notes against the production projection and API so the fixture supplies the same facts as a real action | 2026-12-11 |
 
 Several agents (Claude Code sessions and Codex) edit this working tree at the
 same time. This file is the shared claim board: it exists so that two agents
