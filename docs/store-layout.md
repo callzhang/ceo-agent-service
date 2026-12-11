@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 工作项与输入 | Task 和 TaskInput | `app/work_summary_store.py` 负责 Work Summary 的输入和状态，其他工作项沿用各自的 Task、来源和内容存储模块 |
 | 运行与审核 | Run、独立审核与候选选择 | `LogicalRunStoreMixin`、`ReviewedCandidateStoreMixin` 和原 Store 的运行连接及事务 |
-| 动作与回执 | Action 和不可变回执 | `app/action_storage.py` 与共享动作生命周期，Store 保留跨任务和动作的事务 |
+| 动作与回执 | Action 和不可变回执 | `app/outbound_message_store.py` 负责准备及投递回执。共享动作生命周期和 `app/action_storage.py` 保存业务动作，Store 保留跨任务和动作的事务 |
 | 会议 | Meeting Task、结果和 Run | `app/meeting_store.py` 负责查询、领取、释放、修订、回执恢复和结果写入。准备消息和发送回执仍归共享动作存储 |
 | 邮件 | 邮件分类、动作计划、账号和观察记录 | `app/email_store.py` 使用原连接池，调用独立邮件及动作存储 |
 | 调度 | 调度定义、实例、配置快照与执行引用 | `app/scheduled_task_store.py` 负责定义、配置快照、实例写入和查询。跨任务的条件创建和回复派发保留在 `AutoReplyStore` |
