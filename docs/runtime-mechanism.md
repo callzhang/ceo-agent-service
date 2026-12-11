@@ -1279,7 +1279,7 @@ History 也显示定时触发（Derek 2026-09-25，类型「定时命令」/「�
 「History 语义」）：任何定时任务的失败触发（之后同一任务成功过一次即为 `recovered`）、Agent 形式任务因不可用
 被跳过的触发，以及结果不交给 Agent 的服务命令（听记同步、听记权限申请、OKR 周报）的每次成功运行；把结果交给
 Agent 的生产命令成功时不进 History，它们排入的每一项各自是一条 History。邮件 provider 动作同样进 History
-（类型「邮件动作」），失败口径与 Attention 相同。
+（类型「邮件动作」）。History 的列表、失败筛选、Attention 和状态统计共用邮件动作重试条件。已安排的延迟重读显示为待处理，缺少有效重试时间且不符合延迟重读条件的失败仍可见。
 
 History 的回复类记录以 task 为核心：列表行带 `task_id` 与 `run_count`，行内链接指向
 `/history/tasks/<task_id>`；该页只读取 `tasks`、`runs` 和 Attempt 投影，列出 task 的全部 run

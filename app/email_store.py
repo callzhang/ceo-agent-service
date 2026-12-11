@@ -804,7 +804,7 @@ def direct_action_retriable_sql(alias: str) -> str:
     """
 
     return (
-        f"(({alias}.next_attempt_at != '' AND ("
+        f"((datetime({alias}.next_attempt_at) IS NOT NULL AND ("
         f"{_explicit_direct_retry_sql(alias, 1)} OR ("
         f"{alias}.attempt_count < {DIRECT_ACTION_MAX_ATTEMPTS} "
         f"AND NOT {_explicit_direct_retry_sql(alias)})))"
@@ -827,26 +827,27 @@ def _direct_action_retry_outlook(
     """
 
     attempts = int(row["attempt_count"])
+    retriable = bool(row["retriable"])
     if explicit_retry_scheduled and not explicit_retry_configuration_matches:
         return {"retriable": False, "retry_note": "账户配置已变化，原恢复授权不能执行"}
-    if explicit_retry_scheduled and row["next_attempt_at"]:
+    if explicit_retry_scheduled and retriable:
         return {"retriable": True, "retry_note": "已安排一次明确恢复，不重置失败次数"}
     if explicit_retry_attempt:
         return {"retriable": False, "retry_note": "本次明确恢复已结束，不自动续试"}
     if row["provider_operation"] == "move_readback_unresolved":
         return {"retriable": False, "retry_note": "原邮件移动结果仍待核实"}
     if row["provider_operation"] == STATE_READBACK_UNRESOLVED:
-        if attempts < DIRECT_ACTION_MAX_ATTEMPTS and row["next_attempt_at"]:
+        if retriable:
             return {"retriable": True, "retry_note": "将继续只读核对原邮件状态"}
         return {"retriable": False, "retry_note": "原邮件动作结果仍待核实"}
     if attempts < DIRECT_ACTION_MAX_ATTEMPTS:
-        if row["next_attempt_at"]:
+        if retriable:
             return {
                 "retriable": True,
                 "retry_note": f"将自动重试（已试 {attempts}/{DIRECT_ACTION_MAX_ATTEMPTS} 次）",
             }
         return {"retriable": False, "retry_note": "这个错误不可重试"}
-    if row["retry_after_exhaustion"]:
+    if retriable:
         return {
             "retriable": True,
             "retry_note": f"已试 {attempts} 次，稍后仍会自动再试",
@@ -7915,8 +7916,8 @@ class EmailStore:
                 select actions.classification_id, actions.action_plan_id,
                        actions.created_at, actions.action_type,
                        actions.status, actions.error, actions.attempt_count,
-                       actions.next_attempt_at, actions.provider_operation,
-                       {_retry_after_exhaustion_sql('actions')} as retry_after_exhaustion,
+                       actions.provider_operation,
+                       {direct_action_retriable_sql('actions')} as retriable,
                        exists(select 1 from ({EMAIL_RETRY_SQL}) r where r.action_id=actions.action_id and r.attempt_number=actions.attempt_count) as explicit_retry_attempt,
                        exists(select 1 from ({EMAIL_RETRY_SQL}) r where r.action_id=actions.action_id and r.attempt_number=actions.attempt_count+1) as explicit_retry_scheduled,
                        {_direct_retry_configuration_sql('actions')} as explicit_retry_configuration_matches

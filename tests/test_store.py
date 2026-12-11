@@ -9940,7 +9940,11 @@ def test_scheduled_service_incident_resolution_uses_task_history_index(tmp_path,
     statement = next(sql for sql in statements if "update actions as error_event" in sql)
     with store._connect() as db:
         plan = [row[3] for row in db.execute("explain query plan " + statement)]
-    assert any("SEARCH run" in step and "scheduled_task_id=?" in step for step in plan), plan
+    assert any("SEARCH" in step and "event_id=?" in step for step in plan), plan
+    assert any(
+        "SEARCH" in step and "idx_schedule_occurrences_latest" in step and "scheduled_task_id=?" in step
+        for step in plan
+    ), plan
 
 
 def test_resolve_errors_recovered_by_scheduled_service_command(tmp_path: Path):

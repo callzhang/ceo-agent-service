@@ -21111,7 +21111,7 @@ class AutoReplyStore(
             """,
         }
         if (not source_tables or "actions" in source_tables) and self._email_actions_history_available():
-            from app.email_store import DIRECT_ACTION_MAX_ATTEMPTS, DIRECT_EMAIL_ACTION_SQL
+            from app.email_store import DIRECT_EMAIL_ACTION_SQL, direct_action_retriable_sql
 
             candidate_queries["actions"] = f"""
                 select actions.action_id as source_id,
@@ -21122,11 +21122,7 @@ class AutoReplyStore(
                 where actions.status='failed'
                   and actions.action_plan_id=coalesce(messages.current_action_plan_id, '')
                   and messages.status='processed'
-                  and not (
-                      actions.attempt_count<{DIRECT_ACTION_MAX_ATTEMPTS}
-                      and trim(actions.next_attempt_at)<>''
-                      and datetime(actions.next_attempt_at) is not null
-                  )
+                  and not {direct_action_retriable_sql('actions')}
             """
 
         candidate_keys: list[tuple[str, int, str]] = []
@@ -21917,7 +21913,7 @@ class AutoReplyStore(
         if (not source_tables or "actions" in source_tables) and self._email_actions_history_available():
             # The EmailStore projection gives the common Action id and its
             # current receipt facts; the domain source label remains stable.
-            from app.email_store import DIRECT_ACTION_MAX_ATTEMPTS, DIRECT_EMAIL_ACTION_SQL
+            from app.email_store import DIRECT_EMAIL_ACTION_SQL, direct_action_retriable_sql
 
             branches["actions"] = f"""
                 select
@@ -21937,10 +21933,7 @@ class AutoReplyStore(
                                  then actions.status else 'skipped' end
                         -- The same retry window as Attention and the status
                         -- page: a failure the worker will retry is pending.
-                        when actions.status='failed'
-                             and actions.attempt_count<{DIRECT_ACTION_MAX_ATTEMPTS}
-                             and trim(actions.next_attempt_at)<>''
-                             and datetime(actions.next_attempt_at) is not null
+                        when actions.status='failed' and {direct_action_retriable_sql('actions')}
                             then 'pending'
                         else actions.status
                     end as status,

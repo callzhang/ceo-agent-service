@@ -292,10 +292,10 @@ def _run_audit_with_replies(tmp_path, replies):
         )
 
     class AuditAdapter(FakeAdapter):
-        def build_command(self, **kwargs):
+        def build_command(self, *, model_only, **kwargs):
+            assert model_only is True
             assert kwargs.pop("project_doc_max_bytes") == 0
-            # model_only post-processing rewrites a real `codex exec` command line.
-            return [*super().build_command(**kwargs), "exec", "--json"]
+            return super().build_command(**kwargs)
 
     runner = MeetingAlignmentCodexRunner(
         routed_execution=RoutedCodexExecution(

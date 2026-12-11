@@ -1,4 +1,5 @@
 import threading
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -24,7 +25,8 @@ def test_dispatcher_failed_tick_does_not_report_recovery():
     assert ticks == []
 
 
-def test_dispatcher_start_clears_stale_health(monkeypatch, tmp_path):
+@pytest.mark.parametrize("successful_tick", [False, True])
+def test_dispatcher_keeps_failure_until_successful_tick(monkeypatch, tmp_path, successful_tick):
     db_path = tmp_path / "worker.sqlite3"
     store = AutoReplyStore(db_path)
     store.set_service_health_component(
@@ -40,11 +42,12 @@ def test_dispatcher_start_clears_stale_health(monkeypatch, tmp_path):
         pass
 
     class FakeDispatcher:
-        def __init__(self, **_kwargs):
-            pass
+        def __init__(self, *, tick_observer, **_kwargs):
+            self.tick_observer = tick_observer
 
         def run(self, *, stop_event):
-            del stop_event
+            if successful_tick:
+                self.tick_observer(datetime.now(UTC))
 
         def drain(self):
             raise StopDispatcher
@@ -76,10 +79,19 @@ def test_dispatcher_start_clears_stale_health(monkeypatch, tmp_path):
             wake_event=threading.Event(),
         )
 
-    [component] = AutoReplyStore(db_path).list_service_health_components()
-    assert component["component"] == "agent-cron-dispatcher"
-    assert component["state"] == "healthy"
-    assert component["status"] == "running"
-    assert component["latest_error"] == ""
-    assert component["latest_error_at"] == ""
+    components = {
+        row["component"]: row for row in AutoReplyStore(db_path).list_service_health_components()
+    }
+    component = components["agent-cron-dispatcher"]
+    if successful_tick:
+        assert component["state"] == "healthy"
+        assert component["status"] == "running"
+        assert component["latest_error"] == ""
+        assert component["latest_error_at"] == ""
+        assert components["service-worker"]["status"] == "running"
+    else:
+        assert component["state"] == "degraded"
+        assert component["status"] == "failed"
+        assert component["latest_error"] == "database disk image is malformed"
+        assert component["latest_error_at"] == "2026-09-11T00:44:08+00:00"
     assert component["latest_tick_at"]

@@ -14,7 +14,6 @@
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-ceo-quality-release-regressions | app/email_store.py and app/store.py (shared email projection); docs/action-entity-field-map.json; docs/architecture.md; docs/runtime-mechanism.md; tests/test_agent_cron_dispatcher_health.py; tests/test_history_types.py; tests/test_meeting_alignment_agent.py; tests/test_meeting_task_runtime_native.py; tests/test_status_snapshot_projection.py; tests/test_store.py (scheduler query-plan assertion); tests/deploy_gate_cases.txt | Reproduce and fix the ten Quality failures unique to the completed lean rollout; preserve baseline failures and coverage | 2026-12-11 |
 
 Several agents (Claude Code sessions and Codex) edit this working tree at the
 same time. This file is the shared claim board: it exists so that two agents

@@ -1855,9 +1855,9 @@
           "rule": "outbound_postfixes.channel",
           "inverse_rule": "Reconstruct outbound_postfixes.channel from actions.delivery_channel via direct; preserve source nullness and exact stored representation.",
           "consumers": [
-            "app/store.py:Store.prepare_outbound_postfix",
-            "app/store.py:Store.get_outbound_postfix",
-            "app/store.py:Store.record_outbound_postfix_receipt"
+            "app/outbound_message_store.py:OutboundMessageStoreMixin.prepare_outbound_postfix",
+            "app/outbound_message_store.py:OutboundMessageStoreMixin.get_outbound_postfix",
+            "app/outbound_message_store.py:OutboundMessageStoreMixin.record_outbound_postfix_receipt"
           ],
           "inverse_mapping": {
             "owner": "Action",
@@ -1867,19 +1867,19 @@
           },
           "consumer_assertions": [
             {
-              "location": "app/store.py:Store.prepare_outbound_postfix",
+              "location": "app/outbound_message_store.py:OutboundMessageStoreMixin.prepare_outbound_postfix",
               "source_field": "outbound_postfixes.channel",
               "target_owner": "Action",
               "target_field": "delivery_channel"
             },
             {
-              "location": "app/store.py:Store.get_outbound_postfix",
+              "location": "app/outbound_message_store.py:OutboundMessageStoreMixin.get_outbound_postfix",
               "source_field": "outbound_postfixes.channel",
               "target_owner": "Action",
               "target_field": "delivery_channel"
             },
             {
-              "location": "app/store.py:Store.record_outbound_postfix_receipt",
+              "location": "app/outbound_message_store.py:OutboundMessageStoreMixin.record_outbound_postfix_receipt",
               "source_field": "outbound_postfixes.channel",
               "target_owner": "Action",
               "target_field": "delivery_channel"
@@ -1895,9 +1895,9 @@
           "rule": "outbound_postfixes.delivery_key",
           "inverse_rule": "Reconstruct outbound_postfixes.delivery_key from actions.delivery_key via direct; preserve source nullness and exact stored representation.",
           "consumers": [
-            "app/store.py:Store.prepare_outbound_postfix",
-            "app/store.py:Store.get_outbound_postfix",
-            "app/store.py:Store.record_outbound_postfix_receipt"
+            "app/outbound_message_store.py:OutboundMessageStoreMixin.prepare_outbound_postfix",
+            "app/outbound_message_store.py:OutboundMessageStoreMixin.get_outbound_postfix",
+            "app/outbound_message_store.py:OutboundMessageStoreMixin.record_outbound_postfix_receipt"
           ],
           "inverse_mapping": {
             "owner": "Action",
@@ -1907,19 +1907,19 @@
           },
           "consumer_assertions": [
             {
-              "location": "app/store.py:Store.prepare_outbound_postfix",
+              "location": "app/outbound_message_store.py:OutboundMessageStoreMixin.prepare_outbound_postfix",
               "source_field": "outbound_postfixes.delivery_key",
               "target_owner": "Action",
               "target_field": "delivery_key"
             },
             {
-              "location": "app/store.py:Store.get_outbound_postfix",
+              "location": "app/outbound_message_store.py:OutboundMessageStoreMixin.get_outbound_postfix",
               "source_field": "outbound_postfixes.delivery_key",
               "target_owner": "Action",
               "target_field": "delivery_key"
             },
             {
-              "location": "app/store.py:Store.record_outbound_postfix_receipt",
+              "location": "app/outbound_message_store.py:OutboundMessageStoreMixin.record_outbound_postfix_receipt",
               "source_field": "outbound_postfixes.delivery_key",
               "target_owner": "Action",
               "target_field": "delivery_key"
@@ -1935,9 +1935,9 @@
           "rule": "outbound_postfixes.final_body; retain until independent exact readback proves retirement",
           "inverse_rule": "Reconstruct outbound_postfixes.final_body from actions.prepared_body via direct; preserve source nullness and exact stored representation.",
           "consumers": [
-            "app/store.py:Store.prepare_outbound_postfix",
-            "app/store.py:Store.get_outbound_postfix",
-            "app/store.py:Store.record_outbound_postfix_receipt"
+            "app/outbound_message_store.py:OutboundMessageStoreMixin.prepare_outbound_postfix",
+            "app/outbound_message_store.py:OutboundMessageStoreMixin.get_outbound_postfix",
+            "app/outbound_message_store.py:OutboundMessageStoreMixin.record_outbound_postfix_receipt"
           ],
           "inverse_mapping": {
             "owner": "Action",
@@ -1947,19 +1947,19 @@
           },
           "consumer_assertions": [
             {
-              "location": "app/store.py:Store.prepare_outbound_postfix",
+              "location": "app/outbound_message_store.py:OutboundMessageStoreMixin.prepare_outbound_postfix",
               "source_field": "outbound_postfixes.final_body",
               "target_owner": "Action",
               "target_field": "prepared_body"
             },
             {
-              "location": "app/store.py:Store.get_outbound_postfix",
+              "location": "app/outbound_message_store.py:OutboundMessageStoreMixin.get_outbound_postfix",
               "source_field": "outbound_postfixes.final_body",
               "target_owner": "Action",
               "target_field": "prepared_body"
             },
             {
-              "location": "app/store.py:Store.record_outbound_postfix_receipt",
+              "location": "app/outbound_message_store.py:OutboundMessageStoreMixin.record_outbound_postfix_receipt",
               "source_field": "outbound_postfixes.final_body",
               "target_owner": "Action",
               "target_field": "prepared_body"
@@ -1975,9 +1975,9 @@
           "rule": "outbound_postfixes.feedback_token",
           "inverse_rule": "Reconstruct outbound_postfixes.feedback_token from actions.feedback_token via direct; preserve source nullness and exact stored representation.",
           "consumers": [
-            "app/store.py:Store.prepare_outbound_postfix",
-            "app/store.py:Store.get_outbound_postfix",
-            "app/store.py:Store.record_outbound_postfix_receipt"
+            "app/outbound_message_store.py:OutboundMessageStoreMixin.prepare_outbound_postfix",
+            "app/outbound_message_store.py:OutboundMessageStoreMixin.get_outbound_postfix",
+            "app/outbound_message_store.py:OutboundMessageStoreMixin.record_outbound_postfix_receipt"
           ],
           "inverse_mapping": {
             "owner": "Action",
@@ -1987,19 +1987,19 @@
           },
           "consumer_assertions": [
             {
-              "location": "app/store.py:Store.prepare_outbound_postfix",
+              "location": "app/outbound_message_store.py:OutboundMessageStoreMixin.prepare_outbound_postfix",
               "source_field": "outbound_postfixes.feedback_token",
               "target_owner": "Action",
               "target_field": "feedback_token"
             },
             {
-              "location": "app/store.py:Store.get_outbound_postfix",
+              "location": "app/outbound_message_store.py:OutboundMessageStoreMixin.get_outbound_postfix",
               "source_field": "outbound_postfixes.feedback_token",
               "target_owner": "Action",
               "target_field": "feedback_token"
             },
             {
-              "location": "app/store.py:Store.record_outbound_postfix_receipt",
+              "location": "app/outbound_message_store.py:OutboundMessageStoreMixin.record_outbound_postfix_receipt",
               "source_field": "outbound_postfixes.feedback_token",
               "target_owner": "Action",
               "target_field": "feedback_token"
@@ -2015,9 +2015,9 @@
           "rule": "outbound_postfixes.postfix_version",
           "inverse_rule": "Reconstruct outbound_postfixes.postfix_version from actions.postfix_version via direct; preserve source nullness and exact stored representation.",
           "consumers": [
-            "app/store.py:Store.prepare_outbound_postfix",
-            "app/store.py:Store.get_outbound_postfix",
-            "app/store.py:Store.record_outbound_postfix_receipt"
+            "app/outbound_message_store.py:OutboundMessageStoreMixin.prepare_outbound_postfix",
+            "app/outbound_message_store.py:OutboundMessageStoreMixin.get_outbound_postfix",
+            "app/outbound_message_store.py:OutboundMessageStoreMixin.record_outbound_postfix_receipt"
           ],
           "inverse_mapping": {
             "owner": "Action",
@@ -2027,19 +2027,19 @@
           },
           "consumer_assertions": [
             {
-              "location": "app/store.py:Store.prepare_outbound_postfix",
+              "location": "app/outbound_message_store.py:OutboundMessageStoreMixin.prepare_outbound_postfix",
               "source_field": "outbound_postfixes.postfix_version",
               "target_owner": "Action",
               "target_field": "postfix_version"
             },
             {
-              "location": "app/store.py:Store.get_outbound_postfix",
+              "location": "app/outbound_message_store.py:OutboundMessageStoreMixin.get_outbound_postfix",
               "source_field": "outbound_postfixes.postfix_version",
               "target_owner": "Action",
               "target_field": "postfix_version"
             },
             {
-              "location": "app/store.py:Store.record_outbound_postfix_receipt",
+              "location": "app/outbound_message_store.py:OutboundMessageStoreMixin.record_outbound_postfix_receipt",
               "source_field": "outbound_postfixes.postfix_version",
               "target_owner": "Action",
               "target_field": "postfix_version"
@@ -2055,9 +2055,9 @@
           "rule": "outbound_postfixes.created_at records preparation time, not dispatch or receipt time",
           "inverse_rule": "Reconstruct outbound_postfixes.created_at from actions.prepared_at via direct; preserve source nullness and exact stored representation.",
           "consumers": [
-            "app/store.py:Store.prepare_outbound_postfix",
-            "app/store.py:Store.get_outbound_postfix",
-            "app/store.py:Store.record_outbound_postfix_receipt"
+            "app/outbound_message_store.py:OutboundMessageStoreMixin.prepare_outbound_postfix",
+            "app/outbound_message_store.py:OutboundMessageStoreMixin.get_outbound_postfix",
+            "app/outbound_message_store.py:OutboundMessageStoreMixin.record_outbound_postfix_receipt"
           ],
           "inverse_mapping": {
             "owner": "Action",
@@ -2067,19 +2067,19 @@
           },
           "consumer_assertions": [
             {
-              "location": "app/store.py:Store.prepare_outbound_postfix",
+              "location": "app/outbound_message_store.py:OutboundMessageStoreMixin.prepare_outbound_postfix",
               "source_field": "outbound_postfixes.created_at",
               "target_owner": "Action",
               "target_field": "prepared_at"
             },
             {
-              "location": "app/store.py:Store.get_outbound_postfix",
+              "location": "app/outbound_message_store.py:OutboundMessageStoreMixin.get_outbound_postfix",
               "source_field": "outbound_postfixes.created_at",
               "target_owner": "Action",
               "target_field": "prepared_at"
             },
             {
-              "location": "app/store.py:Store.record_outbound_postfix_receipt",
+              "location": "app/outbound_message_store.py:OutboundMessageStoreMixin.record_outbound_postfix_receipt",
               "source_field": "outbound_postfixes.created_at",
               "target_owner": "Action",
               "target_field": "prepared_at"
@@ -2095,9 +2095,9 @@
           "rule": "prepared_action_definitions.SLOTS.outbound_postfix_receipts.provider_result_json; preserve exact value",
           "inverse_rule": "Reconstruct outbound_postfixes.postfix_receipt_provider_result_json from action_receipts.provider_result_json via direct; preserve source nullness and exact stored representation.",
           "consumers": [
-            "app/store.py:Store.prepare_outbound_postfix",
-            "app/store.py:Store.get_outbound_postfix",
-            "app/store.py:Store.record_outbound_postfix_receipt"
+            "app/outbound_message_store.py:OutboundMessageStoreMixin.prepare_outbound_postfix",
+            "app/outbound_message_store.py:OutboundMessageStoreMixin.get_outbound_postfix",
+            "app/outbound_message_store.py:OutboundMessageStoreMixin.record_outbound_postfix_receipt"
           ],
           "inverse_mapping": {
             "owner": "Action Receipt",
@@ -2107,19 +2107,19 @@
           },
           "consumer_assertions": [
             {
-              "location": "app/store.py:Store.prepare_outbound_postfix",
+              "location": "app/outbound_message_store.py:OutboundMessageStoreMixin.prepare_outbound_postfix",
               "source_field": "outbound_postfixes.postfix_receipt_provider_result_json",
               "target_owner": "Action Receipt",
               "target_field": "provider_result_json"
             },
             {
-              "location": "app/store.py:Store.get_outbound_postfix",
+              "location": "app/outbound_message_store.py:OutboundMessageStoreMixin.get_outbound_postfix",
               "source_field": "outbound_postfixes.postfix_receipt_provider_result_json",
               "target_owner": "Action Receipt",
               "target_field": "provider_result_json"
             },
             {
-              "location": "app/store.py:Store.record_outbound_postfix_receipt",
+              "location": "app/outbound_message_store.py:OutboundMessageStoreMixin.record_outbound_postfix_receipt",
               "source_field": "outbound_postfixes.postfix_receipt_provider_result_json",
               "target_owner": "Action Receipt",
               "target_field": "provider_result_json"
@@ -2135,9 +2135,9 @@
           "rule": "prepared_action_definitions.SLOTS.outbound_postfix_receipts.created_at; provider receipt clock",
           "inverse_rule": "Reconstruct outbound_postfixes.postfix_receipt_created_at from action_receipts.observed_at via direct; preserve source nullness and exact stored representation.",
           "consumers": [
-            "app/store.py:Store.prepare_outbound_postfix",
-            "app/store.py:Store.get_outbound_postfix",
-            "app/store.py:Store.record_outbound_postfix_receipt"
+            "app/outbound_message_store.py:OutboundMessageStoreMixin.prepare_outbound_postfix",
+            "app/outbound_message_store.py:OutboundMessageStoreMixin.get_outbound_postfix",
+            "app/outbound_message_store.py:OutboundMessageStoreMixin.record_outbound_postfix_receipt"
           ],
           "inverse_mapping": {
             "owner": "Action Receipt",
@@ -2147,19 +2147,19 @@
           },
           "consumer_assertions": [
             {
-              "location": "app/store.py:Store.prepare_outbound_postfix",
+              "location": "app/outbound_message_store.py:OutboundMessageStoreMixin.prepare_outbound_postfix",
               "source_field": "outbound_postfixes.postfix_receipt_created_at",
               "target_owner": "Action Receipt",
               "target_field": "observed_at"
             },
             {
-              "location": "app/store.py:Store.get_outbound_postfix",
+              "location": "app/outbound_message_store.py:OutboundMessageStoreMixin.get_outbound_postfix",
               "source_field": "outbound_postfixes.postfix_receipt_created_at",
               "target_owner": "Action Receipt",
               "target_field": "observed_at"
             },
             {
-              "location": "app/store.py:Store.record_outbound_postfix_receipt",
+              "location": "app/outbound_message_store.py:OutboundMessageStoreMixin.record_outbound_postfix_receipt",
               "source_field": "outbound_postfixes.postfix_receipt_created_at",
               "target_owner": "Action Receipt",
               "target_field": "observed_at"
@@ -2175,9 +2175,9 @@
           "rule": "prepared_action_definitions.SLOTS.native_reply_dispatches.created_at; dispatch clock",
           "inverse_rule": "Reconstruct outbound_postfixes.postfix_dispatch_created_at from action_receipts.dispatched_at via direct; preserve source nullness and exact stored representation.",
           "consumers": [
-            "app/store.py:Store.prepare_outbound_postfix",
-            "app/store.py:Store.get_outbound_postfix",
-            "app/store.py:Store.record_outbound_postfix_receipt"
+            "app/outbound_message_store.py:OutboundMessageStoreMixin.prepare_outbound_postfix",
+            "app/outbound_message_store.py:OutboundMessageStoreMixin.get_outbound_postfix",
+            "app/outbound_message_store.py:OutboundMessageStoreMixin.record_outbound_postfix_receipt"
           ],
           "inverse_mapping": {
             "owner": "Action Receipt",
@@ -2187,19 +2187,19 @@
           },
           "consumer_assertions": [
             {
-              "location": "app/store.py:Store.prepare_outbound_postfix",
+              "location": "app/outbound_message_store.py:OutboundMessageStoreMixin.prepare_outbound_postfix",
               "source_field": "outbound_postfixes.postfix_dispatch_created_at",
               "target_owner": "Action Receipt",
               "target_field": "dispatched_at"
             },
             {
-              "location": "app/store.py:Store.get_outbound_postfix",
+              "location": "app/outbound_message_store.py:OutboundMessageStoreMixin.get_outbound_postfix",
               "source_field": "outbound_postfixes.postfix_dispatch_created_at",
               "target_owner": "Action Receipt",
               "target_field": "dispatched_at"
             },
             {
-              "location": "app/store.py:Store.record_outbound_postfix_receipt",
+              "location": "app/outbound_message_store.py:OutboundMessageStoreMixin.record_outbound_postfix_receipt",
               "source_field": "outbound_postfixes.postfix_dispatch_created_at",
               "target_owner": "Action Receipt",
               "target_field": "dispatched_at"

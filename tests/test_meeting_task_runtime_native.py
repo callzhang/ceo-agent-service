@@ -136,7 +136,7 @@ def test_ready_delivery_claims_are_native_separate_from_analysis_and_release_by_
     assert {job.id for job in reset} == {task_ids[1]}
 
 
-def test_meeting_sender_receipt_interruption_retries_same_saved_key_and_uuid_once(tmp_path):
+def test_meeting_sender_receipt_interruption_reads_original_delivery(tmp_path):
     from uuid import NAMESPACE_URL, uuid5
 
     from app.meeting_alignment_delivery import deliver_meeting_alignment
@@ -148,6 +148,7 @@ def test_meeting_sender_receipt_interruption_retries_same_saved_key_and_uuid_onc
             super().__init__()
             self.calls = []
             self.effects = {}
+            self.readbacks = []
 
         def send_message(self, conversation_id, text, **kwargs):
             request_id = kwargs["idempotency_uuid"]
@@ -157,6 +158,15 @@ def test_meeting_sender_receipt_interruption_retries_same_saved_key_and_uuid_onc
                     "success": True,
                     "result": {"openMessageId": f"message-{len(self.effects) + 1}"},
                 }
+            return self.effects[request_id]
+
+        def reconcile_message_send(self, conversation, text, *, not_before):
+            target = conversation.open_conversation_id
+            self.readbacks.append((target, text, not_before))
+            [request_id] = [
+                request_id for request_id, original_target, original_text in self.calls
+                if (original_target, original_text) == (target, text)
+            ]
             return self.effects[request_id]
 
     store = _AssembledMeetingStore(tmp_path / "assembled-sender.sqlite3")
@@ -171,6 +181,7 @@ def test_meeting_sender_receipt_interruption_retries_same_saved_key_and_uuid_onc
     dws = IdempotentDws()
     sender = ServiceMessageSender(store=store, dingtalk=dws)
     store.db.execute("create temp trigger interrupt_meeting_receipt before insert on action_receipts "
+                     "when new.provider_result_json is not null "
                      "begin select raise(abort,'simulated process interruption before receipt commit'); end")
     with pytest.raises(sqlite3.IntegrityError, match="simulated process interruption"):
         deliver_meeting_alignment(send_decision(), meeting_source(), dws,
@@ -191,8 +202,11 @@ def test_meeting_sender_receipt_interruption_retries_same_saved_key_and_uuid_onc
     replay = deliver_meeting_alignment(send_decision(), meeting_source(), dws,
                                        message_sender=sender, delivery_key=key)
     expected_uuid = str(uuid5(NAMESPACE_URL, f"dingtalk:{scoped}"))
-    assert [call[0] for call in dws.calls] == [expected_uuid, expected_uuid]
+    assert [call[0] for call in dws.calls] == [expected_uuid]
     assert len(dws.effects) == 1
+    [(target, text, since)] = dws.readbacks
+    assert (target, text) == (delivered.target_id, prepared.final_body)
+    assert since == store.get_prepared_dispatch_time("dingtalk", scoped, operation="send_message")
     assert store.get_outbound_postfix_receipt("dingtalk", scoped) == delivered.send_result == replay.send_result
     assert delivered.message_text == replay.message_text == prepared.final_body
 

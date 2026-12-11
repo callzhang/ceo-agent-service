@@ -376,13 +376,18 @@ def test_email_provider_actions_appear_with_the_attention_failure_rule(
     # Exhausted: failed in History, as in Attention.
     _email_action(
         email, number=3, outcome="exhausted",
-        error="provider_read_failed:ImapMessageUnavailable",
+        error="provider_read_failed:ImapMessageLookupAmbiguous",
     )
     # Inside its retry window: the worker will run it again.
     _email_action(email, number=4, outcome="retry", error="stale_processing_recovered")
     # A superseded plan's failure will never be executed.
     _email_action(
         email, number=5, outcome="superseded",
+        error="provider_read_failed:ImapMessageUnavailable",
+    )
+    # A missing MOVE source uses the provider-specific delayed read after the ordinary budget.
+    _email_action(
+        email, number=6, outcome="exhausted",
         error="provider_read_failed:ImapMessageUnavailable",
     )
 
@@ -396,7 +401,8 @@ def test_email_provider_actions_appear_with_the_attention_failure_rule(
 
     statuses = {selected(row): row["status"] for row in rows}
     assert statuses == {
-        "9001": "done", "9002": "done", "9003": "failed", "9004": "pending", "9005": "skipped",
+        "9001": "done", "9002": "done", "9003": "failed", "9004": "pending",
+        "9005": "skipped", "9006": "pending",
     }
     first = next(row for row in rows if selected(row) == "9001")
     assert first["title"] == "MorningStar Technical Deepdive"
@@ -408,7 +414,7 @@ def test_email_provider_actions_appear_with_the_attention_failure_rule(
     flagged = next(row for row in rows if selected(row) == "9002")
     assert flagged["summary"] == "标为重要"
     assert [row["summary"] for row in failed] == [
-        "移动到「工作」：provider_read_failed:ImapMessageUnavailable"
+        "移动到「工作」：provider_read_failed:ImapMessageLookupAmbiguous"
     ]
     # One failed email action in History, and the same one in Attention.
     assert len([row for row in attention if row["category"] == "Email action"]) == 1
