@@ -170,6 +170,7 @@ class CodexRuntimeAdapter:
         project_doc_max_bytes: int | None = None,
         tool_approval_modes_by_server: dict[str, dict[str, str]] | None = None,
         direct_mcp_namespaces: tuple[str, ...] = (),
+        model_only: bool = False,
     ) -> list[str]:
         configured_route = self._configured_route(route)
         provider = self._provider_for(configured_route)
@@ -219,6 +220,10 @@ class CodexRuntimeAdapter:
             # An OpenAI-compatible endpoint does not imply support for them.
             defer_tool_discovery=openai_responses,
         )
+        if model_only:
+            from app.wechat.codex_safety import make_model_only_agent_command
+
+            make_model_only_agent_command(command)
         return command
 
     def build_role_invocation(

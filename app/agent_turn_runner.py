@@ -44,7 +44,6 @@ from app.agent_runtime_router import (
 )
 from app.claude_runtime_adapter import (
     ClaudeEventNormalizer,
-    CLAUDE_MAX_TURNS_PER_INVOCATION,
     ClaudeInputTooLargeError,
     ClaudeRuntimeAdapter,
     claude_input_contract,
@@ -1296,10 +1295,9 @@ class AgentTurnProcess(Generic[ResultT]):
                         claude_consumer_output_schema(consumer_purpose)
                         if run.role is AgentRole.CONSUMER else None
                     )
-                    command = claude_adapter.build_command(
+                    command, command_env, claude_normalizer = claude_adapter.build_invocation(
                         route=route,
                         session_id=route_session_id,
-                        max_turns=CLAUDE_MAX_TURNS_PER_INVOCATION,
                         reasoning_effort=self.reasoning_effort or None,
                         json_schema=claude_schema,
                         policy=(
@@ -1316,11 +1314,6 @@ class AgentTurnProcess(Generic[ResultT]):
                             )
                         ),
                     )
-                    claude_normalizer = claude_adapter.new_event_normalizer(
-                        expected_session_id=route_session_id,
-                        json_schema=claude_schema,
-                    )
-                    command_env = claude_adapter.build_env(route)
                 elif route.runtime_kind is RuntimeKind.FRIDAY_RUNTIME:
                     if self.friday_adapter is None:
                         self.friday_adapter = FridayRuntimeAdapter(self.runtime_config)

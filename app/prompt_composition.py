@@ -69,9 +69,16 @@ def append_runtime_context(developer: str, runtime_context: str) -> str:
     return developer + "\n\n" + runtime_context
 
 
+_TASK_RUNTIME_INVARIANTS = (
+    "## Runtime Invariants\n"
+    "Preserve typed proposal contracts and session boundaries. "
+    "Match the output contract supplied for this turn."
+)
+
+
 def assemble_consumer_task(*, task_context: str, scheduled_prompt: str = "", continuation: str = "") -> str:
     return (
-        "## Runtime Invariants\nPreserve typed proposal contracts and session boundaries. The proposal must match the supplied JSON Schema exactly.\n\n"
+        _TASK_RUNTIME_INVARIANTS + "\n\n"
         + ("## Scheduled Consumer Prompt\n" + scheduled_prompt + "\n\n" if scheduled_prompt else "")
         + task_context + continuation
     )
@@ -90,8 +97,7 @@ def _task_content_sections(
             "任务运行约束",
             "服务任务合同",
             "task",
-            "## Runtime Invariants\nPreserve typed proposal contracts and session boundaries. "
-            "The proposal must match the supplied JSON Schema exactly.",
+            _TASK_RUNTIME_INVARIANTS,
         )
     ]
     if scheduled_prompt:

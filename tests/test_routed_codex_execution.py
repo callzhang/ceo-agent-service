@@ -29,7 +29,7 @@ from app.agent_runtime_router import (
 )
 from app.codex_runtime_adapter import CodexRuntimeAdapter
 from app.agent_result import parse_agent_text_result, parse_typed_agent_result
-from app.claude_runtime_adapter import CLAUDE_MAX_TURNS_PER_INVOCATION
+from app.claude_runtime_adapter import CLAUDE_MAX_TURNS_PER_INVOCATION, ClaudeRuntimeAdapter
 from app.friday_runtime_adapter import FridayExecutionResult, FridayRuntimeError
 from app.process_runner import ProcessRunResult
 from tests.support.native_task_fields import set_native_task_fields
@@ -71,6 +71,8 @@ class FakeClaudeNormalizer:
 
 
 class FakeClaudeAdapter:
+    build_invocation = ClaudeRuntimeAdapter.build_invocation
+
     def __init__(self) -> None:
         self.commands: list[list[str]] = []
 
@@ -2667,7 +2669,6 @@ def test_claude_attempt_range_uses_native_lines_not_codex_or_stdout(tmp_path, mo
 def test_claude_declared_schema_reaches_native_cli_and_strict_parser(
     tmp_path, monkeypatch
 ):
-    from app.claude_runtime_adapter import ClaudeRuntimeAdapter
 
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
     store = AutoReplyStore(tmp_path / "claude-schema.sqlite3")
