@@ -58,6 +58,7 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-ceo-lean-mail-retry | app/email_store.py direct-action retry predicates and query projections only, tests/test_email_web_api.py failed-action progress regression, scoped architecture/runtime docs | Keep the existing queue behavior and align list, detail, and counts for temporarily unreadable mail actions after the normal retry budget. | 2026-12-11 |
 
 
 
