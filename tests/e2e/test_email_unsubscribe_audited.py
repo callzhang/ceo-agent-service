@@ -49,6 +49,7 @@ from app.email_unsubscribe_direct import (
     DirectEmailUnsubscribeOperation,
     run_unsubscribe_in_dedicated_profile,
 )
+from app.service_browser import EGO_EXECUTABLE
 from app.store import AutoReplyStore
 
 
@@ -415,6 +416,19 @@ def test_direct_email_worker_unsubscribes_two_page_flow_and_preserves_evidence(
                 "profile_path": profile.profile_dir,
             }
         )
+        if not EGO_EXECUTABLE.exists():
+            # Production launches the installed Ego Lite application, which
+            # exists only on the operator's Mac. Anywhere else (CI) the same
+            # dedicated, validated profile runs in the system Chrome (preinstalled on
+            # CI runners; the python-tests job installs no Playwright browser)
+            # so the unsubscribe flow itself is still exercised end to end.
+            return playwright.chromium.launch_persistent_context(
+                user_data_dir=str(profile.prepare()),
+                channel="chrome",
+                headless=True,
+                accept_downloads=False,
+                **kwargs,
+            )
         return launch_persistent_email_context(
             playwright,
             profile,

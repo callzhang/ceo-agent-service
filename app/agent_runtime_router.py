@@ -2081,6 +2081,43 @@ class RoutedCodexExecution:
         failure: RuntimeFailure,
         required_capabilities: frozenset[str],
     ) -> RuntimeRouteDecision:
+        decision = self._select_route_after_failure(
+            workload_kind=workload_kind,
+            workload_key=workload_key,
+            agent_run_id=agent_run_id,
+            failed_attempt=failed_attempt,
+            failure=failure,
+            required_capabilities=required_capabilities,
+        )
+        if (
+            decision.route is None
+            and decision.reason == "no_eligible_route"
+            and self._refresh_runtime_capabilities is not None
+        ):
+            # A failed attempt can run for minutes (an idle timeout), so the
+            # successor's probe snapshot may have lapsed meanwhile. Re-probe
+            # once at this no-route boundary, as the first-route decision does.
+            self._refresh_runtime_capabilities(force=True)
+            decision = self._select_route_after_failure(
+                workload_kind=workload_kind,
+                workload_key=workload_key,
+                agent_run_id=agent_run_id,
+                failed_attempt=failed_attempt,
+                failure=failure,
+                required_capabilities=required_capabilities,
+            )
+        return decision
+
+    def _select_route_after_failure(
+        self,
+        *,
+        workload_kind: str,
+        workload_key: str,
+        agent_run_id: int | None,
+        failed_attempt: AgentRuntimeAttempt,
+        failure: RuntimeFailure,
+        required_capabilities: frozenset[str],
+    ) -> RuntimeRouteDecision:
         if agent_run_id is None:
             return self._router.next_operation_route(
                 workload_kind=workload_kind,

@@ -2476,3 +2476,5 @@ Stalled recovery also refuses live dispatcher owners, unexpired or unparseable R
 钉钉公司文档归档检查可通过原角色工具读取确切 Wiki 节点及知识空间：`read_dingtalk_wiki_node` 取原件/父目录元数据，`read_dingtalk_wiki_space` 取空间详情。Consumer 与 Audit 使用相同的只读原生 DWS 入口，保留原始字段和权限错误，不根据分享权限、作者或链接外观生成合规结论，不执行迁移、改权或通知；业务判断由安装的 `company-document-check` Skill 承载。
 
 备份完整性回归的 WAL 造数连接在事务提交后显式关闭，保证测试读取主文件字节前已完成检查点，不依赖垃圾回收触发写回；原来的完整性失败保护、旧备份保留与源文件逐字节不变断言保持。
+
+路由故障转移前的能力探测刷新：一次失败的尝试可能跑很久（例如 Codex 空闲超时 120 秒），后继路由的探测快照在此期间可能已过期，导致“没有可用路由”并让退订页面判读等操作性任务直接失败（Attempt 19391）。故障转移选不到路由（`no_eligible_route`）时，与首选路由决策一致，强制重新探测一次再选择；暂停、能力缺失、已尝试路由等其他排除条件不变。
