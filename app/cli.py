@@ -64,6 +64,7 @@ from app.feedback_spike import (
     build_events_url,
     send_feedback_spike_links,
 )
+from app.failure_recovery import is_runtime_authentication_failure
 from app.external_retry import (
     MAX_AUTOMATIC_ATTEMPTS,
     MAX_AUTOMATIC_RETRIES,
@@ -119,7 +120,6 @@ from app.worker import (
     RECOVERABLE_AGENT_RUNTIME_ERRORS,
     _is_codex_provider_recovery_wait_reason,
     _is_runtime_outage_error,
-    _is_terminal_codex_auth_failure,
     _normalize_codex_stop_error_reason,
 )
 from app.codex_capacity import (
@@ -1960,7 +1960,7 @@ def reconcile_failed_agent_message_command(
 def _should_retry_work_summary_input(error: Exception | str, attempts: int) -> bool:
     error_text = str(error)
     normalized_error = _normalize_codex_stop_error_reason(error_text)
-    if _is_terminal_codex_auth_failure(normalized_error):
+    if is_runtime_authentication_failure(normalized_error):
         return False
     if attempts >= WORK_SUMMARY_TRANSIENT_RETRY_ATTEMPTS:
         return False

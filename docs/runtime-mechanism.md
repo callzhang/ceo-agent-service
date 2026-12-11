@@ -211,6 +211,8 @@ workload 进入 `RoutedCodexExecution`，共用模型路由、会话、runtime a
 
 ## 标准生命周期
 
+失败回合保留原始错误码以及由运行时类型得出的失败类别。新出现的未知错误码保留为未分类。适配器已判定认证失败时，路由器仍可按能力尝试其他线路，回合最终失败后不再以普通任务重试重复提交。
+
 ```text
 pending -> processing -> done
                      -> failed

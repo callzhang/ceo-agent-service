@@ -57,6 +57,7 @@ from app.config import (
 )
 from app.corpus import MEDIA_OR_LINK_PATTERN, count_information_units
 from app.external_retry import MAX_AUTOMATIC_ATTEMPTS
+from app.failure_recovery import is_runtime_authentication_failure
 from app.outbound_postfix import outbound_body_echo_key
 from app.dispatcher.models import ClaimGuard
 from app.dws_client import (
@@ -404,12 +405,6 @@ def _is_runtime_outage_error(exc: BaseException) -> bool:
             or current.__context__
         )
     return False
-
-
-def _is_terminal_codex_auth_failure(reason: str) -> bool:
-    return reason.startswith(
-        (CODEX_PROVIDER_AUTH_FAILED_PREFIX, CODEX_LOGIN_REQUIRED_PREFIX)
-    )
 
 
 def _extract_text_emotion_id(payload: object) -> str:
@@ -1997,12 +1992,12 @@ class DingTalkAutoReplyWorker:
                 authorization_wait_error = _normalize_codex_stop_error_reason(error)
                 if _continues_codex_capacity_wait(task, authorization_wait_error):
                     authorization_wait_error = CODEX_PROVIDER_CAPACITY_EXHAUSTED
-                terminal_codex_auth_failure = _is_terminal_codex_auth_failure(
+                terminal_runtime_auth_failure = is_runtime_authentication_failure(
                     authorization_wait_error
                 )
-                if terminal_codex_auth_failure:
+                if terminal_runtime_auth_failure:
                     error = authorization_wait_error
-                if not terminal_codex_auth_failure and (
+                if not terminal_runtime_auth_failure and (
                     self._is_authorization_error(exc)
                     or _is_codex_provider_recovery_wait_reason(
                         authorization_wait_error
@@ -2119,7 +2114,7 @@ class DingTalkAutoReplyWorker:
                     task_status, attempt_id = self._record_agent_runtime_failure_attempt(
                         task,
                         error,
-                        retryable=not terminal_codex_auth_failure,
+                        retryable=not terminal_runtime_auth_failure,
                         prior_run_snapshot=run_snapshot,
                         allow_clean_session_retry=False,
                     )

@@ -29,6 +29,7 @@ from app.agent_effects import (
 from app.agent_result import ResultParseError
 from app.agent_wire_contracts import claude_consumer_output_schema
 from app.reviewed_sources import ReviewedSourceReadError
+from app.failure_recovery import is_runtime_authentication_failure, runtime_failure_category, runtime_failure_class
 from app.task_artifacts import task_artifact_directory
 from app.agent_runtime_config import AgentRuntimeConfig, load_runtime_config
 from app.agent_runtime_contracts import (
@@ -574,7 +575,9 @@ def _agent_process_error_code(exc: Exception) -> str:
     explicit_code = getattr(exc, "code", "")
     if isinstance(explicit_code, str) and explicit_code.startswith("runtime_"):
         return explicit_code
-    if code.startswith((CODEX_PROVIDER_AUTH_FAILED, CODEX_LOGIN_REQUIRED)):
+    if isinstance(explicit_code, str) and is_runtime_authentication_failure(explicit_code):
+        return explicit_code
+    if is_runtime_authentication_failure(code):
         return code
     if code in {
         CODEX_PROVIDER_UNAVAILABLE,
@@ -775,10 +778,6 @@ def _result_parse_error_detail(exc: ResultParseError) -> str:
                 return "; ".join(fields[:8])
         current = current.__cause__ or current.__context__
     return str(exc)[:240]
-
-
-def _is_terminal_codex_auth_failure(code: str) -> bool:
-    return code.startswith((CODEX_PROVIDER_AUTH_FAILED, CODEX_LOGIN_REQUIRED))
 
 
 def _claude_input_contract(*, prompt: str, developer_instructions: str) -> str:
@@ -1667,6 +1666,7 @@ class AgentTurnProcess(Generic[ResultT]):
                 stage="result",
                 source="codex",
                 session_continuable=True,
+                failure_class=RuntimeFailureClass.RESULT,
             )
             raise
         except RoutedCodexExecutionError as exc:
@@ -2039,6 +2039,7 @@ class AgentTurnProcess(Generic[ResultT]):
             source="runtime",
             source_code=exc.failure_code or exc.code,
             session_continuable=True,
+            failure_class=exc.failure_class,
             retryable=(
                 exc.retryable_external_dependency
                 if exc.failure_class is not None
@@ -2057,15 +2058,18 @@ class AgentTurnProcess(Generic[ResultT]):
         source_code: str = "",
         session_continuable: bool = False,
         retryable: bool | None = None,
+        failure_class: RuntimeFailureClass | None = None,
     ) -> None:
         persisted = self.store.get_agent_run(run.id)
         if persisted is not None and persisted.status == "running":
-            terminal_auth_failure = _is_terminal_codex_auth_failure(code)
+            runtime_class = runtime_failure_class(code, failure_class)
+            terminal_auth_failure = is_runtime_authentication_failure(code, runtime_class)
             self.store.fail_agent_run(
                 run.id,
                 {
                     "code": code,
-                    "retryable": not terminal_auth_failure if retryable is None else retryable,
+                    "retryable": not terminal_auth_failure and retryable is not False,
+                    "failure_category": runtime_failure_category(runtime_class).value,
                     "authorization_required": False,
                     **({"detail": detail} if detail else {}),
                     **({"stage": stage} if stage else {}),

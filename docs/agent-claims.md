@@ -58,7 +58,6 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-ceo-lean-runtime-failure | app/failure_recovery.py runtime classification, app/agent_turn_runner.py, app/worker.py and app/cli.py auth retry decisions, tests/test_codex_login_required_failure.py, scoped architecture/runtime docs | Share known terminal runtime authentication decisions across workers while keeping runtime route failover. | 2026-12-11 |
 
 
 

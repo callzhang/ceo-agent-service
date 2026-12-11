@@ -15,7 +15,8 @@ from pathlib import Path
 
 import pytest
 
-from app.agent_turn_runner import _is_terminal_codex_auth_failure, _process_failure_code
+from app.agent_turn_runner import _agent_process_error_code, _process_failure_code
+from app.failure_recovery import is_runtime_authentication_failure
 from app.agent_runtime_config import load_runtime_config
 from app.codex_failure import is_codex_login_required_error
 from app.codex_runtime_adapter import CodexRuntimeAdapter
@@ -107,7 +108,7 @@ def test_process_failure_code_reports_login_required_not_process_failed():
     code = _process_failure_code(process)
 
     assert code.startswith("codex_login_required:")
-    assert _is_terminal_codex_auth_failure(code)
+    assert is_runtime_authentication_failure(code)
 
 
 def test_provider_auth_run_code_stays_terminal():
@@ -120,4 +121,47 @@ def test_provider_auth_run_code_stays_terminal():
     code = _process_failure_code(process)
 
     assert code.startswith("codex_provider_auth_failed:")
-    assert _is_terminal_codex_auth_failure(code)
+    assert is_runtime_authentication_failure(code)
+
+
+@pytest.mark.parametrize("code", ["claude_credentials_unavailable", "claude_authentication_failed"])
+def test_native_claude_auth_failure_keeps_its_code_at_the_worker_boundary(code):
+    from app.cli import _should_retry_work_summary_input
+
+    assert _agent_process_error_code(RuntimeError(code)) == code
+    assert is_runtime_authentication_failure(code)
+    assert _should_retry_work_summary_input(RuntimeError(code), 1) is False
+
+
+@pytest.mark.parametrize(
+    ("declared", "expected_retry", "expected_category"),
+    [
+        ("authentication", False, "route"),
+        ("transport", True, "route"),
+        ("result", True, "contract"),
+        ("unclassified", True, "unclassified"),
+    ],
+)
+def test_terminal_turn_records_the_adapter_category_without_guessing_a_service_bug(
+    declared, expected_retry, expected_category,
+):
+    from types import SimpleNamespace
+
+    from app.agent_runtime_contracts import RuntimeFailureClass
+    from app.agent_turn_runner import AgentTurnProcess
+
+    errors = []
+    store = SimpleNamespace(
+        get_agent_run=lambda _id: SimpleNamespace(status="running"),
+        fail_agent_run=lambda _id, error, **kwargs: errors.append(error),
+    )
+    AgentTurnProcess._fail_running(
+        SimpleNamespace(store=store, owner="owner"),
+        SimpleNamespace(id=1),
+        "new_provider_code",
+        failure_class=RuntimeFailureClass(declared),
+        retryable=True,
+    )
+    assert errors[0]["code"] == "new_provider_code"
+    assert errors[0]["failure_category"] == expected_category
+    assert errors[0]["retryable"] is expected_retry
