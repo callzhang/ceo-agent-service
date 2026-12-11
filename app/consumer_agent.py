@@ -17,6 +17,7 @@ from app.agent_contracts import (
     ConsumerAgentResult,
     ConsumerOutcome,
     ProposedAction,
+    static_action_field_error,
     dingtalk_chat_delivery,
 )
 from app.prompt_schema import _compact_prompt_schema
@@ -26,7 +27,6 @@ from app.agent_effects import LEASE_SECONDS
 from app.agent_runtime_config import AgentRuntimeConfig
 from app.agent_runtime_contracts import RuntimeKind
 from app.decision_quality import require_needs_human_context_eligible
-from app.dingtalk_models import DINGTALK_CALENDAR_RESPONSE_STATUSES
 from app.agent_runtime_router import AgentRuntimeRouter
 from app.agent_turn_runner import (
     AgentTurnProcess,
@@ -1624,14 +1624,9 @@ def _parse_consumer_result(
                 validate_reviewed_action_pair(action.capability, action.operation)
             except ValueError as exc:
                 raise ResultParseError(str(exc)) from exc
-            if (
-                (action.capability, action.operation) == ("dingtalk-calendar", "respond_calendar_event")
-                and action.payload.get("response_status") not in DINGTALK_CALENDAR_RESPONSE_STATUSES
-            ):
-                allowed = ", ".join(DINGTALK_CALENDAR_RESPONSE_STATUSES)
-                raise ResultParseError(
-                    f"respond_calendar_event payload.response_status must be one of: {allowed}"
-                )
+            field_error = static_action_field_error(action)
+            if field_error is not None:
+                raise ResultParseError(field_error[1])
     if result.outcome is not ConsumerOutcome.FAILED:
         return result
     code = str(getattr(result.error, "code", "") or "")

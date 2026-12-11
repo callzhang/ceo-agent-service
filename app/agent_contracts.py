@@ -354,6 +354,74 @@ class ProposedAction(BaseModel):
         return self
 
 
+# Static fields validated when a new action is proposed, and when an older
+# action reaches a handler. Reading a persisted proposal does not apply these
+# newer admission rules.
+_ACTION_REQUIRED_STRINGS = {
+    ("dingtalk-oa", "revert_task"): (
+        ("oa_revert_parameters_missing", ("target.target_activity_id", "payload.revert_action", "payload.remark")),
+    ),
+    ("dingtalk-oa", "comment"): (
+        ("oa_comment_parameters_invalid", ("target.process_instance_id", "payload.content")),
+    ),
+    ("dingtalk-doc", "create_document"): (
+        ("document_creation_parameters_invalid", ("target.name", "payload.content")),
+    ),
+    ("dingtalk-doc", "create_doc_comment"): (
+        ("document_comment_parameters_invalid", ("target.node_id", "payload.content")),
+    ),
+    ("dingtalk-chat", "add_message_emoji"): (
+        ("reaction_target_invalid", ("target.conversation_id", "target.message_id")),
+        ("emoji_missing", ("payload.emoji",)),
+    ),
+    ("dingtalk-chat", "add_message_text_emotion"): (
+        ("reaction_target_invalid", ("target.conversation_id", "target.message_id")),
+        ("text_emotion_parameters_invalid", ("payload.text", "payload.emotion_id", "payload.emotion_name", "payload.background_id")),
+    ),
+    ("dingtalk-calendar", "respond_calendar_event"): (
+        ("calendar_response_identity_missing_or_invalid", ("target.event_id",)),
+    ),
+}
+
+
+def static_action_field_error(action: ProposedAction) -> tuple[str, str] | None:
+    """Return the stable execution reason and a field-specific correction."""
+    pair = action.capability, action.operation
+    description = "/".join(pair)
+
+    def nonblank(value: JsonValue) -> bool:
+        return isinstance(value, str) and bool(value.strip())
+
+    for code, paths in _ACTION_REQUIRED_STRINGS.get(pair, ()):
+        for path in paths:
+            section, field = path.split(".")
+            values = action.target if section == "target" else action.payload
+            if not nonblank(values.get(field)):
+                return code, f"{description} requires {path} as a nonempty string"
+    if pair == ("dingtalk-doc", "create_document") and set(action.target) != {"name"}:
+        return "document_creation_parameters_invalid", f"{description} requires exactly target.name"
+    if pair == ("dingtalk-calendar", "respond_calendar_event"):
+        from app.dingtalk_models import DINGTALK_CALENDAR_RESPONSE_STATUSES
+
+        if action.payload.get("response_status") not in DINGTALK_CALENDAR_RESPONSE_STATUSES:
+            allowed = ", ".join(DINGTALK_CALENDAR_RESPONSE_STATUSES)
+            return "calendar_response_identity_missing_or_invalid", (
+                f"{description} payload.response_status must be one of: {allowed}"
+            )
+    if action.capability == "dingtalk-chat" and action.operation in {
+        "send_message", "send_direct_message", "send_group_message"
+    }:
+        destinations = (
+            ("conversation_id",) if action.operation == "send_group_message"
+            else ("user_id", "open_dingtalk_id") if action.operation == "send_direct_message"
+            else ("conversation_id", "user_id", "open_dingtalk_id")
+        )
+        if not any(nonblank(action.target.get(field)) for field in destinations):
+            fields = ", ".join(f"target.{field}" for field in destinations)
+            return "exact_message_target_missing", f"{description} requires one of {fields}"
+    return None
+
+
 class ProposalFact(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 

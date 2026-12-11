@@ -58,7 +58,6 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-ceo-lean-fields | app/agent_contracts.py static action fields, app/consumer_agent.py proposal admission, app/system_action_handlers.py field checks, tests/test_consumer_agent.py, scoped architecture and runtime docs | Check static fields on new proposals and preserve historical evidence reads using the same field definitions. | 2026-12-11 |
 
 
 

@@ -942,6 +942,51 @@ def test_consumer_codex_turn_uses_matching_native_schema_and_parser(
     assert result.result.outcome.value == "no_action"
 
 
+@pytest.mark.parametrize(
+    ("capability", "operation", "target", "payload", "field"),
+    [
+        ("dingtalk-oa", "revert_task", {
+            "process_instance_id": "approval", "task_id": "task", "target_activity_id": "previous"
+        }, {"revert_action": "REVERT_FOR_APPROVAL", "remark": "   "}, "payload.remark"),
+        ("dingtalk-oa", "comment", {"process_instance_id": "approval"}, {}, "payload.content"),
+        ("dingtalk-doc", "create_document", {"folder_id": "folder"}, {"content": "Body"}, "target.name"),
+        ("dingtalk-doc", "create_doc_comment", {"node_id": "doc"}, {"content": True}, "payload.content"),
+        ("dingtalk-chat", "add_message_emoji", {"conversation_id": "chat"}, {"emoji": "like"}, "target.message_id"),
+        ("dingtalk-chat", "add_message_emoji", {"conversation_id": "chat", "message_id": "message"}, {}, "payload.emoji"),
+        ("dingtalk-calendar", "respond_calendar_event", {"calendar_id": "calendar"}, {"response_status": "accepted"}, "target.event_id"),
+        ("dingtalk-chat", "send_message", {"message_id": "source"}, {"content": "Reply"}, "target.conversation_id"),
+    ],
+)
+def test_invalid_static_fields_are_rejected_before_audit_but_legacy_evidence_remains_readable(
+    capability, operation, target, payload, field,
+):
+    action = {
+        "description": "Work item",
+        "action_identity": "static-contract-case",
+        "capability": capability,
+        "operation": operation,
+        "target": target,
+        "payload": payload,
+    }
+    # A previously admitted action may still be needed as evidence for a readback.
+    assert consumer_agent.ProposedAction.model_validate(action).target == target
+    wire = {
+        "action": "plan",
+        "reason": "Propose the requested action",
+        "target": {},
+        "payload": {"objective": "Handle task", "actions": [action], "sourced_facts": [], "authored_judgment": "Proceed"},
+        "evidence_refs": [],
+        "summary": "Handle task",
+        "risk": "low",
+        "confidence": 0.9,
+        "rule_coverage": 0.9,
+        "information_completeness": 0.9,
+    }
+    raw = json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": json.dumps(wire)}})
+    with pytest.raises(ResultParseError, match=field.replace(".", r"\.")):
+        consumer_agent._parse_consumer_result(raw)
+
+
 def test_consumer_rejects_unregistered_reviewed_action_before_audit():
     result = {
         "action": "plan",

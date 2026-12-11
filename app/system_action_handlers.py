@@ -4,7 +4,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 
-from app.agent_contracts import ProposedAction
+from app.agent_contracts import ProposedAction, static_action_field_error
 from app.dingtalk_models import DINGTALK_CALENDAR_RESPONSE_STATUSES, DingTalkConversation, DingTalkMessage
 from app.dws_client import DwsError
 from app.oa_return_target import OA_REVERT_FOR_APPROVAL, previous_approval_activity
@@ -103,8 +103,8 @@ class DingTalkMessageHandler:
                 open_dingtalk_id = None
             elif user_id:
                 open_dingtalk_id = None
-            if not conversation_id and not user_id and not open_dingtalk_id:
-                return ActionOutcome("failed", {"reason": "exact_message_target_missing"})
+            if field_error := static_action_field_error(action):
+                return ActionOutcome("failed", {"reason": field_error[0]})
             receipt = self.sender.send_dingtalk_prepared(
                 prepared, conversation_id=conversation_id, user_id=user_id,
                 open_dingtalk_id=open_dingtalk_id,
@@ -287,8 +287,8 @@ class CalendarResponseHandler:
     def dispatch(self, action: ProposedAction, *, action_key: str, candidate: dict[str, object]) -> ActionOutcome:
         event_id = action.target.get("event_id")
         response = action.payload.get("response_status")
-        if not isinstance(event_id, str) or not event_id or response not in DINGTALK_CALENDAR_RESPONSE_STATUSES:
-            return ActionOutcome("failed", {"reason": "calendar_response_identity_missing_or_invalid"})
+        if field_error := static_action_field_error(action):
+            return ActionOutcome("failed", {"reason": field_error[0]})
         attempt = candidate["action_attempt"]
         try:
             principal_id = self.dws.get_current_user_id()
@@ -317,8 +317,8 @@ class CalendarResponseHandler:
     def reconcile(self, action: ProposedAction, *, action_key: str, candidate: dict[str, object]) -> ActionOutcome:
         event_id = action.target.get("event_id")
         response = action.payload.get("response_status")
-        if not isinstance(event_id, str) or not event_id or response not in DINGTALK_CALENDAR_RESPONSE_STATUSES:
-            return ActionOutcome("failed", {"reason": "calendar_response_identity_missing_or_invalid"})
+        if field_error := static_action_field_error(action):
+            return ActionOutcome("failed", {"reason": field_error[0]})
         principal_id = self.dws.get_current_user_id()
         attempt = candidate.get("action_attempt", {})
         expected_principal = json.loads(attempt.get("result_json", "{}")).get("calendar_response_principal")
@@ -424,8 +424,8 @@ class OaRevertHandler(OaDecisionHandler):
         target_activity = action.target.get("target_activity_id")
         revert_action = action.payload.get("revert_action")
         remark = action.payload.get("remark")
-        if not all(isinstance(value, str) and value.strip() for value in (target_activity, revert_action, remark)):
-            return ActionOutcome("failed", {"reason": "oa_revert_parameters_missing"})
+        if field_error := static_action_field_error(action):
+            return ActionOutcome("failed", {"reason": field_error[0]})
         if not self._has_bound_attempt(candidate, action_key):
             return ActionOutcome("uncertain", {"reason": "oa_return_journal_unbound"})
         if candidate["action_attempt"]["status"] == "uncertain":
@@ -724,8 +724,8 @@ class DocumentCreateHandler:
     def dispatch(self, action: ProposedAction, *, action_key: str, candidate: dict[str, object]) -> ActionOutcome:
         name = action.target.get("name")
         content = action.payload.get("content")
-        if set(action.target) != {"name"} or not isinstance(name, str) or not name.strip() or not isinstance(content, str) or not content.strip():
-            return ActionOutcome("failed", {"reason": "document_creation_parameters_invalid"})
+        if field_error := static_action_field_error(action):
+            return ActionOutcome("failed", {"reason": field_error[0]})
         response = self.dws.create_markdown_doc(name, content)
         node_id = _provider_identity(response, "nodeId")
         if node_id:
@@ -755,8 +755,8 @@ class DocumentCommentHandler:
     def dispatch(self, action: ProposedAction, *, action_key: str, candidate: dict[str, object]) -> ActionOutcome:
         node_id = action.target.get("node_id")
         content = action.payload.get("content")
-        if not isinstance(node_id, str) or not node_id.strip() or not isinstance(content, str) or not content.strip():
-            return ActionOutcome("failed", {"reason": "document_comment_parameters_invalid"})
+        if field_error := static_action_field_error(action):
+            return ActionOutcome("failed", {"reason": field_error[0]})
         response = self.dws.create_doc_comment(node_id, content)
         comment_key = _provider_identity(response, "commentKey")
         if comment_key:
@@ -780,8 +780,8 @@ class OaCommentHandler:
     def dispatch(self, action: ProposedAction, *, action_key: str, candidate: dict[str, object]) -> ActionOutcome:
         process_id = action.target.get("process_instance_id")
         content = action.payload.get("content")
-        if not isinstance(process_id, str) or not process_id.strip() or not isinstance(content, str) or not content.strip():
-            return ActionOutcome("failed", {"reason": "oa_comment_parameters_invalid"})
+        if field_error := static_action_field_error(action):
+            return ActionOutcome("failed", {"reason": field_error[0]})
         dispatch_started_at = datetime.now(timezone.utc).isoformat()
         response = self.dws.comment_oa_approval(process_id, content)
         comment_key = _provider_identity(response, "commentKey") or _provider_identity(response, "commentId")
@@ -905,12 +905,10 @@ class MessageEmotionHandler:
     def dispatch(self, action: ProposedAction, *, action_key: str, candidate: dict[str, object]) -> ActionOutcome:
         conversation_id = action.target.get("conversation_id")
         message_id = action.target.get("message_id")
-        if not isinstance(conversation_id, str) or not conversation_id.strip() or not isinstance(message_id, str) or not message_id.strip():
-            return ActionOutcome("failed", {"reason": "reaction_target_invalid"})
+        if field_error := static_action_field_error(action):
+            return ActionOutcome("failed", {"reason": field_error[0]})
         if action.operation == "add_message_emoji":
             emoji = action.payload.get("emoji")
-            if not isinstance(emoji, str) or not emoji.strip():
-                return ActionOutcome("failed", {"reason": "emoji_missing"})
             response = self.dws.add_message_emoji(conversation_id, message_id, emoji)
             if isinstance(response, dict) and response.get("success") is False:
                 return ActionOutcome("failed", {"provider_result": response})
@@ -918,8 +916,6 @@ class MessageEmotionHandler:
         elif action.operation == "add_message_text_emotion":
             fields = ("text", "emotion_id", "emotion_name", "background_id")
             values = {field: action.payload.get(field) for field in fields}
-            if not all(isinstance(value, str) and value.strip() for value in values.values()):
-                return ActionOutcome("failed", {"reason": "text_emotion_parameters_invalid"})
             response = self.dws.add_message_text_emotion(
                 conversation_id, message_id, **values,
             )
