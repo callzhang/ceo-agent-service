@@ -1617,6 +1617,31 @@ def test_open_entry_abort_reads_committed_page_without_requesting_unsubscribe_ur
     assert browser._document_url == TOKEN_URL
 
 
+def test_open_entry_abort_on_browser_error_page_keeps_navigation_failure() -> None:
+    class Page:
+        url = "about:blank"
+
+        def goto(self, _url: str, **_kwargs: object) -> None:
+            self.url = "chrome-error://chromewebdata/"
+            raise RuntimeError("Page.goto: net::ERR_ABORTED")
+
+    browser = object.__new__(PlaywrightUnsubscribeBrowser)
+    browser.page = Page()
+    browser.timeout_ms = 1_000
+    browser._document_url = ""
+    browser._blocked_popup = False
+    browser._blocked_download = False
+
+    with pytest.raises(UnsubscribeBrowserError) as failure:
+        browser.execute_operation(
+            _effect(),
+            TOKEN_URL,
+            _operations(UnsubscribeOperationKind.OPEN_ENTRY)[0],
+        )
+
+    assert failure.value.category is UnsubscribeBrowserFailure.OPERATION_FAILED
+
+
 def test_open_entry_connection_closed_reads_committed_page_once() -> None:
     class Page:
         url = "about:blank"

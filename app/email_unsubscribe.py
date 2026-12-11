@@ -3487,9 +3487,14 @@ class PlaywrightUnsubscribeBrowser:
                     current_url = str(getattr(self.page, "url", ""))
                     if (
                         not retryable_navigation_stop
-                        or not current_url
-                        or current_url == "about:blank"
+                        or urlsplit(current_url).scheme.casefold()
+                        not in {"http", "https"}
                     ):
+                        # No provider document committed (blank page or a
+                        # browser error page such as chrome-error://). The
+                        # navigation failure is the real cause; validating
+                        # the error page's URL would mask it as an invalid
+                        # target.
                         raise
                     # The provider page may have committed before the browser
                     # reported a timeout or aborted provisional document. Read
