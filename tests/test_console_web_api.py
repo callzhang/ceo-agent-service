@@ -2599,6 +2599,7 @@ def test_spa_attention_reads_current_snapshot_after_status_cache_is_warm(monkeyp
             "error_code": None,
             "root_cause": None,
             "detail_url": "/history/errors/12830",
+            "affected_tasks": [],
         },
     ]
     monkeypatch.setattr(audit_web_module, "_queue_attention_rows", lambda _store: rows)
