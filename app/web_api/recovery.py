@@ -2,9 +2,9 @@
 
 from dataclasses import asdict
 from datetime import datetime, timezone
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from fastapi import FastAPI
+from fastapi import Body, FastAPI
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -13,6 +13,9 @@ from app.email_store import EmailActionPlanConflict, EmailStore
 from app.oa_reconciliation import OAReturnBinding, preview_oa_return_binding, reconcile_oa_return_attempt
 from app.store import AutoReplyStore, ReplyAttempt
 from app.web_api.common import snapshot_at
+from app.wechat_reconciliation import (
+    WechatDeliveryRecoveryBinding, preview_wechat_delivery_recovery, reconcile_failed_wechat_attempt,
+)
 
 
 def recovery_error(
@@ -38,14 +41,36 @@ class OAReturnRecoveryInput(BaseModel):
         )
 
 
+class WechatDeliveryRecoveryInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    operation: Literal["check_wechat_delivery"]
+    version: str = Field(pattern=r"^[a-f0-9]{64}$")
+    delivery_id: int = Field(gt=0)
+
+    def action_binding(self) -> WechatDeliveryRecoveryBinding:
+        return WechatDeliveryRecoveryBinding(self.delivery_id, self.version)
+
+
+ReplyAttemptRecoveryInput = Annotated[
+    OAReturnRecoveryInput | WechatDeliveryRecoveryInput, Body(discriminator="operation")
+]
+
+
 def _reply_attempt_recovery_state(
-    store: AutoReplyStore, attempt: ReplyAttempt, binding: OAReturnBinding | None,
+    store: AutoReplyStore, attempt: ReplyAttempt, binding: OAReturnBinding | WechatDeliveryRecoveryBinding | None,
 ) -> dict[str, Any]:
     run = store.get_agent_run(attempt.agent_run_id, load_events=False) if attempt.agent_run_id else None
     task = store.get_reply_task(run.reply_task_id) if run and run.reply_task_id else None
     current_task = task if task and run.execution_generation == task.execution_generation else None
     operations = []
-    if binding is not None:
+    if isinstance(binding, WechatDeliveryRecoveryBinding):
+        operations.append({
+            "operation": "check_wechat_delivery",
+            "label": "核对原微信投递",
+            "effect": "读取原会话，按已审核的投递和实际读回记录补记处理结果。",
+            "delivery_id": binding.delivery_id,
+        })
+    elif binding is not None:
         action = asdict(binding)
         del action["execution_generation"]
         operations.append({
@@ -59,9 +84,18 @@ def _reply_attempt_recovery_state(
         "object_id": attempt.id,
         "status": current_task.status if current_task else attempt.send_status,
         "execution_generation": current_task.execution_generation if current_task else "",
-        "reason": "" if operations else "当前没有可核对的审批退回。",
+        "reason": "" if operations else (
+            "当前没有可核对的微信投递。" if attempt.channel == "wechat" else "当前没有可核对的审批退回。"
+        ),
         "operations": operations,
+        **({"version": binding.version} if isinstance(binding, WechatDeliveryRecoveryBinding) else {}),
     }
+
+
+def _reply_attempt_binding(store: AutoReplyStore, attempt: ReplyAttempt):
+    if attempt.channel == "wechat":
+        return preview_wechat_delivery_recovery(store, attempt.id)
+    return preview_oa_return_binding(store, attempt.id)
 
 
 def register_reply_attempt_recovery_routes(app: FastAPI, store_factory: Any, *, dws_factory: Any) -> None:
@@ -72,21 +106,39 @@ def register_reply_attempt_recovery_routes(app: FastAPI, store_factory: Any, *, 
         if attempt is None:
             return recovery_error("not_found", "处理记录不存在。", status=404)
         with store.read_snapshot():
-            binding = preview_oa_return_binding(store, attempt_id)
+            binding = _reply_attempt_binding(store, attempt)
             current = _reply_attempt_recovery_state(store, attempt, binding)
         return {"item": current, "meta": {"snapshot_at": snapshot_at()}}
 
     @app.post("/api/console/recovery/reply-attempt/{attempt_id}")
-    def apply_reply_attempt_recovery(attempt_id: int, request: OAReturnRecoveryInput):
+    def apply_reply_attempt_recovery(attempt_id: int, request: ReplyAttemptRecoveryInput):
         store = store_factory()
         attempt = store.get_reply_attempt(attempt_id)
         if attempt is None:
             return recovery_error("not_found", "处理记录不存在。", status=404)
         with store.read_snapshot():
-            binding = preview_oa_return_binding(store, attempt_id)
+            binding = _reply_attempt_binding(store, attempt)
             current = _reply_attempt_recovery_state(store, attempt, binding)
         if binding is None or binding != request.action_binding():
-            return recovery_error("recovery_changed", "原审批或处理进度已变化。", current=current)
+            return recovery_error("recovery_changed", "原操作或处理进度已变化。", current=current)
+        if isinstance(binding, WechatDeliveryRecoveryBinding):
+            try:
+                settled = reconcile_failed_wechat_attempt(store, attempt_id, expected=binding)
+            except ValueError:
+                settled = {}
+            with store.read_snapshot():
+                latest = _reply_attempt_binding(store, attempt)
+                current = _reply_attempt_recovery_state(store, attempt, latest)
+            if settled.get("outcome") not in {"done", "skipped"}:
+                if latest != binding:
+                    return recovery_error("recovery_changed", "原微信投递或处理进度已变化。", current=current)
+                return recovery_error("retry_unresolved", "原微信投递仍待核实。", current=current)
+            return {
+                "ok": True,
+                "message": "已核对原微信投递并补记结果。",
+                "item": {"operation": request.operation, "delivery_id": binding.delivery_id, "current": current},
+                "meta": {"snapshot_at": snapshot_at()},
+            }
         if dws_factory is None:
             return recovery_error("dingtalk_readback_unavailable", "暂时无法读取钉钉审批。", status=503)
         try:

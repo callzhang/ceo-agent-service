@@ -649,7 +649,7 @@ function AttemptDetailContent({ attemptId, role }: { attemptId: string; role: st
           {detail.actions.consumer_url && <Link className="agent-log-button" to={detail.actions.consumer_url} title="查看 Agent 如何形成这次处理方案">查看处理过程</Link>}
           {detail.actions.audit_url && <Link className="agent-log-button" to={detail.actions.audit_url} title="查看 Agent 如何核验方案、边界和实际结果">查看审计过程</Link>}
           {detail.actions.agent_url && <Link className="agent-log-button" to={detail.actions.agent_url} title="查看关联的 Agent 会话">查看 Agent session</Link>}
-          {detail.oa.process_instance_id && <RecoveryPanel
+          {(detail.oa.process_instance_id || isWechat) && <RecoveryPanel
             url={`/api/console/recovery/reply-attempt/${detail.id}`}
             enabled={["failed", "uncertain"].includes(detail.status.raw)}
             onChange={() => { void refreshDetail().catch(() => setMessage("页面刷新失败，请手动刷新当前处理结果。")); }}
