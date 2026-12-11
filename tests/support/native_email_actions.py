@@ -45,7 +45,7 @@ def persist_classification(store, *, classification_id, status, action=EmailActi
 
 
 def fail_action(store: EmailStore, action_id, *, attempts, retryable_last,
-                error="imap_timeout"):
+                error="imap_timeout", provider_operation="READ"):
     """Claim and fail `attempts` times, like the worker; the last may leave a retry scheduled."""
     base = datetime.fromisoformat("2026-09-16T07:00:00+00:00")
     for number in range(1, attempts + 1):
@@ -53,7 +53,7 @@ def fail_action(store: EmailStore, action_id, *, attempts, retryable_last,
         action = store.claim_direct_action(action_id=action_id, claimed_at=claimed_at.isoformat())
         assert action is not None and action.attempt_number == number
         store.complete_direct_action_attempt(
-            action, status="failed", provider_operation="READ",
+            action, status="failed", provider_operation=provider_operation,
             provider_target=action.locator.stable_message_identity,
             provider_result_id="", error=error,
             finished_at=(claimed_at + timedelta(seconds=75)).isoformat(),

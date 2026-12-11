@@ -4769,20 +4769,46 @@ def test_the_detail_carries_the_mailbox_actions_of_the_message(tmp_path: Path) -
     assert item["mailbox_actions"] == [{"type": "move", "status": "pending", "error": ""}]
 
 
-def test_a_failed_action_says_whether_it_will_be_retried() -> None:
-    from app.email_store import _direct_action_retry_outlook as outlook
+@pytest.mark.parametrize(
+    ("attempts", "retryable_last", "operation", "error", "retriable", "note"),
+    [
+        (1, True, "READ", "imap_timeout", True, f"将自动重试（已试 1/{DIRECT_ACTION_MAX_ATTEMPTS} 次）"),
+        (1, False, "READ", "imap_timeout", False, "这个错误不可重试"),
+        (
+            DIRECT_ACTION_MAX_ATTEMPTS, False, "READ", "provider_read_failed:ImapMessageUnavailable",
+            True, f"已试 {DIRECT_ACTION_MAX_ATTEMPTS} 次，稍后仍会自动再试",
+        ),
+        (
+            DIRECT_ACTION_MAX_ATTEMPTS, False, "READ", "imap_timeout",
+            False, f"已试 {DIRECT_ACTION_MAX_ATTEMPTS} 次仍失败，不再自动重试",
+        ),
+        (
+            DIRECT_ACTION_MAX_ATTEMPTS, False, "move_readback_unresolved",
+            "provider_apply_failed:ImapMoveOutcomeUnknown", False, "原邮件移动结果仍待核实",
+        ),
+    ],
+)
+def test_a_failed_action_says_whether_it_will_be_retried(
+    tmp_path: Path, attempts: int, retryable_last: bool, operation: str, error: str,
+    retriable: bool, note: str,
+) -> None:
+    store = _store_with_three_classifications(tmp_path)
+    plan_id = store.get_classification(102)["current_action_plan_id"]
+    (action_id,) = store.direct_action_ids_for_plan(plan_id)
+    fail_action(
+        store, action_id, attempts=attempts, retryable_last=retryable_last,
+        error=error, provider_operation=operation,
+    )
+    client = TestClient(FastAPI())
+    register_email_routes(client.app, lambda: store)
 
-    def failed(attempts, next_at, *, retry_after_exhaustion=False, operation="READ"):
-        return {"attempt_count": attempts, "next_attempt_at": next_at,
-                "provider_operation": operation, "retry_after_exhaustion": retry_after_exhaustion}
+    response = client.get("/api/console/email/classifications/102")
 
-    assert outlook(failed(1, "2099-01-01T00:00:00+00:00")) == {
-        "retriable": True, "retry_note": "将自动重试（已试 1/4 次）"}
-    assert outlook(failed(1, "")) == {"retriable": False, "retry_note": "这个错误不可重试"}
-    assert outlook(failed(4, "", retry_after_exhaustion=True))["retriable"] is True
-    assert outlook(failed(4, ""))["retriable"] is False
-    assert outlook(failed(4, "", operation="move_readback_unresolved")) == {
-        "retriable": False, "retry_note": "原邮件移动结果仍待核实"}
+    assert response.status_code == 200
+    assert response.json()["item"]["mailbox_actions"] == [{
+        "type": "move", "status": "failed", "error": error,
+        "retriable": retriable, "retry_note": note,
+    }]
 
 
 def test_a_listed_message_carries_its_mailbox_actions_and_why_one_failed(tmp_path: Path) -> None:
