@@ -66,3 +66,14 @@ def test_native_form_receipts_are_kept_on_their_own_url_and_method():
     assert page.url == "about:blank"
     assert observed == [(entry, "POST", 204)]
     assert session.receipts == []
+
+
+def test_provider_redirect_to_another_https_host_is_an_observed_document():
+    entry = "https://tracking.example/click/abc"
+    resolved = "https://app.example/unsubscribe?token=abc"
+    session = Session(resolved)
+    page = EgoUnsubscribePage(session, entry, timeout_ms=100)
+
+    page.goto(entry, timeout=100, wait_until="commit")
+
+    assert page.url == resolved
