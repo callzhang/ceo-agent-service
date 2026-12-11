@@ -419,10 +419,12 @@ def test_direct_email_worker_unsubscribes_two_page_flow_and_preserves_evidence(
         if not EGO_EXECUTABLE.exists():
             # Production launches the installed Ego Lite application, which
             # exists only on the operator's Mac. Anywhere else (CI) the same
-            # dedicated, validated profile runs in Playwright's Chromium so
-            # the unsubscribe flow itself is still exercised end to end.
+            # dedicated, validated profile runs in the system Chrome (preinstalled on
+            # CI runners; the python-tests job installs no Playwright browser)
+            # so the unsubscribe flow itself is still exercised end to end.
             return playwright.chromium.launch_persistent_context(
                 user_data_dir=str(profile.prepare()),
+                channel="chrome",
                 headless=True,
                 accept_downloads=False,
                 **kwargs,
