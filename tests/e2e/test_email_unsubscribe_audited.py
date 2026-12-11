@@ -415,6 +415,20 @@ def test_direct_email_worker_unsubscribes_two_page_flow_and_preserves_evidence(
                 "profile_path": profile.profile_dir,
             }
         )
+        from app.service_browser import EGO_EXECUTABLE
+
+        if not EGO_EXECUTABLE.exists():
+            # Production launches the macOS Ego Lite application. The Linux
+            # CI runner has only the Chromium that Playwright installs, so
+            # the fixture drives the same headless persistent context with
+            # it; the profile is still the validated dedicated one.
+            if headless is not True:
+                raise AssertionError("email browser must be headless")
+            return playwright.chromium.launch_persistent_context(
+                user_data_dir=str(profile.prepare()),
+                headless=True,
+                **kwargs,
+            )
         return launch_persistent_email_context(
             playwright,
             profile,
@@ -517,7 +531,7 @@ def test_direct_email_worker_unsubscribes_two_page_flow_and_preserves_evidence(
             build_fixture_operation,
         )
         result = run_email_unsubscribe(database, route.task.id)
-        assert result["status"] == "done", result
+        assert result["status"] == "done", json.dumps(result, default=str, sort_keys=True)
 
     task = task_store.get_reply_task(route.task.id)
     assert task is not None
