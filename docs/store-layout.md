@@ -14,7 +14,7 @@
 | 会议 | Meeting Task、结果和 Run | `app/meeting_store.py` 负责查询、领取、释放、修订、回执恢复和结果写入。准备消息和发送回执仍归共享动作存储 |
 | 邮件 | 邮件分类、动作计划、账号和观察记录 | `app/email_store.py` 使用原连接池，调用独立邮件及动作存储 |
 | 调度 | 调度定义、实例、配置快照与执行引用 | `app/scheduled_task_store.py` 负责定义、配置快照、实例写入和查询。跨任务的条件创建和回复派发保留在 `AutoReplyStore` |
-| 错误与设置 | Error Action、组件健康和配置 | `AutoReplyStore` 使用现有 Action、State 和 Config 存储 |
+| 错误与设置 | Error Action、组件健康和配置 | `app/service_state_store.py` 负责 Error、组件健康和状态读取。跨任务故障结案与状态写入的通用重试仍从 `AutoReplyStore` 进入 |
 
 ## 连接和事务
 
