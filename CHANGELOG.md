@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-11 — 主服务启动脚本恢复 OKR 实时来源命令
+
+- d5055b07a 把 launchd 主任务改成独立脚本 `scripts/ceo-agent-service` 时丢掉了 `CEO_OKR_LIVE_SOURCE_COMMAND` 默认值，OKR 读取会报 "required"，`test_main_launch_agent_runs_single_keepalive_supervisor` 在 main 上同样失败。脚本现在在该变量为空时恢复默认的 headless 来源命令。
+
 ## 2026-12-11 — 退订导航停在浏览器错误页时如实记录导航失败
 
 - 退订 `open_entry` 的 `goto` 因 `ERR_ABORTED`/超时/连接关闭失败后，浏览器会停在 `chrome-error://` 错误页；旧代码把这个页面当作「已提交的提供方页面」去校验，抛出 `navigation_target_invalid`，掩盖真实的导航失败（Attempt #19425，同类任务近期反复出现）。现在抛出原始导航异常，归为 `operation_failed`/`operation_timeout`。新增回归用例。
