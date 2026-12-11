@@ -208,7 +208,7 @@ def register_reply_attempt_recovery_routes(app: FastAPI, store_factory: Any, *, 
 
 class MeetingReceiptRecoveryInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    operation: Literal["check_meeting_delivery"]
+    operation: Literal["check_meeting_delivery", "continue_meeting_calendar"]
     version: str = Field(min_length=1)
     delivery_key: str = Field(min_length=1)
 
@@ -241,6 +241,13 @@ def _meeting_recovery_state(store: AutoReplyStore, run_id: int):
             "effect": "只查询原消息在钉钉中的投递结果。",
             "delivery_key": snapshot.delivery_key,
         })
+        if snapshot.has_original_calendar_event():
+            current["operations"].append({
+                "operation": "continue_meeting_calendar",
+                "label": "继续更新原日历",
+                "effect": "先核实原会议消息，确认送达后补记回执并将原日历更新交回队列。",
+                "delivery_key": snapshot.delivery_key,
+            })
     return current, snapshot
 
 
@@ -264,6 +271,7 @@ def register_meeting_recovery_routes(app: FastAPI, store_factory: Any, *, dws_fa
         if (
             snapshot is None or snapshot.version != request.version
             or snapshot.delivery_key != request.delivery_key
+            or (request.operation == "continue_meeting_calendar" and not snapshot.has_original_calendar_event())
         ):
             return recovery_error("recovery_changed", "原会议投递或处理进度已变化。", current=current)
         if dws_factory is None:
@@ -278,6 +286,18 @@ def register_meeting_recovery_routes(app: FastAPI, store_factory: Any, *, dws_fa
             return recovery_error("recovery_changed", "原会议投递或处理进度已变化。", current=current)
         if not verified:
             return recovery_error("retry_unresolved", "原会议消息的投递结果仍待核实。", current=current)
+        if request.operation == "continue_meeting_calendar":
+            applied = latest.restore(store)
+            with store.read_snapshot():
+                current, _ = _meeting_recovery_state(store, run_id)
+            if not applied:
+                return recovery_error("recovery_changed", "原会议投递或处理进度已变化。", current=current)
+            return {
+                "ok": True,
+                "message": "已补记原会议投递，日历更新已交回队列。",
+                "item": {"operation": request.operation, "delivery_confirmed": True, "current": current},
+                "meta": {"snapshot_at": snapshot_at()},
+            }
         return {
             "ok": True,
             "message": "已在钉钉确认原会议消息送达。",

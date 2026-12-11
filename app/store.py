@@ -1797,6 +1797,7 @@ class AutoReplyStore(
 
     def resolve_meeting_alignment_delivery_key(
         self, delivery_key: str, *, target_kind: str, target_id: str,
+        _db: sqlite3.Connection | None = None,
     ) -> str:
         """Reuse a legacy key only for its exact bound recipient; scope new keys."""
         legacy_key = delivery_key.strip()
@@ -1808,9 +1809,21 @@ class AutoReplyStore(
             {"kind": target_kind, "id": target_id.strip()}, sort_keys=True
         )
         state_key = f"meeting_delivery_target:v1:dingtalk:{legacy_key}"
-        bound = self.get_service_state(state_key)
-        prepared = self.get_outbound_postfix("dingtalk", legacy_key)
-        receipt = self.get_outbound_postfix_receipt("dingtalk", legacy_key)
+        with self._optional_connection(_db) as db:
+            row = db.execute(
+                f"select value from ({state_projection('service_state')}) where key=?", (state_key,),
+            ).fetchone()
+            bound = row["value"] if row else None
+            prepared = db.execute(
+                f"select 1 from ({OUTBOUND_POSTFIX_SQL}) where channel='dingtalk' and delivery_key=?",
+                (legacy_key,),
+            ).fetchone()
+            receipt_row = db.execute(
+                f"select provider_result_json from ({OUTBOUND_POSTFIX_RECEIPT_SQL}) "
+                "where channel='dingtalk' and delivery_key=?",
+                (legacy_key,),
+            ).fetchone()
+            receipt = json.loads(str(receipt_row["provider_result_json"])) if receipt_row else None
         if bound == target_json and prepared is not None:
             return legacy_key
         if bound is not None and prepared is None:

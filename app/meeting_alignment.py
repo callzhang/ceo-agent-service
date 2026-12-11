@@ -949,6 +949,8 @@ class MeetingReceiptReadback:
             "source": self.job.source_json,
             "updated_at": self.job.updated_at,
             "delivery_key": self.delivery_key,
+            "calendar_status": self.job.calendar_summary_status,
+            "calendar_result": self.job.calendar_summary_result_json,
             "body": self.message.final_body,
             "receipt": self.provider_receipt,
         }, sort_keys=True)
@@ -956,6 +958,28 @@ class MeetingReceiptReadback:
 
     def verified_by(self, dws: Any) -> bool:
         return dws.verify_message_send_result(self.provider_receipt).get("state") == "sent"
+
+    def has_original_calendar_event(self) -> bool:
+        if self.job.calendar_summary_status in {"updated", "skipped"}:
+            return False
+        try:
+            source = json.loads(self.job.source_json)
+            evidence = CalendarMeetingEvidence.model_validate(source["calendar_evidence"])
+        except (KeyError, TypeError, ValueError):
+            return False
+        return evidence.source == "calendar" and bool(evidence.event_id.strip())
+
+    def restore(self, store: AutoReplyStore) -> bool:
+        job = self.job
+        result = MeetingDeliveryResult(
+            target_kind=job.target_kind, target_id=job.target_id, target_title=job.target_title,
+            resolved_mentions=[], unresolved_mention_names=[], send_result=self.provider_receipt,
+            message_text=self.message.final_body,
+        )
+        return store.restore_confirmed_meeting_delivery(
+            job, key=self.delivery_key, prepared=self.message, receipt=self.provider_receipt,
+            result_json=result.model_dump_json(),
+        )
 
 
 def meeting_receipt_for_readback(store: AutoReplyStore, job_id: int) -> MeetingReceiptReadback | None:
@@ -996,18 +1020,9 @@ def reconcile_confirmed_meeting_delivery(
     report: dict[str, object] = {"job_id": job_id, "eligible": False, "applied": False}
     if snapshot is None or not snapshot.verified_by(dws):
         return report
-    job, key, prepared, receipt = snapshot.job, snapshot.delivery_key, snapshot.message, snapshot.provider_receipt
-    result = MeetingDeliveryResult(
-        target_kind=job.target_kind, target_id=job.target_id, target_title=job.target_title,
-        resolved_mentions=[], unresolved_mention_names=[], send_result=receipt,
-        message_text=prepared.final_body,
-    )
     report["eligible"] = True
     if apply:
-        report["applied"] = store.restore_confirmed_meeting_delivery(
-            job, key=key, prepared=prepared, receipt=receipt,
-            result_json=result.model_dump_json(),
-        )
+        report["applied"] = snapshot.restore(store)
     return report
 
 

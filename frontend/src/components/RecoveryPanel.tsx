@@ -7,7 +7,7 @@ type RecoveryOperation = { label: string; effect: string } & (
   | { operation: "check_dingtalk_reply"; action_attempt_id: number }
   | { operation: "check_oa_return"; candidate_id: number; review_id: number; action_attempt_id: number }
   | { operation: "check_wechat_delivery"; delivery_id: number }
-  | { operation: "check_meeting_delivery"; delivery_key: string }
+  | { operation: "check_meeting_delivery" | "continue_meeting_calendar"; delivery_key: string }
   | { operation: "continue_email_after_move"; move_action_id: string }
 );
 

@@ -1022,9 +1022,23 @@ class MeetingStoreMixin:
             decision, _ = load_persisted_meeting_alignment_decision(job.decision_json)
         except (TypeError, ValueError, json.JSONDecodeError):
             return False
+        if decision.target is None or decision.ordinary_follow_up_messages:
+            return False
+        binding_target_kind = (
+            "group" if decision.target.kind == "group"
+            else "user" if decision.target.direct_user_id
+            else "open_user"
+        )
         from app.task_entity_storage import get_meeting_delivery_key, get_task, update_task_cas
         with self._immediate_write_transaction() as db:
-            if get_meeting_delivery_key(db, job.id) != key:
+            try:
+                live_key = self.resolve_meeting_alignment_delivery_key(
+                    get_meeting_delivery_key(db, job.id),
+                    target_kind=binding_target_kind, target_id=job.target_id, _db=db,
+                )
+            except ValueError:
+                return False
+            if live_key != key:
                 return False
             body = db.execute(f"select final_body from ({OUTBOUND_POSTFIX_SQL}) where channel='dingtalk' and delivery_key=?", (key,)).fetchone()
             saved = db.execute(f"select provider_result_json from ({OUTBOUND_POSTFIX_RECEIPT_SQL}) where channel='dingtalk' and delivery_key=?", (key,)).fetchone()
@@ -1032,13 +1046,6 @@ class MeetingStoreMixin:
                 return False
             target = db.execute(f"select value from ({state_projection('service_state')}) where key=?",
                 (f"meeting_delivery_target:v1:dingtalk:{key}",)).fetchone()
-            if decision.target is None or decision.ordinary_follow_up_messages:
-                return False
-            binding_target_kind = (
-                "group" if decision.target.kind == "group"
-                else "user" if decision.target.direct_user_id
-                else "open_user"
-            )
             expected_target = {"kind": binding_target_kind, "id": job.target_id}
             if target is None or json.loads(target["value"]) != expected_target:
                 return False
@@ -1052,7 +1059,9 @@ class MeetingStoreMixin:
             if (current is None or current.status != "failed" or current.locked_at is not None
                     or current.send_result_json != "{}" or current.decision_json != job.decision_json
                     or current.target_kind != job.target_kind or current.target_id != job.target_id
-                    or current.updated_at != job.updated_at or current.source_json != job.source_json):
+                    or current.updated_at != job.updated_at or current.source_json != job.source_json
+                    or current.calendar_summary_status != job.calendar_summary_status
+                    or current.calendar_summary_result_json != job.calendar_summary_result_json):
                 return False
             result_update = db.execute(
                 "update task_results set send_result_json=?,final_message=? where task_id=? "
