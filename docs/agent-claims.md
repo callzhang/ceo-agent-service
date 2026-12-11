@@ -608,3 +608,5 @@ reverts committed work they did not author.
 
 
 | claude-ego-user-window-20261210 | `scripts/ego_owned_tab.mjs`, `scripts/ego_service_page.mjs`, `scripts/ego_unsubscribe_session.mjs`, `scripts/dingteam_okr_ego_reader.mjs`, `scripts/dingteam_okr_ego_source.py`, `app/email_ego_session.py`, `app/service_browser.py`, `app/email_unsubscribe_direct.py`, `app/email_worker.py` (Ego selection only); matching tests; Ego sentences in `docs/runtime-mechanism.md`; this row | Derek 2026-12-10: Ego Lite is the default browser. The configured space 5 was gone, so every unsubscribe failed `email_unsubscribe_browser_session_unavailable`. Each service run opens and closes its own Ego Lite space (Derek: never take over the principal's window). | Active in `.worktrees/fix-failed-retry-route`. |
+
+| codex-lean-meeting-calendar | app/meeting_alignment.py calendar follow-through; app/store.py calendar retry transaction only; app/history_actions.py and meeting regression, deploy gate case and docs | Verify and bound calendar continuation after a confirmed meeting message | Active |
