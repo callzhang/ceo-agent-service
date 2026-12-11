@@ -3489,6 +3489,11 @@ class PlaywrightUnsubscribeBrowser:
                         not retryable_navigation_stop
                         or not current_url
                         or current_url == "about:blank"
+                        # Chromium's own error document (chrome-error://) is
+                        # not a provider page: reading it would replace the
+                        # real navigation failure with an invalid-target one.
+                        or urlsplit(current_url).scheme.casefold()
+                        not in {"http", "https"}
                     ):
                         raise
                     # The provider page may have committed before the browser
