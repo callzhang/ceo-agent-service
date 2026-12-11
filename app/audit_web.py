@@ -3321,6 +3321,7 @@ def _reply_task_attention_diagnostics(raw: str, task_error: str) -> dict[str, st
 
 
 def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) -> list[dict[str, object]]:
+    from app.automatic_repair_store import active_service_error_repair_sql
     from app.attempt_projection import oa_review_keeps_pending
     from app.web_api.attempts import preceding_verified_oa_decision
 
@@ -3681,6 +3682,7 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                        error_event.detail, error_event.created_at
                 from ({error_projection(unresolved=True)}) error_event
                 where coalesce(error_event.resolved_at, '') = ''
+                  and not {active_service_error_repair_sql('error_event.id')}
                   and error_event.kind <> 'codex_capacity_pause'
                   and not exists (
                     select 1

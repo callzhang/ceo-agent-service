@@ -57,6 +57,35 @@ def save_repair(store, entry: dict) -> None:
     store.set_service_state(repair_key(entry['source'], entry['source_id']), json.dumps(entry))
 
 
+def active_service_error_repair_sql(error_id: str) -> str:
+    """Match the recorded repair's own current Workbench turn."""
+    # service_state values may be plain strings for unrelated keys.
+    entry = "case when json_valid(repair.value) then repair.value end"
+    return f"""exists (
+        select 1 from ({state_projection('service_state')}) repair
+        join workbench_turns as turn
+          on turn.task_id=cast(json_extract({entry}, '$.turn_ids[#-1]') as integer)
+         and turn.workbench_task_id=cast(json_extract({entry}, '$.task_id') as integer)
+        join tasks as work on work.id=turn.task_id and work.kind='workbench_turn'
+        where repair.key='{PREFIX}errors:' || {error_id}
+          and json_extract({entry}, '$.failure_category')='{FailureCategory.BUG}'
+          and turn.stop_requested=0
+          and not exists (
+              select 1 from workbench_turns later
+              where later.workbench_task_id=turn.workbench_task_id
+                and later.task_sequence>turn.task_sequence
+          )
+          and (
+              work.status='queued'
+              or (
+                  work.status='running'
+                  and coalesce(work.lease_owner, '')<>''
+                  and julianday(work.lease_expires_at)>julianday('now')
+              )
+          )
+    )"""
+
+
 def ensure_conversation(store, entry: dict) -> dict:
     """Commit the Workbench parent and its source association together."""
     with store._immediate_write_transaction() as db:

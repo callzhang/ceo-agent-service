@@ -207,3 +207,35 @@ def test_unstarted_legacy_error_queue_keeps_source_without_starting_workbench(st
     assert get_repair(store, "errors", error.id)["status"] == "no_code_change"
     assert store.list_tasks() == []
     assert store.list_errors(limit=1)[0].id == error.id
+
+
+
+def test_attention_waits_only_while_exact_defect_repair_is_active(store, tmp_path):
+    from app.audit_web import _queue_attention_rows
+    from app.automatic_repair_store import save_repair
+
+    store.record_error("scope", "defect", "service_failure", "failure", exception=service_name_error())
+    [defect] = store.list_errors()
+    store.record_error("scope", "other", "service_failure", "same failure text")
+    [other, _] = store.list_errors()
+
+    def attention_ids():
+        return {int(row["id"]) for row in _queue_attention_rows(store) if row["category"] == "Service error"}
+
+    assert attention_ids() == {defect.id, other.id}
+    coordinator(store, tmp_path).run_once()
+    entry = get_repair(store, "errors", defect.id)
+    assert attention_ids() == {other.id}
+    assert store.get_error(defect.id).resolved_at == ""
+
+    turn = store.claim_next_turn(owner="test", lease_seconds=300)
+    assert turn.id == entry["turn_ids"][0]
+    assert attention_ids() == {other.id}
+    store.complete_turn(turn.id, owner="test", status="failed", final_text="")
+    assert attention_ids() == {defect.id, other.id}
+
+    entry.update(status="merged", pr_url="https://github.com/example/service/pull/1")
+    save_repair(store, entry)
+    assert attention_ids() == {defect.id, other.id}
+    store.resolve_errors([defect.id], resolution="recovered")
+    assert attention_ids() == {other.id}
