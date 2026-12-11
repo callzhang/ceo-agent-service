@@ -591,21 +591,16 @@ class MeetingAlignmentDecision(StrictModel):
     principal_notification_reason: str = Field(
         default="",
         max_length=320,
-        description=(
-            "仅在会议来源证明当前用户需要及时亲自决定、确认或处理重要事项时填写简短原因和来源依据。"
-            "这是经过独立审核的本机提醒，不是钉钉私信；否则填空字符串。"
-        ),
+        description="历史提醒原因。新候选填空字符串。",
     )
     principal_notification_kind: Literal["", "decision", "confirmation", "time_sensitive_action"] = Field(
         default="",
-        description="本机提醒的理由类型：decision（本人拍板）、confirmation（本人核实或确认）、"
-        "time_sensitive_action（本人及时处理）。没有提醒时填空字符串。",
+        description="历史提醒类型。新候选填空字符串。",
     )
     principal_notification_action: str = Field(
         default="",
         max_length=600,
-        description="仅在会议详情页显示。直接写当前用户需要做什么、涉及哪件事、会议明确的时限（如有）。"
-        "按来源写出具体决定、确认项或下一步，不复述整段提醒原因。没有提醒时填空字符串。",
+        description="历史提醒正文。新候选填空字符串。",
     )
     follow_up_calendar_references: list[MeetingCalendarReference] = Field(
         default_factory=list,

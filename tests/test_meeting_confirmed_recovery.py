@@ -21,7 +21,8 @@ def test_recovery_requires_provider_confirmation_and_never_sends(tmp_path):
 
 
 @pytest.mark.parametrize("state", ["sent", "ambiguous", "failed"])
-def test_only_confirmed_receipt_restores_exact_body_without_new_send(tmp_path, state):
+@pytest.mark.parametrize("scoped_key", [False, True])
+def test_only_confirmed_receipt_restores_exact_body_without_new_send(tmp_path, state, scoped_key):
     from test_meeting_alignment_delivery import send_decision
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     job_id = store.upsert_meeting_alignment_job(meeting_id="meeting", title="Meeting",
@@ -32,6 +33,8 @@ def test_only_confirmed_receipt_restores_exact_body_without_new_send(tmp_path, s
     store.update_meeting_alignment_job(job_id, decision_json=decision.model_dump_json(),
         target_kind="direct", target_id="u-a", target_title="A", error="body mismatch")
     key = f"meeting-alignment:{job_id}:meeting"
+    if scoped_key:
+        key = store.resolve_meeting_alignment_delivery_key(key, target_kind="user", target_id="u-a")
     prepared = store.prepare_meeting_alignment_message(delivery_key=key,
         body="Original delivered content", original_text="", target_kind="user", target_id="u-a",
         feedback_base_url="")
@@ -158,3 +161,160 @@ def test_confirmed_receipt_recovery_parses_only_a_bound_audit_envelope(
         assert current.status == "ready_to_send"
         assert current.decision_json == saved_decision
         assert json.loads(current.send_result_json)["send_result"] == receipt
+
+
+
+def test_console_meeting_receipt_check_binds_current_run_and_has_no_writes(tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.web_api.recovery import register_meeting_recovery_routes
+    from test_meeting_alignment_delivery import send_decision
+
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    job_id = store.upsert_meeting_alignment_job(
+        meeting_id="meeting", title="Meeting", source_json="{}", participants_json="[]",
+        ended_at="2026-10-12T00:00:00Z", eligible_at="2026-10-12T00:10:00Z", status="failed",
+    )
+    run_id = store.create_professional_run(job_id, session_id="", status="failed", error="delivery pending")
+    store.update_meeting_alignment_job(
+        job_id, decision_json=send_decision(target="direct", mention_names=[]).model_dump_json(),
+        target_kind="direct", target_id="u-a", target_title="A",
+    )
+    key = store.get_meeting_delivery_key(job_id)
+    store.prepare_meeting_alignment_message(
+        delivery_key=key, body="Exact previously delivered message", original_text="",
+        target_kind="user", target_id="u-a", feedback_base_url="",
+    )
+    receipt = {"result": {"openTaskId": "original-task"}}
+    store.record_outbound_postfix_receipt("dingtalk", key, receipt, operation="send_message")
+
+    class Provider:
+        def verify_message_send_result(self, original_receipt):
+            assert original_receipt == receipt
+            reads.append(True)
+            return {"state": "sent"}
+
+        def send_message(self, *args, **kwargs):
+            pytest.fail("verification must never send")
+
+        def update_calendar_event_description(self, *args, **kwargs):
+            pytest.fail("verification must never update the calendar")
+
+    reads = []
+    app = FastAPI()
+    register_meeting_recovery_routes(app, lambda: store, dws_factory=Provider)
+    client = TestClient(app)
+    url = f"/api/console/recovery/meeting-attempt/{run_id}"
+    response = client.get(url)
+    assert response.status_code == 200, response.text
+    current = response.json()["item"]
+    choice, = current["operations"]
+    command = {"version": current["version"], "operation": choice["operation"], "delivery_key": choice["delivery_key"]}
+    assert reads == []
+    before = store.get_meeting_alignment_job(job_id)
+    result = client.post(url, json=command)
+    assert result.status_code == 200, result.text
+    assert result.json()["item"]["delivery_confirmed"] is True
+    assert store.get_meeting_alignment_job(job_id) == before
+    assert store.get_outbound_postfix_receipt("dingtalk", key) == receipt
+
+    store.update_meeting_alignment_job(job_id, source_json='{"changed": true}')
+    stale = client.post(url, json=command)
+    assert stale.status_code == 409, stale.text
+    assert len(reads) == 1
+
+
+def test_console_meeting_recovery_without_a_stable_direct_target_has_no_option(tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.web_api.recovery import register_meeting_recovery_routes
+    from test_meeting_alignment_delivery import send_decision
+
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    job_id = store.upsert_meeting_alignment_job(
+        meeting_id="no-stable-target", title="Meeting", source_json="{}", participants_json="[]",
+        ended_at="2026-10-12T00:00:00Z", eligible_at="2026-10-12T00:10:00Z", status="failed",
+    )
+    run_id = store.create_professional_run(job_id, session_id="", status="failed", error="meeting_target")
+    decision = send_decision(target="direct", mention_names=[])
+    target = decision.target.model_copy(update={"direct_user_id": ""})
+    store.update_meeting_alignment_job(
+        job_id, decision_json=decision.model_copy(update={"target": target}).model_dump_json(),
+        target_kind="direct", target_id="", target_title=target.title,
+    )
+    before = store.get_meeting_alignment_job(job_id)
+
+    def unexpected_provider():
+        pytest.fail("Preview of an unbound target cannot query the provider")
+
+    app = FastAPI()
+    register_meeting_recovery_routes(app, lambda: store, dws_factory=unexpected_provider)
+    result = TestClient(app).get(f"/api/console/recovery/meeting-attempt/{run_id}")
+    assert result.status_code == 200, result.text
+    assert result.json()["item"]["operations"] == []
+    assert store.get_meeting_alignment_job(job_id) == before
+
+
+def test_console_continues_original_calendar_after_exact_scoped_delivery_readback(tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.web_api.recovery import register_meeting_recovery_routes
+    from test_meeting_alignment_delivery import send_decision
+
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    evidence = {
+        "source": "calendar", "event_id": "original-event", "title": "Meeting",
+        "started_at": "2026-10-12T00:00:00Z", "ended_at": "2026-10-12T00:10:00Z", "participants": [],
+    }
+    job_id = store.upsert_meeting_alignment_job(
+        meeting_id="calendar-meeting", title="Meeting", source_json=json.dumps({"calendar_evidence": evidence}),
+        participants_json="[]", ended_at=evidence["ended_at"], eligible_at=evidence["ended_at"], status="failed",
+    )
+    run_id = store.create_professional_run(job_id, session_id="", status="failed")
+    decision = send_decision(target="direct", mention_names=[])
+    store.update_meeting_alignment_job(
+        job_id, decision_json=decision.model_dump_json(), target_kind="direct", target_id="u-a",
+        final_message="Later candidate text",
+    )
+    key = store.resolve_meeting_alignment_delivery_key(store.get_meeting_delivery_key(job_id),
+                                                       target_kind="user", target_id="u-a")
+    prepared = store.prepare_meeting_alignment_message(
+        delivery_key=key, body="Original delivered text", original_text="", target_kind="user",
+        target_id="u-a", feedback_base_url="",
+    )
+    receipt = {"result": {"openTaskId": "original-send-task"}}
+    store.record_outbound_postfix_receipt("dingtalk", key, receipt, operation="send_message")
+    reads = []
+
+    class Provider:
+        def verify_message_send_result(self, result):
+            assert result == receipt
+            reads.append(result)
+            return {"state": "sent"}
+
+        def send_message(self, *args, **kwargs):
+            pytest.fail("this request cannot re-dispatch the message")
+
+        def update_calendar_event_description(self, *args, **kwargs):
+            pytest.fail("the calendar work belongs to the normal delivery queue")
+
+    app = FastAPI()
+    register_meeting_recovery_routes(app, lambda: store, dws_factory=Provider)
+    client = TestClient(app)
+    url = f"/api/console/recovery/meeting-attempt/{run_id}"
+    preview = client.get(url).json()["item"]
+    assert {choice["operation"] for choice in preview["operations"]} == {
+        "check_meeting_delivery", "continue_meeting_calendar",
+    }
+    command = {"operation": "continue_meeting_calendar", "version": preview["version"], "delivery_key": key}
+    response = client.post(url, json=command)
+    assert response.status_code == 200, response.text
+    assert response.json()["item"]["current"]["operations"] == []
+    job = store.get_meeting_alignment_job(job_id)
+    assert job.status == "ready_to_send"
+    assert job.final_message == prepared.final_body
+    assert json.loads(job.send_result_json)["send_result"] == receipt
+    assert store.get_meeting_alignment_run(run_id).status == "failed"
+    assert client.post(url, json=command).status_code == 409
+    assert reads == [receipt]

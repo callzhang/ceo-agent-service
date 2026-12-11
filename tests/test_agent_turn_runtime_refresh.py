@@ -142,3 +142,45 @@ def test_route_name_containing_auth_does_not_classify_as_authentication():
     )
 
     assert error.code == "runtime_provider_unreachable"
+
+
+def test_failed_turn_retries_on_a_route_that_has_not_failed_it(tmp_path):
+    store = AutoReplyStore(tmp_path / "store.sqlite3")
+    task, first = _task_and_run(store)
+    attempt = store.claim_agent_runtime_attempt(
+        first.id, "qwen_gpu4", "codex_cli", "service_api", "qwen3.8-27b",
+    )
+    store.mark_agent_runtime_attempt_running_once(attempt.id)
+    store.fail_agent_runtime_attempt(attempt.id, "result", "codex_result_invalid", False)
+    store.fail_agent_run(
+        first.id, {"code": "codex_result_invalid", "retryable": True}, owner="consumer",
+    )
+    retry = store.claim_agent_run(
+        task.id, task.execution_generation, role=AgentRole.CONSUMER,
+        proposal_revision=0, turn_attempt=1, parent_agent_run_id=None,
+        operation_id="", owner="consumer",
+    ).run
+    excluded: list[frozenset[str]] = []
+
+    class Router:
+        def first_route_decision(self, *, excluded_routes=frozenset(), **_kwargs):
+            excluded.append(excluded_routes)
+            return RuntimeRouteDecision(None, False, "snapshot_expired")
+
+    process = AgentTurnProcess(
+        store=store, task=task, workspace=tmp_path, owner="consumer",
+        runtime_router=Router(),
+    )
+    with pytest.raises(RuntimeRouteUnavailableError):
+        process.execute(
+            run=retry,
+            prompt="Read-only decision.",
+            session_id=None,
+            developer_instructions="Return the result schema.",
+            configure_command=lambda _command: None,
+            parse_result=parse_consumer_agent_wire_result,
+        )
+
+    # The route that failed this turn is skipped first; when nothing else is
+    # eligible the turn may still go back to it rather than fail unrouted.
+    assert excluded == [frozenset({"qwen_gpu4"}), frozenset()]

@@ -43,7 +43,7 @@ from fastapi.staticfiles import StaticFiles
 if TYPE_CHECKING:
     from app.agent_cron.context import ScheduledAgentContext
 
-from app.external_failures import external_task_error_sql
+from app.external_failures import external_task_error_without_operator_sql, source_operator_action
 from app.attempt_rerun_presentation import RerunPresentation, attempt_rerun_presentation
 from app.agent_contracts import (
     DecisionOption,
@@ -143,7 +143,7 @@ from app.feedback_events import (
     sync_feedback_events_for_sent_replies as sync_feedback_events_for_sent_replies_impl,
 )
 from app.feedback_processing import project_feedback_status
-from app.email_store import DIRECT_ACTION_MAX_ATTEMPTS, EmailStore
+from app.email_store import EmailStore, direct_action_retriable_sql
 from app.email_canonical_storage import email_classification_projection
 from app.current_publication_sources import current_email_actions_available
 from app.repository_updater import ExistingSchemaUpgradeStateStore
@@ -2401,12 +2401,15 @@ def _worker_metric_card(label: str, value: str, detail: str, *, ok: bool | None 
 def _service_component_snapshots(
     store: AutoReplyStore | None = None,
 ) -> list[dict[str, str]]:
+    from app.service_supervisor import SERVICE_WORKER_COMPONENT
+
     persisted = {
         item["component"]: item
         for item in (store.list_service_health_components() if store else ())
     }
     components = [
         {"name": "audit-web", "role": "UI/API", "cadence": "always on"},
+        {"name": SERVICE_WORKER_COMPONENT, "role": "Task execution process", "cadence": "startup and recovery"},
         {"name": "email-worker", "role": "IMAP scan and email actions", "cadence": "account configured"},
         {"name": "database-backup", "role": "sqlite backup", "cadence": "periodic"},
         {"name": "runtime-attempt-reclaim", "role": "stale runtime attempt lease reclaim", "cadence": "periodic"},
@@ -2769,15 +2772,13 @@ def _email_action_queue_snapshot(db: sqlite3.Connection) -> dict[str, object]:
     rows = db.execute(
         f"""
         with current as materialized (
-            select lower(coalesce(a.status, '')) as status, a.attempt_count,
-                   a.next_attempt_at, a.updated_at, a.error, a.action_id
+            select lower(coalesce(a.status, '')) as status, a.updated_at, a.error, a.action_id,
+                   case when a.status='failed' and {direct_action_retriable_sql("a")}
+                        then 1 else 0 end as retryable
             {current_plan}
         ), counts as (
             select status, count(*) as count,
-                   sum(case when status='failed' and attempt_count < ?
-                        and trim(next_attempt_at) != ''
-                        and datetime(next_attempt_at) is not null
-                       then 1 else 0 end) as retryable
+                   sum(retryable) as retryable
             from current group by status
         ), latest as (
             select updated_at, error from current
@@ -2786,7 +2787,6 @@ def _email_action_queue_snapshot(db: sqlite3.Connection) -> dict[str, object]:
         select counts.status, counts.count, counts.retryable, latest.updated_at, latest.error
         from counts cross join latest order by counts.status
         """,
-        (DIRECT_ACTION_MAX_ATTEMPTS,),
     ).fetchall()
     counts = {str(row["status"] or "-"): int(row["count"] or 0) for row in rows}
     retryable = sum(int(row["retryable"] or 0) for row in rows)
@@ -3027,6 +3027,9 @@ def _reply_attempt_queue_snapshot(db: sqlite3.Connection) -> dict[str, object]:
             select channel, conversation_id, trigger_message_id
             from ({REPLY_ATTEMPT_COMMON_SQL})
             group by channel, conversation_id, trigger_message_id
+        ), sent_trigger_keys as materialized (
+            select distinct conversation_id, trigger_message_id
+            from ({SENT_REPLY_SQL})
         ), current as materialized (
             select
                 a.id,
@@ -3081,7 +3084,7 @@ def _reply_attempt_queue_snapshot(db: sqlite3.Connection) -> dict[str, object]:
                           and lower(t.status) in ('done', 'skipped')
                         )
                         or exists (
-                            select 1 from ({SENT_REPLY_SQL}) sr
+                            select 1 from sent_trigger_keys sr
                             where sr.conversation_id=a.conversation_id
                               and sr.trigger_message_id=a.trigger_message_id
                         )
@@ -3293,6 +3296,10 @@ def _clean_work_item_attention_summary(summary: str) -> str:
 
 def _reply_task_attention_diagnostics(raw: str, task_error: str) -> dict[str, str]:
     """Read current-run diagnostics without treating Agent prose as provider evidence."""
+    operator = source_operator_action(task_error)
+    if operator is not None:
+        code, instruction = operator
+        return {"error": task_error, "error_code": code, "root_cause": instruction}
     try:
         data = json.loads(raw or "{}")
     except (json.JSONDecodeError, TypeError):
@@ -3317,7 +3324,14 @@ def _reply_task_attention_diagnostics(raw: str, task_error: str) -> dict[str, st
 
 
 def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) -> list[dict[str, object]]:
+    from app.agent_runtime_config import load_runtime_config
+    from app.automatic_repair_store import active_service_error_repair_sql
     from app.attempt_projection import oa_review_keeps_pending
+    from app.scheduled_occurrence_storage import scheduled_service_recovery_sql
+    from app.service_supervisor import SERVICE_WORKER_COMPONENT
+    from app.web_api.attention import (
+        DISPATCHER_COMPONENT, dispatcher_failure_attention_row, runtime_route_outage_attention_row,
+    )
     from app.web_api.attempts import preceding_verified_oa_decision
 
     specs = [
@@ -3367,7 +3381,15 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
             ("failed",),
         ),
     ]
-    rows: list[dict[str, str]] = []
+    dispatcher_failure = dispatcher_failure_attention_row(store)
+    rows: list[dict[str, object]] = [dispatcher_failure] if dispatcher_failure else []
+    try:
+        routes = load_runtime_config(os.environ).routes
+    except ValueError:
+        routes = ()
+    runtime_outage = runtime_route_outage_attention_row(store, tuple(route.name for route in routes))
+    if runtime_outage is not None:
+        rows.append(runtime_outage)
     pending_oa_rows: list[dict[str, str]] = []
     with store._connect() as db:
         state = db.execute(
@@ -3469,9 +3491,8 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                     current_business_object.reply_task_id is null
                     or current_business_object.reply_task_id=reply_tasks.id
                   )
-                  -- Failed for a reason outside this service: History keeps it,
-                  -- Attention does not (Derek 2026-09-25).
-                  and not """ + external_task_error_sql() + """
+                  -- External reasons only qualify if an operator can help.
+                  and not """ + external_task_error_without_operator_sql() + """
                   -- Email unsubscribe failures stay visible in History and
                   -- follow their own retry/reconciliation path, never manager
                   -- Attention, including unresolved execution-fence errors.
@@ -3542,9 +3563,8 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                 else ""
             )
             if table == "okr_review_requests":
-                # An expired Dingteam OKR login is an external cause (Derek 2026-09-25).
                 current_generation_filter = (
-                    f"and not {external_task_error_sql(error_column)}"
+                    f"and not {external_task_error_without_operator_sql(error_column)}"
                 )
             candidate_sql = (
                 f"select id from ({WORK_SUMMARY_INPUT_SQL}) where lower({status_column}) in ({status_placeholders})"
@@ -3586,6 +3606,8 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                         "summary": summary,
                         "updated_at": str(row["updated_at"] or ""),
                         "error": str(row["error"] or ""),
+                        **(_reply_task_attention_diagnostics("", str(row["error"] or ""))
+                           if table == "okr_review_requests" else {}),
                     }
                 )
         if _sqlite_table_exists(db, "email_classification_inputs"):
@@ -3648,14 +3670,10 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                       select failed.action_id from ({DIRECT_EMAIL_ACTION_SQL}) as failed
                       where lower(failed.status)='failed'
                   )
-                  and not (
-                        a.attempt_count < ?
-                        and trim(a.next_attempt_at) != ''
-                        and datetime(a.next_attempt_at) is not null
-                  )
+                  and not {direct_action_retriable_sql("a")}
                 order by a.updated_at desc, a.action_id desc
             """
-            email_action_params: tuple[object, ...] = (DIRECT_ACTION_MAX_ATTEMPTS,)
+            email_action_params: tuple[object, ...] = ()
             if limit is not None:
                 email_action_sql += " limit ?"
                 email_action_params += (limit,)
@@ -3681,6 +3699,7 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                        error_event.detail, error_event.created_at
                 from ({error_projection(unresolved=True)}) error_event
                 where coalesce(error_event.resolved_at, '') = ''
+                  and not {active_service_error_repair_sql('error_event.id')}
                   and error_event.kind <> 'codex_capacity_pause'
                   and not exists (
                     select 1
@@ -3694,7 +3713,9 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                   )
                   and not (
                     error_event.kind='scheduled_task_service_command_failed'
-                    and exists (
+                    and ({scheduled_service_recovery_sql(
+                        "error_event.conversation_id", "error_event.message_id", "error_event.created_at",
+                    )} or exists (
                       select 1
                       from schedule_occurrences as source_run
                       join configs as source_config
@@ -3712,7 +3733,15 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                         and coalesce(json_extract(source_config.schedule_config_snapshot_json, '$.command'), '')<>''
                         and json_extract(later_config.schedule_config_snapshot_json, '$.command')=
                             json_extract(source_config.schedule_config_snapshot_json, '$.command')
-                    )
+                        and exists (
+                            select 1
+                            from ({error_projection(unresolved=True)}) as later_error
+                            where later_error.kind=error_event.kind
+                              and later_error.conversation_id=error_event.conversation_id
+                              and later_error.message_id=later_run.event_id
+                              and coalesce(later_error.resolved_at, '')=''
+                        )
+                    ))
                   )
                   and not (
                     coalesce(error_event.conversation_id, '')='work_summary_input'
@@ -3776,6 +3805,9 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                 """,
                 recovered_statuses,
             ).fetchall():
+                if (dispatcher_failure and row["kind"] in {DISPATCHER_COMPONENT, SERVICE_WORKER_COMPONENT}
+                        and not row["conversation_id"] and not row["message_id"]):
+                    continue
                 detail = str(row["detail"] or row["kind"] or "unresolved service error")
                 conversation_id = str(row["conversation_id"] or "")
                 scheduled_match = re.fullmatch(r"scheduled-task:(\d+)", conversation_id)

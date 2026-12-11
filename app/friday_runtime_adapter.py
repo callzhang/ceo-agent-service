@@ -340,6 +340,20 @@ def ensure_friday_project(
     return project_id
 
 
+def friday_turn_text(
+    *, prompt: str, developer_instructions: str,
+    output_schema_path: Path | None = None,
+) -> str:
+    """Friday's turn API carries role, schema and task in a single message."""
+    from app.codex_runner import output_schema_instructions
+
+    parts = [developer_instructions.strip()]
+    if output_schema_path is not None:
+        parts.append(output_schema_instructions(output_schema_path))
+    parts.append(prompt)
+    return "\n\n".join(part for part in parts if part)
+
+
 class FridayRuntimeAdapter:
     """Execute a prompt through Friday's HTTP thread and operation contract."""
 

@@ -33,7 +33,7 @@ from app.codex_failure import CODEX_PROVIDER_AUTH_FAILED
 from app.codex_history import count_codex_session_lines
 from app.codex_runtime_adapter import CodexRuntimeAdapter
 from app.claude_runtime_adapter import (
-    CLAUDE_MAX_TURNS_PER_INVOCATION,
+    ClaudeInputTooLargeError,
     ClaudeRuntimeAdapter,
     claude_input_contract,
 )
@@ -41,6 +41,7 @@ from app.friday_runtime_adapter import (
     FridayExecutionResult,
     FridayRuntimeAdapter,
     FridayRuntimeError,
+    friday_turn_text,
 )
 from app.leak_check import contains_credential, contains_local_runtime_leak
 from app.native_trajectory import read_native_result_stream
@@ -254,47 +255,9 @@ class CodexCommandFactory:
             build_options["skip_git_repo_check"] = True
         if self.inlined_skill_names:
             build_options["inlined_skill_names"] = self.inlined_skill_names
-        command = adapter.build_command(**build_options)
         if self.model_only:
-            from app.wechat.codex_safety import make_model_only_agent_command
-
-            make_model_only_agent_command(command)
-        return command, adapter.build_env(route)
-
-
-def _out_of_band_instructions(command_factory: CodexCommandFactory) -> str:
-    """What Codex receives as separate channels, as one block of text.
-
-    Codex gets the developer instructions (agent spec and business Skills) and
-    the output JSON Schema out of band. A runtime whose turn is a single
-    message has neither channel, so without this the model sees neither and
-    cannot produce the required result shape.
-    """
-    parts = [command_factory.developer_instructions.strip()]
-    if command_factory.use_output_schema and command_factory.output_schema_path is not None:
-        schema = json.dumps(json.loads(command_factory.output_schema_path.read_text(encoding="utf-8")),
-                            ensure_ascii=False, separators=(",", ":"))
-        parts.append(
-            "# Output JSON Schema\n\n"
-            "Return exactly one JSON object that validates against this schema.\n\n"
-            f"```json\n{schema}\n```"
-        )
-    return "\n\n".join(part for part in parts if part)
-
-
-def _friday_turn_text(command_factory: CodexCommandFactory, prompt: str) -> str:
-    """Friday's turn API takes one user message and has no schema field."""
-    return "\n\n".join(
-        part for part in (_out_of_band_instructions(command_factory), prompt) if part
-    )
-
-
-def _claude_turn_text(command_factory: CodexCommandFactory, prompt: str) -> str:
-    """Claude reads its instructions from the same contract Agent turns use."""
-    return claude_input_contract(
-        prompt=prompt,
-        developer_instructions=command_factory.developer_instructions,
-    )
+            build_options["model_only"] = True
+        return adapter.build_command(**build_options), adapter.build_env(route)
 
 
 def _final_message_events(text: str) -> str:
@@ -671,6 +634,12 @@ class AgentRuntimeRouter:
         self._store = store
         self._snapshots = snapshots
         self._now = now or (lambda: datetime.now(UTC))
+
+    def with_routes(self, routes: Sequence[RuntimeRoute]) -> "AgentRuntimeRouter":
+        """The same live health evidence, tried in another route order."""
+        return AgentRuntimeRouter(
+            routes=routes, store=self._store, snapshots=self._snapshots, now=self._now,
+        )
 
     def first_eligible_route(
         self,
@@ -1417,7 +1386,11 @@ class RoutedCodexExecution:
             if route.runtime_kind is RuntimeKind.FRIDAY_RUNTIME:
                 try:
                     friday_result = self._friday_adapter.execute(
-                        _friday_turn_text(command_factory, prompt),
+                        friday_turn_text(
+                            prompt=prompt, developer_instructions=command_factory.developer_instructions,
+                            output_schema_path=(command_factory.output_schema_path
+                                                if command_factory.use_output_schema else None),
+                        ),
                         project_id=self._config.friday_runtime_project_id,
                         conversation_id=conversation_id,
                         model=route.model,
@@ -1928,21 +1901,18 @@ class RoutedCodexExecution:
         if command_factory.use_output_schema:
             schema_path = command_factory.output_schema_path or CODEX_DECISION_SCHEMA_PATH
             schema = json.loads(schema_path.read_text(encoding='utf-8'))
-        command = adapter.build_command(
+        command, env, normalizer = adapter.build_invocation(
             route=route,
             session_id=session_id,
-            max_turns=CLAUDE_MAX_TURNS_PER_INVOCATION,
             json_schema=schema,
             policy=(
                 ClaudeCommandPolicy.no_tools()
                 if command_factory.model_only else ClaudeCommandPolicy.normal()
             ),
         )
-        env = adapter.build_env(route)
-        normalizer = adapter.new_event_normalizer(expected_session_id=session_id, json_schema=schema)
         process = self._executor(
             command,
-            prompt=_claude_turn_text(command_factory, prompt),
+            prompt=claude_input_contract(prompt=prompt, developer_instructions=command_factory.developer_instructions),
             env=env,
             total_timeout_seconds=self._total_timeout_seconds,
             idle_timeout_seconds=self._idle_timeout_seconds,
@@ -2138,6 +2108,9 @@ class RoutedCodexExecution:
                 "process_execution": "runtime_executor_failed",
                 "result_parse": "runtime_result_invalid",
             }.get(stage, f"runtime_{stage}_failed")
+            if isinstance(exc, ClaudeInputTooLargeError):
+                # The turn never started: name the cause, not the executor.
+                failure_code = exc.code
             self._terminalize_active_attempt(
                 attempt,
                 failure_class=(
@@ -2156,6 +2129,8 @@ class RoutedCodexExecution:
                 "result_parse": "runtime_result_invalid",
                 "result_persistence": "runtime_result_invalid",
             }.get(stage, "runtime_post_start_failed")
+            if isinstance(exc, ClaudeInputTooLargeError):
+                error_code = exc.code
             raise RoutedCodexExecutionError(error_code, stage) from exc
 
     def _terminalize_active_attempt(

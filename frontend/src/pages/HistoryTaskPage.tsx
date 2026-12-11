@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 
 import { displayValue, getResource, type ManualWechatReplyStatus } from "../api/console";
 import { ConsolePageLayout } from "../components/layout/ConsolePageLayout";
+import { RecoveryPanel } from "../components/RecoveryPanel";
 import { SnapshotBadge } from "../components/status/SnapshotBadge";
 import { StatusBadge } from "../components/status/StatusBadge";
 import { previewText } from "./HistoryPage";
@@ -34,16 +35,16 @@ function HistoryTaskContent({ taskId }: { taskId: string }) {
   const [history, setHistory] = useState<TaskHistory | null>(null);
   const [snapshot, setSnapshot] = useState("");
   const [error, setError] = useState("");
+  const [refresh, setRefresh] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
-    setHistory(null);
     setError("");
     getResource(`/api/console/history/tasks/${encodeURIComponent(taskId)}`, controller.signal)
       .then((response) => { if (controller.signal.aborted) return; setHistory(response.item as unknown as TaskHistory); setSnapshot(response.meta.snapshot_at); })
       .catch((reason: unknown) => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "加载失败"); });
     return () => controller.abort();
-  }, [taskId]);
+  }, [taskId, refresh]);
 
   const task = history?.task;
   return (
@@ -60,6 +61,7 @@ function HistoryTaskContent({ taskId }: { taskId: string }) {
             <div><dt>创建</dt><dd>{shortTime(task.created_at)}</dd></div>
             <div><dt>最近更新</dt><dd>{shortTime(task.updated_at)}</dd></div>
           </dl>
+          {task.channel !== "email" && <RecoveryPanel key={task.id} url={`/api/console/recovery/reply-task/${task.id}`} enabled={task.status === "failed" || task.status === "processing"} onChange={() => setRefresh((value) => value + 1)} />}
         </section>
         <section className="console-card" aria-label="处理结果">
           <h2>处理结果 · {history.attempts.length}</h2>

@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 from app.agent_contracts import DecisionOption
 from app.history import HistoryItem
-from app.meeting_alignment import DEFAULT_MEETING_MAX_ATTEMPTS
+from app.meeting_alignment import DEFAULT_MEETING_MAX_ATTEMPTS, meeting_calendar_receipt
 from app.meeting_alignment_models import MeetingAlignmentJob, MeetingAlignmentRun
 from app.store import ReplyAttempt, ReplyTask
 from app.worker import MAX_REPLY_TASK_ATTEMPTS
@@ -203,24 +203,60 @@ def _management_tail(
     return tuple(actions)
 
 
+def _meeting_json_object(raw: str) -> dict:
+    try:
+        value = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def meeting_delivery_summary(job: MeetingAlignmentJob) -> str:
+    delivery = _meeting_json_object(getattr(job, "send_result_json", ""))
+    if delivery.get("status") == "sent" and isinstance(delivery.get("send_result"), dict) and delivery["send_result"]:
+        if job.status == "failed" and job.calendar_summary_status == "failed":
+            return "消息已发送，日历更新失败"
+        if job.status != "sent" and job.calendar_summary_status in {"not_started", "failed"}:
+            return "消息已发送，日历待更新"
+        if job.calendar_summary_status == "updated":
+            return "消息已发送，日历已更新"
+        return "会议对齐消息已发送"
+    if job.status == "ready_to_send":
+        return "已审核，待发送会议对齐消息"
+    return "未确认发送会议对齐消息"
+
+
 def meeting_history_attention(
     run: MeetingAlignmentRun,
     job: MeetingAlignmentJob,
 ) -> HistoryAttention | None:
-    reason = (
-        run.audit_summary
-        or run.error
+    failure = _meeting_json_object(job.error)
+    operator_instructions = {
+        "source_login_required": "请重新登录钉钉，再继续读取会议来源。",
+        "source_authorization_required": "请恢复钉钉来源读取权限，再继续处理会议。",
+    }
+    reason = _readable_failure_reason((
+        operator_instructions.get(str(failure.get("recovery_reason") or ""))
+        or (failure.get("message") if isinstance(failure.get("message"), str) else "")
         or job.error
+        or run.error
+        or run.audit_summary
         or "会议任务未完成"
-    ).strip()
-    reason = _readable_failure_reason(reason)
-    if job.status == "retry":
+    ).strip())
+    effect = meeting_delivery_summary(job)
+    calendar_retry = (
+        job.status == "ready_to_send" and job.calendar_summary_status == "failed" and job.available_at
+    )
+    if job.status == "retry" or calendar_retry:
+        calendar_receipt = meeting_calendar_receipt(job.calendar_summary_result_json) if calendar_retry else {}
+        retry_attempt = calendar_receipt.get("failure_count")
+        retry_limit = calendar_receipt.get("retry_limit")
         return HistoryAttention(
             kind="automatic_recovery",
             reason=reason,
-            external_effect="未确认发送会议对齐消息",
-            retry_attempt=job.attempts,
-            retry_limit=DEFAULT_MEETING_MAX_ATTEMPTS,
+            external_effect=effect,
+            retry_attempt=retry_attempt if type(retry_attempt) is int else job.attempts,
+            retry_limit=retry_limit if type(retry_limit) is int else DEFAULT_MEETING_MAX_ATTEMPTS,
             retry_at=job.available_at,
             actions=(HistoryAction("details", "技术详情"),),
         )
@@ -228,7 +264,7 @@ def meeting_history_attention(
         return HistoryAttention(
             kind="needs_manager",
             reason=reason,
-            external_effect="未确认发送会议对齐消息",
+            external_effect=effect,
             actions=(
                 HistoryAction("manual", "人工处理"),
                 HistoryAction("details", "技术详情"),

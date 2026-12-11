@@ -1,5 +1,7 @@
 # Current Runtime Mechanism
 
+恢复选项、现有专用命令和待关注状态见 [任务恢复与 Attention](recovery-operations.md)。
+
 > 本文只放现行合同。已退役／历史章节和日期化迁移实施记录原样存于 [archive/runtime-mechanism-superseded-notes.md](archive/runtime-mechanism-superseded-notes.md)；新增日期化变更说明写完即并入对应现行小节，不再堆在文件顶部。
 
 ## 数据库结构与迁移合同
@@ -55,6 +57,8 @@ WorkSummary、Email classification、Feedback processing 和 Workbench turn 的
 钉钉引用回复的发送与只读对账统一使用持久触发消息的原生 `open_conversation_id` / `open_message_id`，队列 `conversation_id` 可为同一会话的读取别名，不用作供应商发送身份。两条路径都核对已审核动作目标、原触发消息 ID 和单聊/群聊类型；错消息、错会话或类型不符时在调用 Sender/供应商前拒绝。已精简输入沿用原消息 ID 的现有原生读取与发送者、时间核对，不重新猜收件人。
 
 钉钉精确原消息读取保留原生 `senderId`；需要恢复引用回复身份时，在当前账号通讯录中以稳定 ID 唯一匹配真实 userId/openDingTalkId，姓名仅作为查询条件，不能按同名第一项选人。已经保留的未压缩输入在回复前使用同一解析方法。缺少稳定身份、匹配歧义或字段冲突时在供应商消息调用前拒绝，并明确记录未派发；System 保留脱敏后的原生错误详情，供后续纠正与对账，已开始发送的错误仍按原规则处理。
+
+恢复面板也提供原钉钉回复核对。选项只在历史 Audit 能唯一绑定原动作时提供。提交沿同一只读核对流程。
 
 History 的只读 `retry` 可显式绑定 `action_attempt_id` 和当前 `execution_generation`，对旧版原生引用回复的发送者预检故障保存对账。它要求旧 Consumer/Audit 均完成且候选摘要匹配、原动作/原任务/原目标一致、原执行无供应商回执，并从该 Run 绑定的原生调用记录提取真实 Original trigger，证明原调用缺少回复必需的发送者 ID。重新精确读取的原消息须与旧输入的稳定发送者、时间和全文一致，当前账号完整窗口必须证明原审核正文零命中。事务内再次比较任务和旧回执后，沿原动作账本记录 `confirmed_no_effect`，保留旧错误、原输入摘要、原审核和读回证据；不改 Task 终态或旧执行失败、不构造 Sender。缺输入、已有发送、身份变化、不完整读回、在途任务或历史风险拒绝均不恢复。之后只有重新形成并审核的原业务候选才可继续派发。 已结束的同一任务也可核对旧动作，原 Task 终态及字段保持不变；不能仅因 Task 为 done 就视为提醒送达。
 
@@ -149,7 +153,7 @@ action-specific target/payload 合同校验。已完成运行结果的 schema id
 
 Consumer 新结果中的每个 proposal action（包括 needs_human 选项内的 plan）都必须使用 `docs/system-action-contracts.md` 注册的 capability/operation pair。typed-result parser 在 Audit 前拒绝未注册 pair，并交由现有同会话结果修正处理；历史已持久化候选保持原样读取。该校验只确认动作名称已注册，不改变 Audit 判断、System Executor 分派或外部动作授权。
 
-Consumer 的动作专属合同在 `target`、`payload` 各自字段上校验，嵌套错误保留完整字段路径和数组位置，例如 `payload.remark`、`payload.actions.0.payload`。既有有界重试收到这些路径与合同说明，不包含被拒绝的输入值；原生 Schema、合法输入范围及审核、执行规则不变。
+Consumer 的动作专属合同在 `target`、`payload` 各自字段上校验，嵌套错误保留完整字段路径和数组位置，例如 `payload.remark`、`payload.actions.0.payload`。既有有界重试收到这些路径与合同说明，不包含被拒绝的输入值；原生 Schema、合法输入范围及审核、执行规则不变。钉钉消息类动作（`reply_to_message`、`send_message`、`send_group_message`、`send_direct_message`）必须在 `payload.content`（或 `text`、`reply_text`）带非空正文，否则在方案校验时退回 Consumer；不发消息就不提消息动作。
 
 Codex Audit 原生输出 Schema 的每个 `decision.anyOf` 分支都会为 `outcome` 同时声明字符串类型和固定值。虽然通用 JSON Schema 允许只写 `const`，Codex 的结构化输出校验要求显式 `type`；省略会在模型运行前被拒绝为无效 Schema。
 
@@ -211,6 +215,14 @@ workload 进入 `RoutedCodexExecution`，共用模型路由、会话、runtime a
 
 ## 标准生命周期
 
+Dingteam OKR 的会话过期和权限错误保持真实失败状态并立即出现在 Attention。页面提示恢复登录或读取权限，并可从详情查看原错误。
+
+已知外部错误使用原代码和其写入方采用的分隔符匹配。单条判断和 SQL 筛选共用同一个定义，避免具有相似名字的新错误被当作已登记的外部失败。
+
+会议消息已确认发送、日历摘要失败且已有下次执行时间时，History 显示「消息已发送，日历待更新」及重试时间。未投递的已审核方案显示待发送。当前来源登录或授权失败的说明优先于原审核摘要。
+
+失败回合保留原始错误码以及由运行时类型得出的失败类别。新出现的未知错误码保留为未分类。适配器已判定认证失败时，路由器仍可按能力尝试其他线路，回合最终失败后不再以普通任务重试重复提交。
+
 ```text
 pending -> processing -> done
                      -> failed
@@ -233,6 +245,22 @@ pending -> processing -> done
 钉钉催办明确要求本人审阅并回复已核实的原邮件，邮件尚未处理且当前任务没有邮件回复能力时，Consumer 使用 `handoff_email_approval`，引用原触发消息和原邮件。沿用现有的审核后内部交接，Attention 和 Attempt 详情显示「待本人处理」。它无外发计划，也没有审批回执。原邮件已经回复时用普通 `no_action`，真实读取失败继续保留各自的错误。
 
 钉钉原消息明确要求本人处理一项仍待办的重要决定或行动时，Consumer 可使用通用的 `handoff_principal`。沿用原会话和消息的证据绑定，经独立 Audit 确认后，在 Attention 按当前 Task 显示「待本人处理」。本机提醒只显示通用标题，点击可查看原消息和审核说明。重新执行同一已交接任务沿用原提醒，已有发送回执的事项不再提醒。个人决定或行动由本人在原渠道处理。
+
+服务捕获内部 Python 名称错误并定位到服务源文件时，将原错误和缺陷位置在同一事务入队。运行时、来源、未知外部效果等失败的原记录继续参与既有恢复和关注规则。旧自动队列项若无缺陷证据且尚无修复执行意图，结束其修复分支并保留原错误。已领取的修复及用户反馈路径沿用已有流程。
+
+Attention 只在该服务错误绑定的自动代码修复回合已入队或持有效租约运行时暂缓提醒。回合停止、租约失效或回合完成而源错误未结案时，关注条目再次可见。修复 PR 状态不证明业务恢复。
+
+会议日历摘要续办读取原活动，按完整摘要区块确认写入。响应中断后，若原活动已经包含本次摘要，补记日历已更新而不再写入。日历失败次数和下一次执行时间同事务保存，并使用独立的现有重试上限。耗尽后保留消息回执，停止日历自动重试。
+
+支持原生 IMAP MOVE 的移动和移至废纸篓动作，在发出命令后遇到异常时使用同账号的只读会话核对。目标文件夹唯一匹配、原文件夹无同一邮件时写入真实回执及新位置。服务端明确拒绝且只读查询证明邮件仍在原 UID、目标文件夹没有同一邮件时，原动作按既有预算自动续办。命令响应不明确、目标多重匹配、两处同时有记录或无法核对时保留待核实，停用该次失败的自动写入重试。重启接管尚未记录结果的移动时也只执行核对。
+
+已读、重要标记与标签在 STORE 应答丢失、写后核对失败或进程中断时，下一次领取只读原邮件的当前状态。满足目标时记录 `reconciled_state_readback`。已验证 DWS 移动的后续已读及重要标记使用同一 DWS 回执核对，满足目标时记录 `dws_reconciled_state_readback`。DWS 的 `mail message batch-update` 每次领取最多调用一次，写入超时后由 Worker 只读核对。归档沿精确 MOVE 读回核对。未能证明目标状态时保存 `state_readback_unresolved`，暂时性读取失败只消耗原预算重读，预算用尽或状态仍无结论时保留待核实。读回的事实和原写入尝试分别保留。
+
+会议发送在目标已绑定后先记录该准备动作的派发边界。遇到响应中断时保留审核计划和各目标回执，从原派发时间对原目标读取完整消息窗口。唯一匹配才补记回执。尚未查证的目标不重发。有原生预检拒绝证据时记录同一派发确认未发生，再由原投递队列按预算续办。
+
+统一恢复入口的会议核对使用最新处理 Run、原投递键和原回执版本，调用现有的单目标投递证据读取。它返回本次查询确认的结果。历史单聊若缺少审核决策中的稳定收件人，恢复入口返回暂无选项。自动投递队列独立负责日历续办。已有原日历证据时可选择「继续更新原日历」。确认原目标回执后，事务内绑定原始目标键、已发送正文及当前日历进度，再由现有队列处理日历。
+
+派发故障以 `agent-cron-dispatcher` 持久组件状态和同一故障时间识别。该条目的受影响列表复用 Reply 和 Scheduled Execution 派发器的到期条件，仅包含未被领取的任务。组件故障按一项计数，关联任务可展开。当前组件成功恢复时，单项失败继续按各任务的当前状态与回执计算。通用线程心跳只刷新存活时间。采集到组件真正执行成功的检查周期后才清除该次故障。当前配置的所有模型线路均有有效暂停记录时，Attention 汇总为一条线路故障，并关联等待线路的当前回复任务。任一线路恢复可用后撤下该条，仍需动作核实的任务继续根据各自回执展示。
 
 Attempt 详情以当前执行结果显示状态。当前没有失败且此前自动修复以「无需代码变更」结束时，诊断保留在当前结果下方，可展开查看。当前仍失败时，自动修复诊断保持可见。
 
@@ -273,6 +301,10 @@ Reply Task 启动时的 pre-Agent orphan recovery 只接管 Agent 执行通道�
 这不会授权发送、伪造 `needs_human` 或修改历史失败；明确授权后的恢复仍须走正式入口。
 
 回复类 Attention 以当前 Reply Task 的状态为准。当前任务为失败时显示一个任务条目，进入该任务的 History 详情查看执行记录；任务等待重试、正在处理或已结束时，旧的失败 Attempt 留在 History。没有当前 Task 的历史 Attempt 也只在 History 查询。对于同一定时 Agent task，Attention 只统计最新的已派发 run：较早 run 的失败 Reply task、失败 Attempt 及绑定该 run 的读取错误仅保留在 History，不再作为当前 Attention；当 `scheduled-task-run:<id>` 已无法关联到现存 run 时，其读取错误也仅保留在 History。与 occurrence 关联的 `scheduled_task_execution_unavailable` 事件，如果同一 occurrence 已派发的 Reply task 当前为 `done` 或 `skipped`，即由该 task 终态覆盖；按相同 event ID 绑定，不依赖可能因写入顺序差异而倒置的时间戳。其他旧事件需后续已派发 run 的 Reply task 终态覆盖。最新 run 失败时仍显示其失败。未派发触发和其他 scheduled task 的成功均不覆盖当前状态。
+回复类历史任务 `GET /api/console/recovery/reply-task/{id}` 提供当前状态、执行代及允许的恢复操作。`retry_current_input` 在 POST 中绑定显示的执行代和来源 Run，复用原任务重试及事务内 CAS。旧代请求或重复操作返回 409 和当前状态。成功后原 Run 保留，新执行回到原队列。
+
+原 Attempt 的 OA 恢复接口 `/api/console/recovery/reply-attempt/{id}` 使用已审核候选、review、执行代及原动作 Attempt 绑定只读核对。提供方仍不明确时保留原状态。查证退回后按原结案逻辑补记回执。
+
 从失败 Attempt 手动重跑时，Consumer 与 Audit 的上下文必须带入来源代次的结构化 Audit 反馈；
 旧候选被否决的点仍须解决，或用新证据明确说明其不再适用，不得把相同候选当作未审核的新建议。
 微信 worker 构建及刷新重跑上下文时复用同一手动重跑构建器，从任务绑定的来源 Attempt 载入已保存的人工反馈、建议正文和原 Audit 退回意见。上下文还读取同一任务旧执行代的发送动作账本，保留状态、失败原因、派发时间和投递／回执引用。即使中间一次重跑没有进入系统执行，仍可看见此前的创建投递失败。Consumer 和独立 Audit 使用同一份上下文评估是否还需要回复。
@@ -559,7 +591,7 @@ Attempt 详情的每条 runtime 记录分别提供 `status`（运行时调用状
 Session 可用性测试同样按真实 `AgentRun` 提供业务 `status`；缺失 transcript
 只影响 `session_available`，不改变业务运行状态或运行时调用状态。
 Workers 的当前 attempt 队列统计会排除 `agent_run_id` 指向旧 execution generation
-的记录，即使同一业务对象更新了 trigger message；旧 attempt 仍可在历史详情中查看。
+的记录，即使同一业务对象更新了 trigger message；旧 attempt 仍可在历史详情中查看。 同一队列查询将已有送达回执的会话和触发消息身份提取一次并去重，再按原身份核对当前失败记录，避免逐条重复扫描回执。
 
 对进入 Consumer/Audit 的 task，当前投影结合当前 execution_generation 的候选、审核、人工选择、System execution 和真实回执。模型 run 完成或 Audit approve 不等于动作成功。System 已开始的精确动作在同一 candidate/review/generation/selection 下恢复；确认成功的持久化回执可完成执行投影，不要求为取得回执重新运行模型。已经开始的精确动作，其结果（verified／confirmed_no_effect／uncertain／failed）在 Task 的 execution_generation 已轮换之后仍然记录到该动作的原 Attempt，规则与供应商回执一致；轮换不会让已对外执行的动作停在未确认状态。DWS 消息写入 dry-run 返回结构化 `reason=invalid_request` 且 `stage=tool_validation` 时，请求在派发前已被拒绝，记录为 `confirmed_no_effect` 和明确输入失败；其他执行后或结果不明的 provider 异常仍按原规则保留为 `uncertain`。无法确认的外部结果保持 uncertain，不取得再次发送资格。自动技术重试在同一 generation/revision 追加 turn；明确的人工 rerun 或来源补充通过正式入口创建新 generation；旧 run、attempt、session、runtime event 和回执保留为历史事实。真实 pending/processing 仍显示等待/执行中，旧 generation 的失败不覆盖当前进展。
 
@@ -625,6 +657,8 @@ Prompt 另写入负责人的个人规则（只存在该定时任务的数据库�
 
 历史 OA 复核按原动作时点还原证据：只使用能证明当时已可获得的文件/表格版本和评论。动作之后才更新的内容不能倒算成当时已有；只有版本历史或其他可核验时间来源能证明内容及时间，才可用于判断。时间或版本无法核实就标记为“未知”，不能据此认定申请人当时漏交材料，也不能把该轮计为有效退回。
 核对历史退回次数时，第一次和第二次退回应一次列清当时已知、影响判断且可补正的缺口，并逐项提出可执行要求；之后新证据揭示的新问题在出现时说明，不能倒算成先前漏提。再读 DWS 完整审批详情的 `operationRecords[].remark`；简化 `approval records` 若只返回时间和动作类型，必须回到完整详情读取理由。DWS `REDIRECT_PROCESS` 记录只证明退回动作发生；若完整详情也没有理由，不能从动作类型推断实际退回内容。本地 Attempt 标记为 `skipped` 或 `uncertain` 不会单独抹去完整 DWS 流水已核实的退回；必须按来源时间及流程/任务信息，把该动作与 DWS 实际 `remark` 和本地回执逐条对账。反过来，只有本地 Consumer 候选或 provider 成功响应、没有 DWS 动作读回时，也不足以证明退回实际发生。Consumer 生成但被跳过或未执行的候选，在没有 DWS 实际备注或其他已发送证据时只是草稿，不证明申请人实际收到过该理由。确认实际理由后，还必须结合退回当时可见的证据、请求所指缺口及后续回应判断该轮有效性；本地 Attempt 状态本身不能决定该轮是否有效。无法确认时标记该轮有效性为“未知”，不计入三次有效退回，并在总退回数与有效轮数对账中说明；无法核对的历史依据保持未知。
+OA 退回只允许明确已核实、影响当前决定且可补正的材料缺口或实质不符合。咨询资料或澄清未知情况时只在原单留言，保留当前待办。Consumer 与 Audit 读取当前任务的可退回路径，执行器在退回写入前重新验证。只有钉钉标记为紧邻的审批节点、实际审批流水吻合且只会交给同一位已核实成员时才可退回。首个审批节点、多人节点、来源无法核实或该成员无法协调补正时留在当前待办。已存在的回执沿用只读核对流程。
+
 审批服务无法读取已提交附件时，该附件仍视为已提交；权限、下载、解析、OCR 或客户端错误记录为审阅端技术阻塞，审批待办保持未处理。不能要求申请人重复提交同一文件，也不能用此类错误退回支持任何不利决定；只有独立证据确认源文件自身缺失、空白、损坏或缺页，才走申请人补正分支。财务付款审核必须按附件逐项留存文件名或节点 ID、授权读取结果、可读文本/页数或 OCR 结果及已核实事实；某一附件的读取失败只适用于该附件，不得据此声称其他附件也不可读。证据台账和结果摘要只保留与实质付款条件相关且由当前材料核实的事实；OCR 可读不代表字段与付款判断相关。复核历史退回或拒绝时，只报告有独立证据支持的实质缺口轮数；未计入轮次的历史原因不复述，也不以泛称间接指代。财务 Skill 同时约束付款证据判断：无法核验的验收不等于验收失败；供应商付款审核不评估、请求或在证据叙述/决策理由中复述签章相关栏位或历史要求，不将其作为缺口或拒绝依据；只核对交付、客户验收、结算、金额、收款方、发票及双方对实质条款的确认。已终结流程的历史复核仅产生 `no_action` 分析结果，不提出新的 OA 评论、退回或其他审批动作；重新提交时按新流程当前任务及独立证据审核。多个历史退回本身也不授权拒绝。
 
 对供应商付款，财务 Skill 明确要求完全跳过签字、印章、签章栏的存在/缺失/可读性判断，并在任何内部或对外结果中省略相关观察。它们不是付款条件或补正缺口；此规则只覆盖 `supplier_payment`，不改变其他财务模板各自的证据标准。
@@ -639,11 +673,15 @@ Prompt 另写入负责人的个人规则（只存在该定时任务的数据库�
 
 ## 外部动作幂等与依赖
 
+会议读取来源失败时，保留提供方代码以及是否应重试、结束或等待人工的结论。来源读取的预算也约束投递前重新读原文。群发现保留提供方原始异常和身份信息。投递阶段已识别的提供方退避和外部动作核对仍按该阶段的记录运行。
+
+OA 退回与评论、文档创建与评论、消息目标、表情和日历回复共用静态字段规则。Consumer 提交时返回可修正的字段错误。执行器用相同规则为旧方案保留原失败码，并继续按当前外部事实执行和核对。
+
 现有 History `retry` 是只读对账入口。对于旧版误记 failed/uncertain 的钉钉聊天参数拒绝，它复用发送预检的同一原生错误分类器，要求持久化 `DwsError` 证明参数校验阶段未派发、原候选/审核/动作键/目标/执行代次精确一致、没有供应商成功回执，且当前同一任务已有完成并批准的 `no_action`。事务内先验证全部旧动作，再保存 `confirmed_no_effect` 及完整旧错误和当前审核引用，通过 CAS 结案任务并写入 Attempt 的 resolution；原 failed 状态、发送错误及原 System uncertain 历史保留。超时、结果未知、已有回执、身份变化、未完成/未批准审核或历史风险拒绝仍不结案。重复请求幂等，不调用 Sender、不发送消息。质检的“未解决最新失败”计数排除具有正式 `resolved_at` 的 Attempt，不改变历史 failed 事实；无结案标记的未知失败仍告警。
 
 系统执行器使用现有 provider client、ServiceMessageSender、external_action_key 和成功回执库。消息加载审核后的精确正文、目标及服务预先准备的后缀；不要求运行中的 Audit，也不向 Agent 暴露发送工具。OA 使用精确实例、节点、动作和参数，保存并回读节点结果。已完成动作不因后续通知失败而重跑。
 
-原生群消息和直接用户消息在 provider 接受、但本地回执尚未保存的中断后，恢复读取原精确目标，并比对持久化审核正文、本人发送者、未撤回、dispatch 时间下界及唯一消息身份，匹配后补存回执而不重派。窗口读回使用 DingTalk `im.message-list.v1` 完整分页 contract，并验证时间范围、页数、失败数及结果条数；群聊按会话 ID 查询，单聊按稳定 userId/openDingTalkId 查询。若回复任务明确标记 `input_compacted`，触发消息 JSON 是溯源包装而非 `DingTalkMessage`；具名 reconcile 先按保留的原触发消息 ID 只读读取该消息，并核对会话、消息 ID、发送人和时间均与任务元数据一致，再进行原生完整会话消息核对。压缩输入不得导致普通异常重试或进入 dispatch。新 action attempt 在调用 provider 前原子保存 UTC 毫秒 dispatch 时间；旧无时区秒时间不能作为精确归属边界，保持失败并要求新的精确复检；provider 只返回秒时间时，同秒不足以证明消息在 dispatch 后，也保持失败并停止重发。完整窗口唯一精确命中恢复真实发送回执；完整窗口零个匹配的发送人/正文/引用组合记录为未送达，停止旧候选，仅允许确认无效果后由新候选重试；不完整窗口或多匹配保持失败且不派发。若原始发送在准备正文一致性检查处已失败，新执行先对原目标、审核正文和原始派发边界执行只读完整窗口复检。只有完整零命中才把原 action attempt 记录为 `confirmed_no_effect` 并解除动作键门禁；唯一命中记录 verified 回执。若源任务终止而当前待办归档为 skipped，历史中仍保留未送达事实，不投影为已送达。文档评论和 OA 评论恢复读取原 node/process instance 并保存只读诊断；尚无已验证的 author/time/body/stable-ID 联合归属契约时，不凭相似正文补记成功或再次发送。
+原生群消息和直接用户消息在 provider 接受、但本地回执尚未保存的中断后，恢复读取原精确目标，并比对持久化审核正文、本人发送者、未撤回、dispatch 时间下界及唯一消息身份，匹配后补存回执而不重派。窗口读回使用 DingTalk `im.message-list.v1` 完整分页 contract，并验证时间范围、页数、失败数及结果条数；群聊按会话 ID 查询，单聊按稳定 userId/openDingTalkId 查询。若回复任务明确标记 `input_compacted`，触发消息 JSON 是溯源包装而非 `DingTalkMessage`；具名 reconcile 先按保留的原触发消息 ID 只读读取该消息，并核对会话、消息 ID、发送人和时间均与任务元数据一致，再进行原生完整会话消息核对。压缩输入不得导致普通异常重试或进入 dispatch。新 action attempt 在调用 provider 前原子保存 UTC 毫秒 dispatch 时间；旧无时区秒时间不能作为精确归属边界，保持失败并要求新的精确复检；provider 只返回秒时间时，同秒不足以证明消息在 dispatch 后，也保持失败并停止重发。完整窗口唯一精确命中恢复真实发送回执；完整窗口零个匹配的发送人/正文/引用组合记录为未送达，停止旧候选，仅允许确认无效果后由新候选重试；不完整窗口或多匹配保持失败且不派发。若原始发送在准备正文一致性检查处已失败，新执行先对原目标、审核正文和原始派发边界执行只读完整窗口复检。只有完整零命中才把原 action attempt 记录为 `confirmed_no_effect` 并解除动作键门禁；唯一命中记录 verified 回执。若源任务终止而当前待办归档为 skipped，历史中仍保留未送达事实，不投影为已送达。前一次执行留下 `failed`/`uncertain` 的同一动作键（不限于准备正文失败）时，新执行按前一次尝试自己的审核正文和执行代次做同样的读回：唯一命中记 verified 不再发送；尝试已过 10 分钟（`READBACK_SETTLE`）且完整窗口零命中才记 `confirmed_no_effect` 并发送新候选；其余结果以 `external_action_reconciliation_incomplete` 转 `needs_human`，不发送。仍为 `dispatched` 的前次尝试不读回。文档评论和 OA 评论恢复读取原 node/process instance 并保存只读诊断；尚无已验证的 author/time/body/stable-ID 联合归属契约时，不凭相似正文补记成功或再次发送。
 
 历史 code 或 source_code 为 provider_risk_rejected 的同一业务对象不能通过换工具、渠道或执行代自动重放。保留拒绝来源和原始历史记录。native 引用回复仍使用原目标消息和准备正文的正向回读；空的有限消息列表不证明未发送。
 
@@ -661,7 +699,7 @@ OA 表单附件和评论附件的 `page_number` 请求不要求同一 MCP 进程
 
 `read_dingtalk_oa_process_attachment` 下载后的临时文件路径由材料层显式返回，不依赖 PDF/图片/表格抽取器是否自行附带 `path`。因此表格正文已成功抽取时，两角色都能缓存该准确来源；实例 ID、文件 ID、原字节摘要、大小上限、OCR 分页和 provider 失败语义保持原样。PPTX 使用独立的压缩/解压上限，并为嵌入图片提供按阅读顺序编号的逐页读取；`page_number` 返回来源幻灯片号、原文件摘要及有界 JPEG，由原生 OCR MCP 逐页识别，不把整份大演示文稿塞入一次工具响应。
 
-钉盘只读文件的 `preview_dingtalk_drive_file` 使用已打开的 Ego Lite 工作区中的钉钉登录，结束后关闭本次运行的标签。`drive_preview_login_required` 表示需要在原有 Ego Lite 应用中登录。
+钉盘只读文件的 `preview_dingtalk_drive_file` 在本次运行新开的 Ego Lite 空间中使用浏览器保存的钉钉登录，结束后关闭该空间。`drive_preview_login_required` 表示需要在原有 Ego Lite 应用中登录。
 材料读取器按 OOXML 包内结构识别 DOCX，复用解压与输出上限，按正文顺序提取段落和表格内文字并保留原文件摘要。输出注明是否截断及是否含嵌入媒体，媒体内容需要另行核对。
 
 Codex Consumer/Audit 显式启用原生 `features.code_mode.enabled`。普通 Consumer 和非 OA Audit 将任务 MCP 声明为 direct-only；OA Consumer/Audit 的任务读取与 OCR 由同一个 CodeMode JS 调用衔接。角色工具选择、Audit functions 排除、沙箱和路线不变。超长直接调用结果可能被原生运行时截断，因而不能要求模型复制其中的 base64。
@@ -679,6 +717,8 @@ Audit 不得仅因 OCR/转写来源字节由已配置 AI Services 处理而额�
 组织架构审批中，空白或“业务调整”等笼统依据属于可向申请人或已核实责任人补齐的事实缺口：先核实接收方，再询问具体业务需要、受影响工作与人员、接收安排和汇报关系；保持待办并独立核验证据。不得仅因 Agent 未查到证据就升级 Derek；`needs_human` 留给真实政策/权限缺口或明确需要 Derek 作出的业务取舍。不得凭未核实陈述直接批准或拒绝。
 
 微信发送前失败（`pre_action_failure=1`，已记录非空 `action_started_at`、从未真正发出）的投递，自动重试用尽后停在 `failed`，History 与重试接口都把它当作可手动重试的投递：详情显示「重试发送」，`requeue_expired_wechat_delivery_for_user` 同时接受 `skipped` 与此类 `failed`。独立 Audit 拒绝（`wechat_audit_rejected`）从未领取，没有 `action_started_at`，不在此列；重新入队后发送仍需通过原有的已批准 Audit 证据才能领取。
+
+微信 Attempt 的恢复面板可核对已绑定的原投递。预览绑定当前审核及投递版本，提交按同一会话和原正文验明结果后补记本地状态。旧选项失效时返回当前状态。
 
 失败微信 Attempt 的 History `POST /api/console/history/{attempt_id}/retry` 是原生读回恢复入口，不要求用户回复确认卡，也不调用 Sender。它先校验当前已审核候选、审核、执行代、动作正文和 Delivery 证据完全绑定。`sent` 仅在 Reader 从准确账号、会话和动作开始时间之后读回唯一匹配的本人消息时结算为 `done`；明确 `superseded_by_newer_wechat_trigger` 链只有在最终 successor 的已发送正文被读回、旧正文在完整有限窗口内不存在且账号/会话/目标相同后才结算为 `skipped`。无法证明时保留真实失败并返回冲突；原失败 Attempt、Run 和动作历史保持不变。
 正式 `skipped` 的投递及终点为 `skipped` 的明确替代链，也可用同一入口结算父 Task。每段都必须由微信 Reader 按原账号、会话及动作时间读出完整窗口，确认该段没有匹配的本人发送；事务内重新核对执行代、原审核、正文摘要、替代关系及不存在已派发或成功回执。只结算当前父 Task，保留 Delivery、Attempt 和已有回执。页面说明读回未发送。
@@ -718,7 +758,7 @@ Workbench 领取反馈批次后，使用响应中的 `start_message` 创建处�
 领取响应、批次详情和关联响应统一返回 `requested_count`，批次项目只在回执已生成时返回
 `scope_receipt`。使用原批次和相同项目重试领取时，复用现有处理轮次。
 
-只有当前 `processing` 轮次可以接收关联或证据 PATCH。没有提交工程证据时，结案入口查找与当前反馈对应的已审核业务结果和送达回执；已登记的工程方案不参与业务结案校验。工程结案按已持久化的 feedback-iteration decision scope 校验：`skill_only` 要求
+只有当前 `processing` 轮次可以接收关联或证据 PATCH。没有提交工程证据时，结案入口查找与当前反馈对应的已审核业务结果，要求交付时核验已保存的送达回执；独立审核确认无需执行时直接使用审核结果。没有附加参数时可直接提交无请求体的 POST；已有 JSON 调用保持兼容。已登记的工程方案不参与业务结案校验。反馈结案后，列表和详情以当前结案状态为准，原自动修复记录保留在历史入口。工程结案按已持久化的 feedback-iteration decision scope 校验：`skill_only` 要求
 精确 revision/SHA、active config、匹配的启动 load receipt、场景验证和 health；
 `runtime_config` 要求前后 config、目标 receipt、场景验证和 health；`code` 要求
 本地 `main` 祖先 commit、测试、不同 PID 的重启和 health；`mixed` 同时满足相应
@@ -752,7 +792,7 @@ corrected reply 的原条件。
 
 反馈迭代启用时，Workbench 后台维护循环每分钟使用原有反馈同步器查询一页投递 token；游标持久化，扫完从头开始。同一 token 的后续提交也会导入，已导入的事件按来源键去重。尚无活动诊断时原子领取一条待处理反馈；重复领取或重启复用当前批次、轮次和确定性的 Workbench 回合。Agent 读取本地反馈详情、原 Attempt、Consumer/Audit 轨迹和回执，按固定结果返回代码 PR、可交回原任务的业务修订、仅核验漏送反馈的既有回执、无需变更或阻塞。用户反馈的结果、修复对话和 PR 以当前反馈轮次关联，反馈列表和详情读出同一份持久状态。
 
-代码缺陷进入原有 PR 读回和 CI/review 流程。业务修订复用原有来源修订重跑。普通钉钉回复已完成，或审核修订耗尽且未发生外部动作时，可用同一反馈轮次启动一次新的执行代次。压缩过的原输入从原会话精确读回，并验证身份和原文摘要。保留以前的审核和回执，只有本次修订的提供方回执才证明新内容送达。仅核验漏送时只读取反馈之后已有的发送记录。原任务完成修订后，服务从当前反馈轮次识别原 Attempt 和触发消息，核对该任务当前执行代次独立审核批准且已验证的发送。修订必须精确绑定本轮反馈，漏送核对只接受反馈之后的送达。若实际更正由另一任务交付，复用反馈轮次已保存的结果 Attempt 和 Audit Run。审核证据中的原生消息引用必须精确匹配原发送回执，替代发送必须有独立批准、已完成执行及同操作、同目标的有效新回执。无法唯一核对时保持未结案。自动恢复会先核对已关联的更正结果，回执验证通过即结案，结果不明则保留该关联供核对。原任务重新入队时在同一事务再次核对当前反馈轮次，避免并发关联后重复投递。服务自动结案。也可通过现有 resolve 接口提交空对象，或附上匹配当前轮次的关联 ID。关联 ID 只用来定位反馈轮次，首次结案和重复调用均不因此要求工程证据。结案记录引用业务任务、Audit Run 和提供方回执，不要求额外工程证据，也不会调用投递；身份不符、没有对应审核或动作结果未验证时保留未结案。
+代码缺陷进入原有 PR 读回和 CI/review 流程。业务修订复用原有来源修订重跑。普通钉钉回复已完成，或审核修订耗尽且未发生外部动作时，可用同一反馈轮次启动一次新的执行代次。压缩过的原输入从原会话精确读回，并验证身份和原文摘要。保留以前的审核和回执，只有本次修订的提供方回执才证明新内容送达。仅核验漏送时只读取反馈之后已有的发送记录。原任务完成修订后，服务从当前反馈轮次识别原 Attempt 和触发消息，核对该任务当前执行代次独立审核批准且已验证的发送。修订必须精确绑定本轮反馈，漏送核对只接受反馈之后的送达。若实际更正由另一任务交付，复用反馈轮次已保存的结果 Attempt 和 Audit Run。审核证据中的原生消息引用必须精确匹配原发送回执，替代发送必须有独立批准、已完成执行及同操作、同目标的有效新回执。无法唯一核对时保持未结案。自动恢复会先核对已关联的更正结果，回执验证通过即结案，结果不明则保留该关联供核对。原任务重新入队时在同一事务再次核对当前反馈轮次，避免并发关联后重复投递。服务自动结案。也可通过现有 resolve 接口提交空对象，或附上匹配当前轮次的关联 ID。关联 ID 只用来定位反馈轮次，首次结案和重复调用均不因此要求工程证据。结案记录引用业务任务和 Audit Run。发生投递时也记录提供方回执。绑定当前反馈的原任务已经完成复审，最新独立审核明确批准 `no_action` 时，以审核结果结案。两种业务结果都无需额外工程证据，结案入口本身只读核实业务结果并保存状态。身份不符、没有对应审核或应完成的动作尚未验证时保留未结案。
 
 ### Email task 的运行边界
 
@@ -834,7 +874,7 @@ move/trash 分：verified、in_source、elsewhere、not_found、ambiguous、erro
 
 如果当前计划的 `move` 已有 `done` 的 `reconciled_dws_readback` 凭证，而同一计划的 `flag_important`
 或 `mark_read` 因 `readback_missing` 被记为 `skipped`，`POST /api/console/email/classifications/{id}/continue-after-move-readback`
-可按历史 move action ID 追加当前计划版本。它只复制当前计划中因 `readback_missing` 跳过、仍待执行，或在 DWS 写入前因身份校验 ValueError 失败的加星/已读动作及其授权参数，移除已完成的 move 依赖，保留旧计划与所有回执。其他跳过原因、失败动作、退订/自动回复动作、非当前计划或缺少唯一 DWS 读回凭证都会被拒绝。新版本由现有 Email worker 正常领取；对这类有已验证 DWS 移动回执的动作，Worker 以账号、发件人、完整主题和 10 秒时间窗定位唯一邮件；两个时刻复用原 MOVE 核对的日期解析合同，支持合法 RFC／ISO 表示、拒绝无时区或无效值、统一为 UTC且不改写原始来源值；再用回执 SHA-256 校验 DWS conversation ID 与字符串文件夹 ID；不把 IMAP thread ID 当作 DWS conversation ID。DWS 的空搜索结果若带 `total=0` 和固定空占位对象，只按该精确形状转为空集合。状态已满足时只记录读回结果，缺少时才执行原计划授权的加星/已读；非交互 `batch-update` 命令传全局 `--yes` 以通过 CLI 确认，再保存写入后动作回执并读回核实。身份不唯一、哈希不符或字段不符时不写。恢复入口自身不访问邮箱，不重放 MOVE。
+可按历史 move action ID 追加当前计划版本。邮件详情也可通过「查看恢复选项」读取同一操作。提交绑定原 move action ID、回执和当前计划进度，旧选项及重复提交返回最新状态。它只复制当前计划中因 `readback_missing` 跳过、仍待执行，或在 DWS 写入前因身份校验 ValueError 失败的加星/已读动作及其授权参数，移除已完成的 move 依赖，保留旧计划与所有回执。其他跳过原因、失败动作、退订/自动回复动作、非当前计划或缺少唯一 DWS 读回凭证都会被拒绝。新版本由现有 Email worker 正常领取；对这类有已验证 DWS 移动回执的动作，Worker 以账号、发件人、完整主题和 10 秒时间窗定位唯一邮件；两个时刻复用原 MOVE 核对的日期解析合同，支持合法 RFC／ISO 表示、拒绝无时区或无效值、统一为 UTC且不改写原始来源值；再用回执 SHA-256 校验 DWS conversation ID 与字符串文件夹 ID；不把 IMAP thread ID 当作 DWS conversation ID。DWS 的空搜索结果若带 `total=0` 和固定空占位对象，只按该精确形状转为空集合。状态已满足时只记录读回结果，缺少时才执行原计划授权的加星/已读；非交互 `batch-update` 命令传全局 `--yes` 以通过 CLI 确认，再保存写入后动作回执并读回核实。身份不唯一、哈希不符或字段不符时不写。恢复入口自身不访问邮箱，不重放 MOVE。
 
 DWS `FLAG_IMPORTANT` 沿用原邮箱的标记合同：系统标签 `1` 对应 IMAP `\Flagged`；系统“重要”标签 `11` 和同名自定义标签不是该信号的替代。写入用 `addTags --tags 1`，逐封读回用同一精确身份查询加 `tag:1`，不按显示名称选择标签，也不使用示例字符串 `tag:important`。执行器通过当前账号连接只读 EXAMINE 原 MOVE 参数中的目标文件夹，复用 IMAP 原有 PERMANENTFLAGS 要求；只有要求恰为 `\Flagged` 时可由这条 DWS 映射证明完成。若邮箱还声明 `$Important` 等尚未核实映射的要求，明确失败且不写、不忽略信号。元数据探测发生在 DWS 执行器的原有非自动重试错误边界内；不改变自动重试政策。
 
@@ -875,7 +915,7 @@ Direct 浏览器提交退订表单前，只为唯一的空 `type=email` 字段�
 填写后重新读取真实控件，并核对提交目标、方法、编码、提交按钮和全部成功字段（包括隐藏字段）
 与填写前一致，仅允许该邮箱值变化，再使用新控件引用提交。旧结构化审核执行路径不隐式填写字段。
 
-`CEO_EMAIL_EGO_SPACE_ID` 指定直接退订使用的已存在 Ego Lite 工作区 ID。启动时读取该设置；新的浏览器标签先启动请求拦截，再调用不阻塞拦截事件的导航。表单等目标仍使用共享 DOM 绑定和真实浏览器点击，核对当前页终态，或读取同一表单 URL 与 HTTP 方法的 204 响应。跨源目标在发送前拦截；弹窗和下载由页面沙箱约束。原生 RFC 一键 POST 仍无 Cookie、不跟随重定向，需核对服务商终态内容。浏览器命令经本机私有 socket 传送；日志、进程参数和工作区配置不记录私有退订地址。原任务取消检查、稳定身份、动作级锁及 receipt 保持在相同执行入口。
+直接退订在 Ego Lite 中为本次运行新开的空间里执行；新的浏览器标签先启动请求拦截，再调用不阻塞拦截事件的导航。表单等目标仍使用共享 DOM 绑定和真实浏览器点击（表单内 `type=button` 的按钮不提交表单、由页面脚本处理，按独立按钮绑定，例如 beehiiv 退订确认弹窗；表单自身的提交按钮仍按表单绑定），核对当前页终态，或读取同一表单 URL 与 HTTP 方法的 204 响应。顶层页面跳到另一个网站时（入口重定向或页面自身导航），拦截边界随之移到新网站（Derek 2026-12-10 批准：此前这类退订一律以 `navigation_target_invalid` 失败）；子框架文档和其他跨源请求仍在发送前拦截；弹窗和下载由页面沙箱约束。原生 RFC 一键 POST 仍无 Cookie、不跟随重定向，需核对服务商终态内容。浏览器命令经本机私有 socket 传送；日志、进程参数和工作区配置不记录私有退订地址。原任务取消检查、稳定身份、动作级锁及 receipt 保持在相同执行入口。
 
 浏览器启动前，服务按任务绑定的 RFC Message-ID 在当前可选文件夹做只读定位。瞬时 provider/source 读取故障统一记录为 `email_unsubscribe_external_dependency_unavailable`，沿用同一有界指数退避；下一次只重做只读定位，最多初次读取加 3 次重试。只有找到唯一匹配并校验稳定邮件身份后才解析退订入口并进入浏览器。多个匹配、身份不符、服务校验错误和未知结果不重试；缺失或歧义都不改用相邻 UID、主题或时间推断。
 
@@ -1042,6 +1082,8 @@ Task error 中的浏览器失败计数表示已经发生的失败次数。计数
 通过正式 Reply Task 重试后，Task 的 generation 或 input version 可能前进。若原标记是已识别的 `retryable` 外部浏览器失败，只有 task ID、稳定 Action identity 和完整 TaskInput 摘要仍与当前任务相同，才允许将标记接续到新 generation/input version；每次重试继续使用原计数和预算。pending、unknown、非瞬时错误或输入摘要变化的标记不接续，仍需只读核对，不清除围栏或重放来推定成功。
 
 `email_unsubscribe_browser_timeout`、`email_unsubscribe_browser_session_unavailable`、兜底码 `email_unsubscribe_browser_failed` 这三个瞬时失败会先退避重试；用完固定次数后写终态 `failed` 错误文本时，只有兜底码把 `task_error` 里已经带的 `: category=<名称>`（或未预期异常的类名与消息）一并写入，其余两个专属码保持裸码——`app/external_failures.py` 只登记了这个精确格式。控制台看到的失败原因同样有这道口子：一个还没读到任何页面、因而没有回执的退订任务（浏览器在读页面前就报错），观测时间线过去只给状态不给原因，2026-09-28 起把任务自己的错误文本一并投影进 `kind=unsubscribe` 的记录（`list_email_classification_observability` 和 `list_unsubscribe_states` 的 `error` 字段），控制台把已知的码译成人话，未知的码原样显示而不是不显示。钉钉 OKR 登录失效（`okr_headless_session_expired…`、`okr_authorization_required…`）同样是外部原因：只有人能重新登录，也保持 `failed`、不进 Attention；只有标准错误码 `authorization_required` 才能承载「需要人工」的授权决定，OKR 自己的错误码不行，所以它记为失败而不是人工决定。唯一例外是 `email_unsubscribe_receipts.entry_url`：该列按 Derek 的明确要求保存这次实际打开的完整私密 URL（含 query 与 token），用于人工复现同一个退订入口。写入前校验它的 sha256 等于 `entry_reference` 的摘要，因此不能与生命周期认定的身份漂移；它不经过 `assert_no_credentials`，因为被保存的正是那类 token。打开该 URL 会真实执行退订，任何能读这张表或这个页面的人都能替当事人退订。退订浏览器不再对页面发出的网络请求做 origin 白名单、跳转或资源家族限制。
+失败 turn 的下一次 turn 先换线路（Derek 2026-12-10）：选线时排除同一任务、同一 generation、同一角色、同一 proposal revision 之前失败 turn 用过的线路；排除后没有可用线路时，才回到原线路，不因此判为无线路可用。同一个模型拿到同一份提示词往往以同样方式失败：2026-12-09/10 Codex OAuth 超时暂停期间，一条产不出有效 Consumer 结果的线路接走了同一任务的全部重试，26 个任务失败，而另一条健康线路一直空闲。
+
 同一 generation、同一 proposal revision 内，Consumer 或 Audit 每个 worker pass 最多跑 2 次 turn（`MAX_ROLE_ATTEMPTS_PER_PROCESS`）；仍是可重试的通用失败时该 pass 以 `failed_retryable` 结束，并给出 `retry_after_seconds`（共享指数退避，封顶 15 分钟，`external_retry.retry_delay_seconds`）。Consumer 与 Audit 的失败次数分别按持久化同角色 run 计算，首次失败后最多重试 3 次；同一角色 4 次连续失败后，在下一次 provider 调用之前结果为 `failed_terminal`。容量、连接、来源刷新和其他可重试技术失败都计数，另一角色的失败不占用本角色预算，同角色成功 turn 会重置连续失败计数。错误码与 Agent 原文 `source_code` 保留在诊断和结果摘要里，任务结束为 `failed`，不再重新入队。尚未实际执行的活动租约等待不产生失败 turn；授权缺失沿用不可重试终态。该角色预算独立于 worker/task attempt；各自最多 3 次 retry（初始调用之外），不会退款或跨角色共用。定时执行与 Email 延期不再把已失败的 Consumer/Audit turn 退款后无限重跑。内容反馈预算是业务修订循环，不属于技术 retry 预算。
 
 `dependency_read_unavailable` 和 `agent_context_refresh_failed` 都计入该角色最多 4 次失败 turn 的预算，不形成无限外部等待例外。`agent_context_refresh_failed` 仍保留服务侧外部刷新等待；同码持久化 run 按共享退避逐步延长，最长 15 分钟。成功读取但无匹配数据、证据缺失/歧义或规则未定义走正常证据/业务判断，不能伪报依赖故障。权限申请后等待使用经审核的 Consumer purpose `retry`，规则如下。
@@ -1106,7 +1148,7 @@ Reply Task。它独立于同步业务 worker，因此即使该 worker 卡在单�
 
 - 一场会议可能被分成几段录制，每段各有自己的 taskUuid。同名且相邻两段间隔不超过两小时算同一场会议（由间隔决定，不按自然日切分，跨零点的会议因此保持完整）。后到的录制并入已有任务：转写与摘要接到第一段之后，会议结束时间顺延到最后一段，任务重开并**对整场会议重新生成总结**，而不是补一段增量。此时标题标注「第二次总结」。只有发送前已保存了另一条旧消息的凭证，才会在新总结发送成功后撤回旧消息；首次发送以及同一条消息的日历备注重试都不撤回自身。provider 拒绝撤回不算会议失败。
 
-- 会议总结在 Agent 决策前，以日历组织者的完整名称通过当前 DingTalk 组织目录解析稳定身份；只有唯一精确姓名或昵称命中才回填组织者及同名唯一参会人，供来源和收件人身份核验使用，不因此决定业务收件目标。模糊、多候选或冲突身份不回填。日历中缺少稳定 ID 的其他参会人也按同一规则做唯一姓名/昵称补全。服务用当前 DWS 群搜索格式检索会议标题和摘要正文里的业务词，再读取候选群近期讨论，把去重后的实时候选及讨论片段交给 Agent；候选仍需核对相关讨论、业务承接和参会人与完整群成员的匹配，不能仅凭群名、词项重合或参会人覆盖发送。群搜索失败或结果不完整时任务重试，不将依赖故障说成“找不到群”。业务总结优先发到按相关讨论和参会人成员匹配选出的群；完整搜索后没有合适群时按「会议无合适群时的收件人」选择单聊对象。普通业务内容无需逐一核验群成员披露授权。裁员、减员、人员优化及其他人员敏感详情必须从业务群正文和标题中拆出，作为独立私信发送给身份、当前职责和该具体内容披露授权均有实时证据的个人；HR 群或高参会人匹配度不构成合并敏感内容的例外。敏感私聊按具体内容选择来源身份唯一匹配的应知情个人，参与该敏感讨论、承担相关决定或后续工作可以构成依据，职务本身不够。本人有依据时可被明确选择，不自动兜底。缺少敏感私聊或收件人依据时由独立 Audit 退回现有反馈修订流程，不能以省略并记录缺口作为完整发送。进入投递后复用同一个持久化投递键：钉钉发送使用由该键确定的 UUID，provider 成功返回会立刻写入同一键的回执。服务重启后，恢复的 worker 先复用回执；若进程恰在 provider 接收后中断，使用相同 UUID 继续投递，provider 的重复 UUID 回应视为原投递已送达，不能产生第二条群消息。
+- 会议总结在 Agent 决策前，以日历组织者的完整名称通过当前 DingTalk 组织目录解析稳定身份；只有唯一精确姓名或昵称命中才回填组织者及同名唯一参会人，供来源和收件人身份核验使用，不因此决定业务收件目标。模糊、多候选或冲突身份不回填。日历中缺少稳定 ID 的其他参会人也按同一规则做唯一姓名/昵称补全。服务用当前 DWS 群搜索格式检索会议标题和摘要正文里的业务词，再读取候选群近期讨论，把去重后的实时候选及讨论片段交给 Agent。服务先用一次 `chat +chat-list` 取最近活跃群（约 70 个）及其最后一条消息时间，把搜到的群按最近活跃时间、再按群名词项排序，只对前 10 个读群成员和近期聊天；这两项读取结果缓存一天（`group_read_cache:v1:*`，只缓存成功读取，拒读和失败下次重读）。这 10 个按近期讨论、群名词项、参会人匹配排序交给 Agent，每个带 `rank`（如 `3/838`，在全部搜到的群中的名次）和 `last_active_at`；都不承接本次会议时由 Agent 自己搜群（Derek 2026-12-11：曾有会议搜到 836 个群，逐个读取用了 38 分钟，每次修订还要重读，输入 1.1MB 超过 Claude 上限）。Claude 输入超过上限时，尝试记为 `claude_input_contract_too_large`，不再记成 `runtime_executor_failed`。候选仍需核对相关讨论、业务承接和参会人与完整群成员的匹配，不能仅凭群名、词项重合或参会人覆盖发送。群搜索失败或结果不完整时任务重试，不将依赖故障说成“找不到群”。业务总结优先发到按相关讨论和参会人成员匹配选出的群；完整搜索后没有合适群时按「会议无合适群时的收件人」选择单聊对象。普通业务内容无需逐一核验群成员披露授权。裁员、减员、人员优化及其他人员敏感详情必须从业务群正文和标题中拆出，作为独立私信发送给身份、当前职责和该具体内容披露授权均有实时证据的个人；HR 群或高参会人匹配度不构成合并敏感内容的例外。敏感私聊按具体内容选择来源身份唯一匹配的应知情个人，参与该敏感讨论、承担相关决定或后续工作可以构成依据，职务本身不够。本人有依据时可被明确选择，不自动兜底。缺少敏感私聊或收件人依据时由独立 Audit 退回现有反馈修订流程，不能以省略并记录缺口作为完整发送。进入投递后复用同一个持久化投递键：钉钉发送使用由该键确定的 UUID，provider 成功返回会立刻写入同一键的回执。服务重启后，恢复的 worker 先复用回执；若进程恰在 provider 接收后中断，使用相同 UUID 继续投递，provider 的重复 UUID 回应视为原投递已送达，不能产生第二条群消息。
 
 会议消息已有不可变发送回执时，恢复日历摘要先读取原事件；若描述完整包含同一冻结摘要正文，则记录
 `already_present` 并结束摘要阶段，不再写日历或重发消息。否则仍按现有标记块更新，并要求原事件读回
@@ -1122,13 +1164,14 @@ Reply Task。它独立于同步业务 worker，因此即使该 worker 卡在单�
 - OKR 无头来源启动使用进程锁；并发调用者取得锁后必须再次读取共享缓存，复用前一个调用刚刷新的认证信息，不能重复启动浏览器或把正常刷新误报为锁超时。锁等待上限为 130 秒，worker 运行上限为 220 秒，调用方上限为 240 秒；worker 超时后会先终止并回收自己的 Chromium 进程组。认证刷新通过 `app.service_browser.launch_service_browser` 复用现有 OKR 专用会话，不覆盖其 Cookie 或附属文件；Ego Lite、无头、钥匙串启动参数和既有本机 SSO 保持一致，不启动或清理独立的 bundled Chromium 子进程。其他调用默认仍使用每日 Chrome cookie 副本。本机 SSO 的登录按钮、账号头像和组织选项仅从当前 `.app-page.app-page-curr` 选择；Account 页通过容器外共享 `tablist` 的未选标签进入扫码页，等待 `.app-qr-login-page` 后继续，已在扫码页不反向切换。共享标签依据原生页面状态和 `aria-selected` 定位，不依赖本地化文案或固定索引。旧步骤 DOM 不参与选择。选账号后先等待当前页出现组织选择，仅选择配置的组织；仍停在登录确认页且组织选择没有出现时，才调用原生桌面确认。整次运行上限、账号、目标组织和凭据验证保持不变。
 - OKR 共用 Skill source 模块使用 HTTPX 原生连接池复用业务 API 连接；每次请求仍显式绑定同一调用者的 headers/body，保留原无 Cookie processor 行为（含重定向）。周期、目标列表、每目标评论、每 KR 明细和进度均完整串行读取，不缓存业务数据；单阶段 30 秒、传输失败最多 3 次及 1.5/3 秒等待、worker 总计 220 秒均不变。包装器按 HTTPX 原生异常继续区分 HTTP 401 shared、其他 HTTP 状态 member、传输失败 member 与无效响应 member；不以库异常类型变化抹掉原诊断分类。服务依赖已含 httpx，共用 Skill 入口也声明相同安装要求。
 - 叮当 OKR 的交互登录与旧无头来源使用同一专用配置目录和Ego Lite，均禁用 Playwright 注入的 mock keychain 与 basic password store 参数。Ego Lite 关闭后，两个入口能读取此配置目录以真实凭据存储保存的会话。
-- CEO 服务可以将 `CEO_OKR_LIVE_SOURCE_COMMAND` 配置为 `python scripts/dingteam_okr_ego_source.py --space-id <id> --user-id {user_id} --period-label {period_label}`，在指定的现有 Ego Lite 窗口中打开临时标签，复用该窗口的登录态并读取同组织、同应用和套件的 OKR 页面。它调用该页面自身的个人周期、目标、评论、关键结果明细和进展接口，校验原生响应、请求身份、完整分页和关键结果归属。浏览器仍持有认证，命令不取出 Cookie、令牌或请求头，读取和评分遇到钉钉登录时尝试一次当前账号的一键登录，仍需人工完成时保留认证标签，同一窗口已有该登录页时复用它。正常读完后关闭自己的标签。认证不可用或提供方响应不完整时，原任务收到明确的共享来源失败，不能回退到旧业务数据。
+- CEO 服务可以将 `CEO_OKR_LIVE_SOURCE_COMMAND` 配置为 `python scripts/dingteam_okr_ego_source.py --user-id {user_id} --period-label {period_label}`，在 Ego Lite 中为本次读取新开的空间里打开页面，复用浏览器的登录态并读取同组织、同应用和套件的 OKR 页面。它调用该页面自身的个人周期、目标、评论、关键结果明细和进展接口，校验原生响应、请求身份、完整分页和关键结果归属。浏览器仍持有认证，命令不取出 Cookie、令牌或请求头，读取和评分遇到钉钉登录时尝试一次当前账号的一键登录，仍需人工完成时保留认证标签，同一窗口已有该登录页时复用它。正常读完后关闭自己的标签。认证不可用或提供方响应不完整时，原任务收到明确的共享来源失败，不能回退到旧业务数据。
 - OKR 无头来源在请求业务 API 前校验新捕获认证的有效期。专用浏览器会话过期时返回明确的 `okr_headless_session_expired` 服务错误，不得继续请求并把认证失败误报为周期不存在。
 - 个人季度不存在由共享 source 的 `MissingOkrPeriod` 类型表示：只有 provider 整数 code 0、完整且结构有效的个人季度列表及有效季度身份才能产生该结果。服务命令须指向 `scripts/dingteam_okr_headless_source.py`；旧 Skill 浏览器读取入口虽能读取已有目标，却未输出个人季度缺席收据。Codex 子进程保留服务进程的 `CEO_OKR_LIVE_SOURCE_COMMAND`，使 `agent_cli` 不会回读旧 `.env` 命令。headless wrapper 输出绑定请求 userId/periodLabel 的 `availability.status=goals_not_established`、UTC 采集时间、providerCode 0、periodsComplete true 和真实季度列表，不伪造 `processed` 空数组。认证准备、HTTP 401 和未分类共同来源失败保持 shared 技术失败；可明确归属单次成员读取的 HTTP 或格式失败使用 member 范围。错误按结构化 scope/code/detail 回到 source adapter 并抛出 `OkrLiveSourceError`，不靠错误文字猜缺目标或只用失败人数判断共享认证。依赖 wrapper 部署前必须核验本机共享 SDK 类型与打包 source 合同一致；保留共享目录无关改动。
 - 过期的单人周 OKR 分析如果已经被同一管理者更晚周期的成功分析覆盖，启动恢复将旧作业置为 `completed`，记录 `superseded_by_later_completed_week` 并清除租约。它不再显示为当前 `running`；若相同自然键缺少缓存，正式分析流程仍会重新领取。
 - 周 OKR 分析任务每次获得新的租约时使用新的 runtime 执行代次。单次执行中的结果格式修正保持有界；已终态的旧代次不得阻断同一分析任务在后续租约中的重新执行。
 - 周 OKR runtime 租约过期并已记录为技术失败时，启动恢复必须同步关闭仍为 `running` 的父分析任务；父任务不得在没有有效 runtime 所有者时继续显示执行中。
 - 所有需要 `BEGIN IMMEDIATE` 的 Store 写路径统一经过同一个有界重试事务。短暂的 SQLite 写锁在 Store 内等待并重试；只有超过上限的持续锁才上升为服务错误。队列 claim、反馈批处理和恢复路径不得绕过这一规则。
+- 图片下载失败的服务错误记在需要这张图的 Task 的触发消息上（详情写明图片所在消息），该 Task 完成后随之关闭；图片在被引用的上下文消息里时也一样。
 
 ### Cron trigger 与 Consumer Dispatcher
 
@@ -1151,7 +1194,7 @@ Agent 执行使用 trigger 快照中的精确 managed Skill revision。该 revis
 事务中创建或复用唯一 `reply_tasks.channel=scheduled` 输入、保存 execution link，并把 trigger
 标记 `dispatched`；`scheduled_execution` adapter 再领取该未结算 execution source，按派发时冻结的
 prompt、Skill protocol、首选 route、model、thinking 和 workdir 启动 Agent；首选线路失败时按统一
-fallback 换到其余配置线路（Derek 2026-09-24，此前定时任务固定单线路、从不 fallback）。managed Skill
+fallback 换到其余配置线路（Derek 2026-09-24，此前定时任务固定单线路、从不 fallback）。定时任务从同一个服务运行时取得线路配置、健康记录和刷新入口。Consumer 与 Audit 共用按任务首选线路排序的路由器，探针刷新后两者立即看到新的健康记录。managed Skill
 使用精确 revision。已派发的 execution 在预检发现全部候选线路因探针过期或其他暂时性 provider 状态不可用时，
 用 `scheduled_task_runtime_unavailable` 记录原因，并在同一执行代按现有任务尝试上限退避。线路恢复后从已有运行和动作回执继续；
 耗尽时保存失败 Attempt 和路由原因，按常规失败路径通知。配置性线路不可用、Skill revision 或工作目录已不可用时，
@@ -1213,6 +1256,8 @@ Reader 会把 WeChat 共享文章的标题、摘要和 URL 解码为文本，因
 用户配置。Status 为每个实际 adapter 展示 pending、oldest、running 和 latest error；scheduler
 进程/扫描健康与 scheduled run 的业务结果分别展示，空队列不会制造 Agent run。
 
+任务工作进程在 Supervisor 未要求退出时中止，Supervisor 在自动重启前记录进程故障。连续启动失败沿用首次故障的时间。替换进程首次成功完成派发检查后关闭进程故障。已有调度扫描故障以原调度、触发 ID 和冻结命令定位。只有同一配置命令之后完成的执行才关闭原故障。暂时性故障仍按既有重试及持续时间判断何时报告。
+
 默认业务生产任务通过稳定 migration key 幂等 seed，共 12 个（9 个服务命令；CEO 日报、CEO 管理周报和 OKR 管理周报是 Agent 任务）：邮件、钉钉消息、钉钉日历邀请、每小时
 `:30` 的“恢复近期 DingTalk 消息”、会议、OA、会议行动项、听记权限申请、CEO 日报、CEO 管理周报、每周 OKR，以及每天
 `20:00`（`Asia/Shanghai`）的 AI 听记同步；清单以 `app/agent_cron/seeds.py` 为准。服务命令任务不创建 Agent run，旧的 producer timing loops
@@ -1240,7 +1285,7 @@ History 的回复类记录以 task 为核心：列表行带 `task_id` 与 `run_c
 `/history/tasks/<task_id>`；该页只读取 `tasks`、`runs` 和 Attempt 投影，列出 task 的全部 run
 （含历史执行代）与 Attempt，Attempt 详情页保持原样（规则见 `docs/architecture.md` 的「History 语义」）。
 
-`POST /api/console/history/tasks/{task_id}/retry` 对 Reply Task 校验当前执行代最新 Consumer/Audit run 的可重试证据。对直接 Email 退订 Task，只有当前不可变输入精确绑定退订 action identity，且没有 AgentRun、claim、receipt、effect 或 browser step 时，才在新 generation 排队。无执行标记时可开始；已有标记只在 task/action/input 完全匹配、状态为 `retryable`、错误码属于类型化瞬时浏览器错误且 retry budget 未耗尽时接续原预算。pending、unknown、身份不符或超预算标记保持原样并要求 reconciliation；不可变失败 Attempt 保留在 History。每个 action identity 最多 3 次显式重试，预算存于 service state，不随 generation 轮换重置。API 不执行 provider 操作、不写成功状态，worker 仍使用原 ActionPlan 和现有执行围栏。
+`POST /api/console/history/tasks/{task_id}/retry` 对 Reply Task 校验当前执行代最新 Consumer/Audit run 的可重试证据。最新 run 是已通过的 Audit（失败发生在系统执行阶段）时，同样在新执行代重开，等同 Attempt 级 rerun；没有 Attempt 记录的执行失败也能恢复。对直接 Email 退订 Task，只有当前不可变输入精确绑定退订 action identity，且没有 AgentRun、claim、receipt、effect 或 browser step 时，才在新 generation 排队。无执行标记时可开始；已有标记只在 task/action/input 完全匹配、状态为 `retryable`、错误码属于类型化瞬时浏览器错误且 retry budget 未耗尽时接续原预算。pending、unknown、身份不符或超预算标记保持原样并要求 reconciliation；不可变失败 Attempt 保留在 History。每个 action identity 最多 3 次显式重试，预算存于 service state，不随 generation 轮换重置。API 不执行 provider 操作、不写成功状态，worker 仍使用原 ActionPlan 和现有执行围栏。
 
 微信 History 将草稿准备和消息发送分别投影。新草稿默认显示「待本人发送」，仅读回确认后显示「发送已核验」并提供微信消息 ID。对于历史自动投递，同一任务、会话和当前执行代的最新投递为
 `failed` 或 `send_unknown` 时，失败 Attempt 继续在列表筛选、详情、状态计数和图表中显示
@@ -1263,7 +1308,7 @@ DWS 读到详情后将条目记为可读。钉钉未提供可申请对象的记�
 
 ## 本机浏览器会话
 
-听记权限申请和钉盘预览在 `CEO_SERVICE_EGO_SPACE_ID` 指定的现有 Ego Lite 工作区运行。该值缺省时复用 `CEO_EMAIL_EGO_SPACE_ID`。服务每次只创建和关闭自己的标签，复用浏览器保存的登录态，操作者标签保留在原来的窗口中并且不占用服务受控标签的限额。原每日同步 Chrome 登录态的内置任务已退役，已有运行保留在历史记录中。通知优先复用 Ego Lite 中已经打开的控制台标签，其余通知链接通过 macOS 默认浏览器打开。
+听记权限申请、钉盘预览、直接退订和叮当 OKR 读取每次运行都在 Ego Lite 中新开一个服务自己的空间（Derek 2026-12-10：自动任务不占用操作者的窗口和操作）。新空间与操作者共用同一浏览器配置，因此复用已保存的登录态；运行结束即关闭该空间，只有需要人登录时才保留这个空间里的登录标签。不配置空间编号：此前写死的 5 号空间在 Ego Lite 重启后消失，退订因此连续失败为 `email_unsubscribe_browser_session_unavailable`。所有服务运行共用一把本机锁串行执行。原每日同步 Chrome 登录态的内置任务已退役，已有运行保留在历史记录中。通知优先复用 Ego Lite 中已经打开的控制台标签，其余通知链接通过 macOS 默认浏览器打开。
 
 每天 `19:30`（`Asia/Shanghai`）运行的“申请读不到的钉钉 AI 听记”从听记管理后台发现条目，在听记页面提交申请并读回送达。对方批准后，`20:00` 的归档任务读取内容。服务以 `zh-CN` 加载管理页，钉钉显示组织选择时仍选取列表第一个组织。登录失效时在现有 Ego Lite 应用中重新登录。登录页加载超时或组织跳转失败继续保留失败记录，收到完整扫描结果后才恢复。申请去重和运行摘要沿用原有回执。
 
@@ -1822,6 +1867,8 @@ DWS 网关自己的 5xx 失败（stderr 里 `error.code=1`、`error.reason=http_
 
 ## Runtime Context 与 Settings 渲染输入
 
+Codex 适配器先应用角色和线路配置，从该组配置渲染运行上下文，再将输出格式说明和上下文写入最终调用。运行快照复用同一次组装的文本。Claude 的原生输出参数与事件解析使用同一份 Schema。Friday 仅在任务有输出结构要求时把 Schema 放进提交文本，保留完整任务输入。
+
 后台 Consumer/Audit 在实际 route 和角色工具配置确定后追加动态 Runtime Context；fallback
 使用新 route 的模型、thinking、native cwd 和声明目录重新生成。目录来自最终 CLI allowlist 与
 role server 描述，仅证明本轮声明的入口，不证明连接/认证/读取成功。资料根目录与任务工件目录
@@ -1857,7 +1904,7 @@ Consumer 和 Audit 每轮 Task 输入均传入当前任务已保存的专项指�
 
 Consumer 准备钉钉单聊候选前，使用触发消息中已有的发送者身份检查 `user_id` 和 `open_dingtalk_id`。已知 ID 填反时，现有结果纠错流程要求 Consumer 更正字段，之后再交给 Audit。
 
-新 Consumer 候选的钉钉日历 `respond_calendar_event` 参数使用 DWS 原生响应值。参数错误走现有输出纠正流程，历史候选继续按原文读取。
+新 Consumer 候选的钉钉日历 `respond_calendar_event` 参数使用 DWS 原生响应值。`ceo-calendar-invite` 根据日程源端的组织者身份区分可响应邀请与本人组织的日程；本人组织的日程保留为真实占用，方案说明冲突。参数错误走现有输出纠正流程，历史候选继续按原文读取。
 日历响应执行时在现有 Action 账本按钉钉当前账号和精确日程 ID 保留写入资格，然后读取本人状态。
 钉钉单聊任务使用现有别名组织队列和回复上下文。引用附件的来源校验以同一已保存触发消息的钉钉原生会话 ID 为准，继续绑定原消息与资源摘要。
 状态已匹配时以只读证据完成；已派发而待核对的写入仅通过读回恢复，同一账号与日程的后续写入须等待。
@@ -2023,6 +2070,12 @@ updater 不会因为 fast-forward 而获得新 callback。后续更新后的独�
 
 ## Email current plan deduplication
 
+邮件动作的详情、进度统计、失败筛选、控制台队列和 Attention 共用重试资格判断。系统仍会重试时，控制台将该项计入可重试，不计入需人工查看的最终失败。
+
+邮件 Agent 任务首次读取来源失败时，确认为暂时性提供方故障才安排延迟重试。延迟期间保留该次领取的尝试次数。预算耗尽后保留 `email_provider_transient` 和原异常类型。
+
+邮件动作在常规尝试次数用尽后，执行领取、列表筛选、详情和进度计数复用同一判断。提供方读取返回 `ImapMessageUnavailable` 时，移动和移入垃圾箱都保留延迟重试资格。执行队列仍检查到期时间。
+
 原文详情需要重新定位时，当前只读 IMAP adapter 枚举已观察文件夹的 UID，
 每批最多 50 条读取 Message-ID 头字段，并按既有域名规范化/完整身份合同唯一匹配；
 整个跨文件夹定位受 8 分钟总时限约束，超时沿用外部依赖退避。
@@ -2132,6 +2185,8 @@ Meeting 的 Codex CLI 每轮显式设置 `project_doc_max_bytes=0`，省去 CLI 
 Meeting Codex Developer 指令只保留任务特有的 DWS 群与身份只读取证提示；禁止直接对外发消息、邮件和执行审批的行为指令来自所有 Consumer 共用的同一文本。Meeting 只返回决策，由既有服务流程投递。这些指令不是 DWS 或 shell 的强制权限隔离；命令、凭据及投递实现均未改变。
 
 会议 Skill 范围（2026-10-18；2026-10-21 修正）：服务仍保存并组装本轮全部冻结材料。仅 Codex CLI 路线在存在冻结托管会议 Skill 时，使用该完整托管规则构造实际提交输入，并在原生 Skill 目录保留 `dingtalk-chat` 入口供按需调用 DWS 群读取；其他重复 Skill 仍隐藏。服务已完成听记、日历等操作读取后，不再将对应操作 Skill 全文交给会议判断轮。Claude/Friday 及缺少托管会议 Skill 的旧任务保持原输入。原生输出纠错沿本路线的实际输入继续，切换路线时改用目标路线的输入；会议结果、受众和投递契约不变。匿名固定对照及早期校验漏判见 `docs/archive/records/meeting-managed-skill-scope-validation.md`；修正校验后的三轮结果见 `evals/trajectory_optimization/meeting_skill_scope_native.v3.json`。
+
+执行器与邮件移动使用共享外部结果决策。已有回执可补记。已确认未执行且原输入有效时进入原重试，原输入失效时重新处理。结果未确定时保留待核实。
 
 已有外部动作的核验（2026-10-14）：System Executor 对已有 dispatched/uncertain journal 先调用具名处理器只读 reconcile；旧动作造成的来源变化不能阻止读取实际回执。该路径不再次 dispatch。所有尚未派发的新动作仍先检查原审批候选绑定的当前来源，已完成动作的身份和正文冲突检查继续执行。原生发送回执只从明确的发送返回结构读取 send-task 身份，引用的入站消息 ID 不能作为投递凭证。
 
@@ -2347,6 +2402,8 @@ ASR Agent 的工作文件是本次原始录音及其真实下载回执，操作�
 
 服务托管的 Codex 调用使用内置 OpenAI provider 且未声明 direct-only MCP 命名空间时，启用原生 Code Mode 的强制工具延后加载和搜索，避免在首个模型请求一次性给出第三方工具的完整定义。显式要求直接调用的命令以及 Consumer/Audit 角色命令，优先保留原有直调和角色工具范围，角色可按模型的原生能力搜索其余工具。需要部署这一模式的 provider 必须能往返 Responses 自定义工具调用；兼容 Responses 普通函数和通过纯文本探测均不足以验证。冷启动对照以首个请求的输入 token 为准，多次工具调用后的整轮累计值另计。
 
+输出 JSON Schema 同样只按原生方式交给 OpenAI 自家的 Responses 服务（与上段 Code Mode 同一判断）（2026-12-10）。其他 OpenAI-compatible provider（如网关后的 vLLM）会把整轮输出都约束成该 schema，模型因此无法调用任何工具：12-09 qwen3.8-27b 的 52 次 Consumer 调用一次工具都没调，直接编出占位结果。这类线路不传 `--output-schema`，由 Codex 适配器把 schema 以文字附在开发者说明末尾；结果照常由服务本地校验，不合格走同一个结果纠错。
+
 通过 `CEO_RUNTIME_<大写名>_APPS=false` 可让任意新增的 Codex 线路使用原生 `features.apps=false`。服务探测、工作台和 Consumer 共用这一线路设置，原生服务 MCP 和现有工具约束照常生效。例如不支持 Code Mode 自定义调用的 Qwen 可以选择这个更小的启动目录，并继续使用普通直接 MCP 调用。
 
 ### Automatic error-to-PR continuation
@@ -2447,7 +2504,7 @@ Audit 的业务正文视图复用发送前准备阶段的钉钉正文定位。�
 
 结果保存与原生结果恢复复用调用方既有的类型化敏感值校验；Audit 对精确绑定候选的系统反馈后缀使用同一既有规则，不改写结果正文。正文凭据、非绑定链接、大小和文档字段检查保持不变。
 
-按任务恢复停滞运行：History 的 `recover-stalled` POST 与 `app.reply_task_recovery` CLI 复用同一事务，必须明确 Task ID 和当前执行代次。沿用既有停滞阈值，Task 锁、Run、活动原生调用仍有近期推进时拒绝；存在外部动作、执行意图或回执时拒绝。通过后复用正常 requeue，未结束的运行记录真实失败、Task 回到 pending，保留候选和历史，再经原 Consumer→Audit→System 处理；不领取其他任务，不跳过部署静默门禁。
+按任务恢复停滞运行：History 的 `recover-stalled` POST 与 `app.reply_task_recovery` CLI 复用同一事务，必须明确 Task ID 和当前执行代次。详情的「恢复中断任务」也使用同一事务，预览用相同的资格条件，提交时另核对预览绑定的最新 Run。沿用既有停滞阈值，Task 锁、Run、活动原生调用仍有近期推进时拒绝；存在外部动作、执行意图或回执时拒绝。通过后复用正常 requeue，未结束的运行记录真实失败、Task 回到 pending，保留候选和历史，再经原 Consumer→Audit→System 处理；不领取其他任务，不跳过部署静默门禁。
 
 Stalled recovery also refuses live dispatcher owners, unexpired or unparseable Run/runtime leases, and missing dispatcher ownership history. These checks run inside the same immediate transaction as the task/generation transition.
 

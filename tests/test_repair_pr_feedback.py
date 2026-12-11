@@ -2,7 +2,7 @@ import pytest
 
 from app.automatic_repair import AutomaticRepairCoordinator
 from app.automatic_repair_store import get_repair, save_repair
-from tests.test_automatic_repair_gate import coordinator, finish, store as store
+from tests.test_automatic_repair_gate import coordinator, finish, service_name_error, store as store
 
 
 def snapshot(*, head="abc", checks=None, threads=None, reviews=None, state="OPEN"):
@@ -32,7 +32,7 @@ def failed_check(name="tests", run="run1"):
 
 
 def attached(store, tmp_path):
-    store.record_error(None, None, "failure", "real failure")
+    store.record_error(None, None, "failure", "real failure", exception=service_name_error())
     identity = store.list_errors(limit=1)[0].id
     coordinator(store, tmp_path).run_once()
     entry = get_repair(store, "errors", identity)
@@ -234,7 +234,7 @@ def test_waiting_checks_do_not_starve_new_error(store, tmp_path):
         feedback_reader=lambda url: snapshot(),
     )
     watcher.run_once()
-    store.record_error(None, None, "second_failure", "failed")
+    store.record_error(None, None, "second_failure", "failed", exception=service_name_error())
     second = store.list_errors(limit=1)[0].id
     watcher.run_once()
     assert get_repair(store, "errors", identity)["status"] == "awaiting_checks"

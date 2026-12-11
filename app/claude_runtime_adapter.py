@@ -350,6 +350,21 @@ class ClaudeRuntimeAdapter:
             command.extend(["--resume", session_id])
         return command
 
+    def build_invocation(
+        self, *, route: RuntimeRoute, session_id: str | None,
+        policy: ClaudeCommandPolicy, json_schema: dict[str, object] | None = None,
+        reasoning_effort: str | None = None,
+    ) -> tuple[list[str], dict[str, str], ClaudeEventNormalizer]:
+        """Prepare a CLI invocation and decoder with the same native schema."""
+        return (
+            self.build_command(
+                route=route, session_id=session_id, max_turns=CLAUDE_MAX_TURNS_PER_INVOCATION,
+                policy=policy, json_schema=json_schema, reasoning_effort=reasoning_effort,
+            ),
+            self.build_env(route),
+            self.new_event_normalizer(expected_session_id=session_id, json_schema=json_schema),
+        )
+
     def build_env(self, route: RuntimeRoute) -> dict[str, str]:
         configured = self._configured_route(route)
         env = _safe_child_environment(dict(os.environ))

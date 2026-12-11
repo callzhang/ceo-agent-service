@@ -9967,6 +9967,15 @@ def test_resolve_errors_recovered_by_scheduled_service_command(tmp_path: Path):
     )
     with store._immediate_write_transaction() as db:
         snapshot_id = intern_scheduled_config(db, ScheduledTaskSnapshot.from_task(task).to_json())
+        _insert_scheduled_occurrence(db, {
+            'event_id': 'event-failed',
+            'scheduled_task_id': task.id,
+            'trigger_kind': 'scheduled',
+            'scheduled_for': '2026-09-10T12:00:00+00:00',
+            'first_scheduled_for': '2026-09-10T12:00:00+00:00',
+            'dispatch_status': 'failed',
+            'snapshot_id': snapshot_id,
+        })
         parts, parameters = error_set_parts({"created_at": "2026-09-10 12:00:00"})
         db.execute(
             f"update actions set {parts} where record_type='errors' and error_message_id='event-failed'",
@@ -13129,3 +13138,30 @@ def test_requeue_reply_task_fails_stale_run_and_records_terminal_event(tmp_path)
             "retryable": True,
         })
     ]
+
+
+def test_operator_can_close_any_failed_reply_task_keeping_its_error(tmp_path: Path) -> None:
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    store.enqueue_reply_task(
+        conversation_id="cid-stale", conversation_title="Stale", single_chat=True,
+        trigger_message_id="msg-stale", trigger_create_time="2026-10-22 09:00:00",
+        trigger_sender="Casey", trigger_text="Old request",
+    )
+    [task] = store.claim_reply_tasks(limit=1)
+    with store._connect() as db:
+        _update_current_task8(
+            db, "reply_tasks", {"status": "failed", "error": "agent_reported_failure"},
+            where_sql="and id=?", parameters=(task.id,),
+        )
+
+    assert store.skip_unresolved_reply_task(
+        task.id, expected_execution_generation=task.execution_generation,
+        reason="Closed by Derek: stale failure from October.",
+    )
+    updated = store.get_reply_task(task.id)
+    assert updated is not None
+    assert (updated.status, updated.error) == ("skipped", "agent_reported_failure")
+    assert not store.skip_unresolved_reply_task(
+        task.id, expected_execution_generation=task.execution_generation,
+        reason="again",
+    )

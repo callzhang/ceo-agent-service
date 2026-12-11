@@ -222,6 +222,7 @@ MAX_CLASSIFIER_RUNTIME_SAMPLES = 2048
 _RUNTIME_LATENCY_FALLBACK_SAMPLES = 200
 HISTORICAL_DEFER_RETRY_SECONDS = 60
 DIRECT_ACTION_MAX_ATTEMPTS = MAX_AUTOMATIC_ATTEMPTS
+STATE_READBACK_UNRESOLVED = "state_readback_unresolved"
 DIRECT_ACTION_EXHAUSTED_TRANSIENT_RETRY_SECONDS = 300
 # Cross-restart bound for one accepted unsubscribe effect lineage.  This is a
 # durable data limit, independent of any Agent process turn budget.
@@ -378,6 +379,13 @@ class EmailUnsubscribeClaimConflict(RuntimeError):
 
 
 @dataclass(frozen=True)
+class EmailMoveContinuation:
+    version: str
+    move_action_id: str
+    blocked: bool
+
+
+@dataclass(frozen=True)
 class StoredEmailLocator:
     """Provider coordinates plus the durable message identity used for receipts."""
 
@@ -404,6 +412,7 @@ class StoredEmailAction:
     locator: StoredEmailLocator
     attempt_number: int
     claim_started_at: str
+    outcome_readback_only: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -764,7 +773,7 @@ def _direct_action_failed_retryable(
         return False
     if attempt_count < DIRECT_ACTION_MAX_ATTEMPTS:
         return _retry_is_due(row["next_attempt_at"], claimed_at)
-    if not _exhausted_direct_action_is_service_transient(row):
+    if not row["retry_after_exhaustion"]:
         return False
     finished_at = _required_utc_timestamp(str(row["finished_at"]), field="finished_at")
     retry_at = datetime.fromisoformat(finished_at) + timedelta(
@@ -773,7 +782,20 @@ def _direct_action_failed_retryable(
     return retry_at.isoformat(timespec="seconds") <= claimed_at
 
 
-def _failed_action_retriable_sql(alias: str) -> str:
+def _retry_after_exhaustion_sql(alias: str) -> str:
+    """Shared eligibility for a delayed retry after the ordinary budget is spent."""
+    return (
+        f"(({alias}.provider_operation='provider_factory'"
+        f" AND instr({alias}.error, 'provider_factory_failed:')=1)"
+        f" OR ({alias}.provider_operation='startup_recovery'"
+        f" AND {alias}.error='stale_processing_recovered')"
+        f" OR ({alias}.action_type IN ('{EmailAction.MOVE.value}', '{EmailAction.TRASH.value}')"
+        f" AND {alias}.provider_operation='READ'"
+        f" AND {alias}.error='provider_read_failed:ImapMessageUnavailable'))"
+    )
+
+
+def direct_action_retriable_sql(alias: str) -> str:
     """The boolean SQL twin of `_direct_action_retry_outlook`'s verdict.
 
     Both read the same four columns of a failed `email_actions` row and must
@@ -788,14 +810,8 @@ def _failed_action_retriable_sql(alias: str) -> str:
         f"AND NOT {_explicit_direct_retry_sql(alias)})))"
         f" OR ({alias}.attempt_count >= {DIRECT_ACTION_MAX_ATTEMPTS}"
         f" AND NOT {_explicit_direct_retry_sql(alias)}"
-        f" AND (("
-        f"{alias}.provider_operation='provider_factory'"
-        f" AND {alias}.error LIKE 'provider_factory_failed:%')"
-        f" OR ({alias}.provider_operation='startup_recovery'"
-        f" AND {alias}.error='stale_processing_recovered')"
-        f" OR ({alias}.action_type='trash' AND {alias}.provider_operation='READ'"
-        f" AND {alias}.error='provider_read_failed:ImapMessageUnavailable')"
-        f"))) AND {_direct_retry_configuration_sql(alias)}"
+        f" AND {_retry_after_exhaustion_sql(alias)}))"
+        f" AND {_direct_retry_configuration_sql(alias)}"
     )
 
 
@@ -817,6 +833,12 @@ def _direct_action_retry_outlook(
         return {"retriable": True, "retry_note": "已安排一次明确恢复，不重置失败次数"}
     if explicit_retry_attempt:
         return {"retriable": False, "retry_note": "本次明确恢复已结束，不自动续试"}
+    if row["provider_operation"] == "move_readback_unresolved":
+        return {"retriable": False, "retry_note": "原邮件移动结果仍待核实"}
+    if row["provider_operation"] == STATE_READBACK_UNRESOLVED:
+        if attempts < DIRECT_ACTION_MAX_ATTEMPTS and row["next_attempt_at"]:
+            return {"retriable": True, "retry_note": "将继续只读核对原邮件状态"}
+        return {"retriable": False, "retry_note": "原邮件动作结果仍待核实"}
     if attempts < DIRECT_ACTION_MAX_ATTEMPTS:
         if row["next_attempt_at"]:
             return {
@@ -824,7 +846,7 @@ def _direct_action_retry_outlook(
                 "retry_note": f"将自动重试（已试 {attempts}/{DIRECT_ACTION_MAX_ATTEMPTS} 次）",
             }
         return {"retriable": False, "retry_note": "这个错误不可重试"}
-    if _exhausted_direct_action_is_service_transient(row):
+    if row["retry_after_exhaustion"]:
         return {
             "retriable": True,
             "retry_note": f"已试 {attempts} 次，稍后仍会自动再试",
@@ -833,31 +855,6 @@ def _direct_action_retry_outlook(
         "retriable": False,
         "retry_note": f"已试 {attempts} 次仍失败，不再自动重试",
     }
-
-
-def _exhausted_direct_action_is_service_transient(row: sqlite3.Row) -> bool:
-    provider_operation = str(row["provider_operation"])
-    error = str(row["error"])
-    if provider_operation == "provider_factory" and error.startswith(
-        "provider_factory_failed:"
-    ):
-        return True
-    if (
-        provider_operation == "startup_recovery"
-        and error == "stale_processing_recovered"
-    ):
-        # A restart interrupted the claim before the provider answered, so this
-        # attempt learned nothing about the action and must not end it.
-        return True
-    provider_read_transient = error == "provider_read_failed:ImapMessageUnavailable"
-    return (
-        str(row["action_type"]) in {
-            EmailAction.MOVE.value,
-            EmailAction.TRASH.value,
-        }
-        and provider_operation == "READ"
-        and provider_read_transient
-    )
 
 
 def _json_load(raw: str, *, field: str, expected_type: type[Any]) -> Any:
@@ -7874,7 +7871,7 @@ class EmailStore:
             elif wanted in ("failed_retriable", "failed_not_retriable"):
                 # Same failed rows the plain "failed" filter lists, split by
                 # whether the worker will try this action again.
-                retriable_sql = _failed_action_retriable_sql("filter_action")
+                retriable_sql = direct_action_retriable_sql("filter_action")
                 if wanted == "failed_not_retriable":
                     retriable_sql = f"not {retriable_sql}"
                 clauses.append(
@@ -7919,6 +7916,7 @@ class EmailStore:
                        actions.created_at, actions.action_type,
                        actions.status, actions.error, actions.attempt_count,
                        actions.next_attempt_at, actions.provider_operation,
+                       {_retry_after_exhaustion_sql('actions')} as retry_after_exhaustion,
                        exists(select 1 from ({EMAIL_RETRY_SQL}) r where r.action_id=actions.action_id and r.attempt_number=actions.attempt_count) as explicit_retry_attempt,
                        exists(select 1 from ({EMAIL_RETRY_SQL}) r where r.action_id=actions.action_id and r.attempt_number=actions.attempt_count+1) as explicit_retry_scheduled,
                        {_direct_retry_configuration_sql('actions')} as explicit_retry_configuration_matches
@@ -9572,7 +9570,7 @@ class EmailStore:
                     "and failed_action.action_plan_id="
                     "classifications.current_action_plan_id "
                     "and failed_action.status='failed' and "
-                    + _failed_action_retriable_sql("failed_action")
+                    + direct_action_retriable_sql("failed_action")
                     + ")"
                 ).fetchone()[0]
             )
@@ -10664,12 +10662,124 @@ class EmailStore:
         assert updated is not None
         return self._classification_row(updated, plan_rows)
 
+    def _email_move_continuation(
+        self,
+        db: sqlite3.Connection,
+        classification: sqlite3.Row,
+        move_action_id: str | None = None,
+    ) -> tuple[EmailActionPlan, list[EmailAction], EmailMoveContinuation]:
+        plan_row = db.execute(
+            f"select * from ({EMAIL_PLAN_SQL}) where action_plan_id=? and classification_id=?",
+            (classification["current_action_plan_id"], classification["id"]),
+        ).fetchone()
+        if plan_row is None:
+            raise EmailActionPlanConflict("current ActionPlan is unavailable")
+        plan = self._stored_action_plan(plan_row)
+        action_rows = db.execute(
+            f"select * from ({DIRECT_EMAIL_ACTION_SQL}) where action_plan_id=?",
+            (plan.action_plan_id,),
+        ).fetchall()
+        actions_by_type = {row["action_type"]: row for row in action_rows}
+        move_candidates = db.execute(
+            f"""
+            select * from ({DIRECT_EMAIL_ACTION_SQL})
+            where classification_id=? and action_type='move' and status='done'
+              and provider_operation='reconciled_dws_readback' and provider_target=?
+            """,
+            (classification["id"], classification["stable_message_identity"]),
+        ).fetchall()
+        move = move_candidates[0] if len(move_candidates) == 1 else None
+        if (
+            move is None
+            or (move_action_id is not None and str(move["action_id"]) != move_action_id)
+            or re.fullmatch(r"dws-readback:[^:]+:\d+:[0-9a-f]{64}", str(move["provider_result_id"] or "")) is None
+            or (EmailAction.MOVE in plan.actions and (
+                "move" not in actions_by_type or actions_by_type["move"]["action_id"] != move["action_id"]
+            ))
+        ):
+            raise EmailActionPlanConflict(
+                "current plan lacks the exact completed DWS move readback"
+            )
+        if any(row["status"] == "processing" for row in action_rows):
+            raise EmailActionPlanConflict("current ActionPlan has an active action")
+        if EmailAction.UNSUBSCRIBE in plan.actions or EmailAction.AUTO_REPLY in plan.actions:
+            raise EmailActionPlanConflict("ActionPlan contains an unrelated external action")
+
+        remaining: list[EmailAction] = []
+        for action in plan.actions:
+            if action is EmailAction.MOVE:
+                continue
+            if action not in {EmailAction.FLAG_IMPORTANT, EmailAction.MARK_READ}:
+                raise EmailActionPlanConflict(
+                    "only flag-important and mark-read may follow a reconciled move"
+                )
+            row = actions_by_type.get(action.value)
+            if row is None:
+                raise EmailActionPlanConflict("current ActionPlan action is missing")
+            if row["status"] == "done":
+                continue
+            if row["status"] == "skipped" and (
+                row["provider_operation"] != "readback_missing"
+                or not str(row["provider_result_id"] or "").startswith(
+                    "message-unavailable:"
+                )
+            ):
+                raise EmailActionPlanConflict(
+                    "skipped dependent action was not blocked by a missing readback"
+                )
+            if row["status"] == "failed":
+                if (
+                    row["provider_operation"] != "dws_mail_action"
+                    or str(row["provider_result_id"] or "")
+                    or row["error"] != "dws_provider_error:ValueError"
+                ):
+                    raise EmailActionPlanConflict(
+                        "failed dependent action lacks a no-effect DWS readback failure"
+                    )
+            elif row["status"] not in {"pending", "skipped"}:
+                raise EmailActionPlanConflict(
+                    "dependent action is not eligible for readback continuation"
+                )
+            remaining.append(action)
+
+        version = sha256(json.dumps([
+            plan.action_plan_id,
+            str(move["action_id"]),
+            str(move["provider_result_id"]),
+            [
+                [row["action_id"], row["status"], row["attempt_count"], row["provider_result_id"]]
+                for row in sorted(action_rows, key=lambda row: row["action_id"])
+            ],
+        ]).encode()).hexdigest()
+        blocked = any(actions_by_type[action.value]["status"] in {"failed", "skipped"} for action in remaining)
+        binding = EmailMoveContinuation(version, str(move["action_id"]), blocked)
+        return plan, remaining, binding
+
+    def preview_email_move_continuation(
+        self, classification_id: int,
+    ) -> tuple[str | None, EmailMoveContinuation | None]:
+        with self._connect() as db:
+            db.execute("begin")
+            classification = db.execute(
+                f"select * from ({EMAIL_CLASSIFICATION_SQL}) where id=?",
+                (classification_id,),
+            ).fetchone()
+            if classification is None:
+                return None, None
+            status = str(classification["status"])
+            try:
+                _, _, binding = self._email_move_continuation(db, classification)
+            except EmailActionPlanConflict:
+                return status, None
+            return status, binding if binding.blocked else None
+
     def continue_actions_after_reconciled_move(
         self,
         classification_id: int,
         *,
         move_action_id: str,
         resumed_at: str,
+        expected_version: str | None = None,
     ) -> dict[str, Any] | None:
         """Create a new plan for only authorized actions blocked by a verified DWS move."""
 
@@ -10684,79 +10794,11 @@ class EmailStore:
             ).fetchone()
             if classification is None:
                 return None
-            plan_row = db.execute(
-                f"select * from ({EMAIL_PLAN_SQL}) where action_plan_id=? and classification_id=?",
-                (classification["current_action_plan_id"], classification_id),
-            ).fetchone()
-            if plan_row is None:
-                raise EmailActionPlanConflict("current ActionPlan is unavailable")
-            plan = self._stored_action_plan(plan_row)
-            action_rows = db.execute(
-                f"select * from ({DIRECT_EMAIL_ACTION_SQL}) where action_plan_id=?",
-                (plan.action_plan_id,),
-            ).fetchall()
-            actions_by_type = {row["action_type"]: row for row in action_rows}
-            move_candidates = db.execute(
-                f"""
-                select * from ({DIRECT_EMAIL_ACTION_SQL})
-                where classification_id=? and action_type='move' and action_id=?
-                """,
-                (classification_id, move_action_id),
-            ).fetchall()
-            move = move_candidates[0] if len(move_candidates) == 1 else None
-            readback_id = "" if move is None else str(move["provider_result_id"] or "")
-            if (
-                move is None
-                or str(move["action_id"]) != move_action_id
-                or move["status"] != "done"
-                or move["provider_operation"] != "reconciled_dws_readback"
-                or move["provider_target"] != classification["stable_message_identity"]
-                or re.fullmatch(r"dws-readback:[^:]+:\d+:[0-9a-f]{64}", readback_id) is None
+            plan, remaining, binding = self._email_move_continuation(db, classification, move_action_id)
+            if expected_version is not None and (
+                binding.version != expected_version or not binding.blocked
             ):
-                raise EmailActionPlanConflict(
-                    "current plan lacks the exact completed DWS move readback"
-                )
-            if any(row["status"] == "processing" for row in action_rows):
-                raise EmailActionPlanConflict("current ActionPlan has an active action")
-            if EmailAction.UNSUBSCRIBE in plan.actions or EmailAction.AUTO_REPLY in plan.actions:
-                raise EmailActionPlanConflict("ActionPlan contains an unrelated external action")
-
-            remaining: list[EmailAction] = []
-            for action in plan.actions:
-                if action is EmailAction.MOVE:
-                    continue
-                if action not in {EmailAction.FLAG_IMPORTANT, EmailAction.MARK_READ}:
-                    raise EmailActionPlanConflict(
-                        "only flag-important and mark-read may follow a reconciled move"
-                    )
-                row = actions_by_type.get(action.value)
-                if row is None:
-                    raise EmailActionPlanConflict("current ActionPlan action is missing")
-                if row["status"] == "done":
-                    continue
-                if row["status"] == "skipped" and (
-                    row["provider_operation"] != "readback_missing"
-                    or not str(row["provider_result_id"] or "").startswith(
-                        "message-unavailable:"
-                    )
-                ):
-                    raise EmailActionPlanConflict(
-                        "skipped dependent action was not blocked by a missing readback"
-                    )
-                if row["status"] == "failed":
-                    if (
-                        row["provider_operation"] != "dws_mail_action"
-                        or str(row["provider_result_id"] or "")
-                        or row["error"] != "dws_provider_error:ValueError"
-                    ):
-                        raise EmailActionPlanConflict(
-                            "failed dependent action lacks a no-effect DWS readback failure"
-                        )
-                elif row["status"] not in {"pending", "skipped"}:
-                    raise EmailActionPlanConflict(
-                        "dependent action is not eligible for readback continuation"
-                    )
-                remaining.append(action)
+                raise EmailActionPlanConflict("email recovery state changed")
             if not remaining:
                 plan_rows = self._current_action_plan_rows(db, [classification])
                 return self._classification_row(classification, plan_rows)
@@ -11073,6 +11115,7 @@ class EmailStore:
                        c.thread_id, c.stable_message_identity,
                        c.current_action_plan_id, p.actions_json,
                        p.action_plan_version,
+                       {_retry_after_exhaustion_sql('a')} as retry_after_exhaustion,
                        exists(select 1 from ({EMAIL_RETRY_SQL}) r where r.action_id=a.action_id and r.attempt_number=a.attempt_count) as explicit_retry_attempt,
                        exists(select 1 from ({EMAIL_RETRY_SQL}) r where r.action_id=a.action_id and r.attempt_number=a.attempt_count+1) as explicit_retry_scheduled
                 from ({DIRECT_EMAIL_ACTION_SQL}) as a
@@ -11573,6 +11616,7 @@ class EmailStore:
                        c.thread_id, c.stable_message_identity,
                        c.current_action_plan_id, p.actions_json,
                        p.action_plan_version,
+                       {_retry_after_exhaustion_sql('a')} as retry_after_exhaustion,
                        exists(select 1 from ({EMAIL_RETRY_SQL}) r where r.action_id=a.action_id and r.attempt_number=a.attempt_count) as explicit_retry_attempt,
                        exists(select 1 from ({EMAIL_RETRY_SQL}) r where r.action_id=a.action_id and r.attempt_number=a.attempt_count+1) as explicit_retry_scheduled
                 from ({DIRECT_EMAIL_ACTION_SQL}) as a
@@ -12161,6 +12205,9 @@ class EmailStore:
             ),
             attempt_number=attempt_number,
             claim_started_at=claimed_at,
+            outcome_readback_only=row["provider_operation"] in {
+                "startup_recovery", STATE_READBACK_UNRESOLVED,
+            },
         )
 
     def complete_direct_action_attempt(

@@ -35,6 +35,7 @@ from app.email_store import (
     EmailStore,
     FailedDirectAction,
     SkippedDirectAction,
+    StoredEmailAction,
     email_imap_configuration_snapshot,
 )
 
@@ -180,14 +181,13 @@ class _Finding:
     state: ProviderMessageState | None = None
 
 
-def _examine(provider: ReconcileMailbox, failed: FailedDirectAction) -> _Finding:
+def _examine(provider: ReconcileMailbox, action: StoredEmailAction) -> _Finding:
     """Say where the message is now, using reads only.
 
     The source is checked first: a message that is still there was not moved,
     even if a copy also sits in the target.
     """
 
-    action = failed.action
     locator = action.locator
     destination = provider.destination_folder(action.action_type, action.parameters)
 
@@ -215,6 +215,36 @@ def _examine(provider: ReconcileMailbox, failed: FailedDirectAction) -> _Finding
     if len(anywhere) > 1:
         return _Finding(AMBIGUOUS)
     return _Finding(ELSEWHERE)
+
+
+def inspect_interrupted_move(
+    provider: ImapDeterministicProvider, action: StoredEmailAction,
+) -> _Finding:
+    """Read the exact source and destination on a session that cannot write."""
+    session = provider.session
+    try:
+        read_only_provider(provider)
+        finding = _examine(provider, action)
+        if finding.state is None or finding.state.locator is None:
+            return finding
+        if finding.outcome == VERIFIED:
+            if finding.state.locator.folder == action.locator.folder:
+                return _Finding(AMBIGUOUS)
+            # An old UID can disappear while the same message still exists
+            # in the source at a new UID or UIDVALIDITY.
+            if provider.find_states(
+                action.locator, action_type=action.action_type, folders={action.locator.folder},
+            ):
+                return _Finding(AMBIGUOUS)
+        if finding.outcome == IN_SOURCE:
+            destination = provider.destination_folder(action.action_type, action.parameters)
+            if finding.state.locator != action.locator or provider.find_states(
+                action.locator, action_type=action.action_type, folders={destination},
+            ):
+                return _Finding(AMBIGUOUS)
+        return finding
+    finally:
+        provider.session = session
 
 
 def _utc_now() -> str:
@@ -387,7 +417,7 @@ class MessageTimeout(TimeoutError):
 def _examine_with_deadline(
     provider: ReconcileMailbox | None,
     provider_factory: Callable[[], ReconcileMailbox],
-    failed: FailedDirectAction,
+    action: StoredEmailAction,
     timeout_seconds: float,
 ) -> tuple[ReconcileMailbox | None, _Finding]:
     """Connect if needed and examine one message, never blocking past the deadline.
@@ -406,7 +436,7 @@ def _examine_with_deadline(
                 if box.get("abandoned"):
                     _force_close(box["provider"])
                     return
-            box["finding"] = _examine(box["provider"], failed)
+            box["finding"] = _examine(box["provider"], action)
         except BaseException as exc:  # handed to the caller, not swallowed
             box["error"] = exc
 
@@ -464,7 +494,7 @@ def reconcile_email_actions(
             action_type = failed.action.action_type
             try:
                 provider, finding = _examine_with_deadline(
-                    provider, provider_factory, failed, message_timeout_seconds
+                    provider, provider_factory, failed.action, message_timeout_seconds
                 )
             except ReadOnlyViolation:
                 raise
@@ -523,7 +553,7 @@ def release_source_verified_retry(
     provider: ReconcileMailbox | None = None
     try:
         provider, finding = _examine_with_deadline(
-            None, provider_factory, rows[0], message_timeout_seconds,
+            None, provider_factory, rows[0].action, message_timeout_seconds,
         )
         eligible = False
         if finding.outcome == IN_SOURCE and finding.state is not None and finding.state.locator is not None:

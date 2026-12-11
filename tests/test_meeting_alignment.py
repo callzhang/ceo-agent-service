@@ -2,6 +2,7 @@ import json
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from app.group_discovery import GroupMessage, GroupRef, MemberRef, ProviderScope
 
 from types import SimpleNamespace
 
@@ -659,6 +660,9 @@ class FakeDws:
 
     def search_conversations(self, query: str) -> list[DingTalkConversation]:
         return []
+
+    def recent_group_activity(self):
+        return {}
 
     def is_hr_user(self, user_id: str) -> bool:
         return False
@@ -2755,15 +2759,27 @@ def test_live_group_member_failure_retries_before_meeting_decision(tmp_path):
     assert dws.send_calls == []
 
 
-def test_meeting_group_discovery_failure_does_not_become_direct_fallback(tmp_path):
+@pytest.mark.parametrize(
+    ("source_code", "attempts", "status", "next_step"),
+    [
+        ("", 0, "retry", "retry"),
+        ("", 3, "failed", "stop"),
+        ("not_authenticated", 0, "failed", "operator"),
+        ("PAT_MEDIUM_RISK_NO_PERMISSION", 3, "failed", "operator"),
+    ],
+)
+def test_meeting_group_discovery_failure_does_not_become_direct_fallback(
+    tmp_path, source_code, attempts, status, next_step
+):
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     dws = ConsumerDws()
 
     def fail_search(_query: str) -> list[DingTalkConversation]:
-        raise DwsError("group search unavailable")
+        raise DwsError("group search unavailable", code=source_code or None)
 
     dws.search_conversations = fail_search
     job_id = seed_consumer_job(store, dws)
+    _set_meeting_job_fields(store, job_id, attempts=attempts)
     runner = FakeMeetingRunner(consumer_send_decision())
 
     assert consume_meeting_alignment_jobs(
@@ -2771,8 +2787,13 @@ def test_meeting_group_discovery_failure_does_not_become_direct_fallback(tmp_pat
     ) == 1
 
     job = store.get_meeting_alignment_job(job_id)
-    assert job.status == "retry"
-    assert json.loads(job.error)["kind"] == "meeting_group_discovery"
+    assert job.status == status
+    error = json.loads(job.error)
+    assert error["kind"] == "meeting_group_discovery"
+    if status == "failed":
+        assert error["failure_category"] == "source"
+        assert error["next_step"] == next_step
+        assert error.get("source_code", "") == source_code
     assert runner.calls == 0
     assert dws.send_calls == []
 
@@ -2843,7 +2864,10 @@ def test_denied_candidate_serializes_actual_roster_not_meeting_audience(roster_c
     def deny(conversation, limit):
         raise DwsError("read refused", code="1001", business_message="该群为保密群，无法获取消息记录")
     dws.read_recent_messages = deny
-    store = SimpleNamespace(recurring_meeting_group_targets=lambda title: [("cid-first", "上线项目群", 2)])
+    store = SimpleNamespace(
+        recurring_meeting_group_targets=lambda title: [("cid-first", "上线项目群", 2)],
+        get_service_state=lambda key: None, set_service_state=lambda key, value: None,
+    )
     [candidate] = meeting_alignment._search_meeting_group_candidates(dws, source, store)
     assert candidate["title"] == "上线项目群"
     assert candidate["member_count"] == 3
@@ -2898,6 +2922,66 @@ def test_calendar_summary_retry_does_not_resend_meeting_message(tmp_path):
     recovered = store.get_meeting_alignment_job(job_id)
     assert recovered.status == "sent"
     assert recovered.calendar_summary_status == "updated"
+    assert len(dws.send_calls) == 1
+
+
+def test_calendar_write_timeout_reconciles_existing_summary_without_second_write(tmp_path):
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+
+    class WriteThenTimeout(ConsumerDws):
+        def update_calendar_event_description(self, event_id, description):
+            super().update_calendar_event_description(event_id, description)
+            raise TimeoutError("response lost after write")
+
+    dws = WriteThenTimeout()
+    job_id = seed_consumer_job(store, dws)
+    runner = FakeMeetingRunner(consumer_send_decision())
+    consume_meeting_alignment_jobs(store, dws, runner, now=NOW, limit=1)
+
+    pending = store.get_meeting_alignment_job(job_id)
+    assert pending.status == "ready_to_send"
+    assert json.loads(pending.calendar_summary_result_json)["failure_count"] == 1
+    assert len(dws.calendar_update_calls) == 1
+
+    consume_meeting_alignment_jobs(store, dws, runner, now=NOW + timedelta(minutes=1), limit=1)
+    settled = store.get_meeting_alignment_job(job_id)
+    assert settled.status == "sent"
+    assert settled.calendar_summary_status == "updated"
+    assert json.loads(settled.calendar_summary_result_json)["state"] == "reconciled"
+    assert settled.send_result_json == pending.send_result_json
+    assert len(dws.calendar_update_calls) == 1
+    assert len(dws.send_calls) == 1
+
+
+def test_calendar_retry_exhaustion_keeps_original_message_receipt(tmp_path):
+    from app.history_actions import meeting_delivery_summary
+
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+
+    class CalendarUnavailable(ConsumerDws):
+        update_attempts = 0
+
+        def update_calendar_event_description(self, event_id, description):
+            self.update_attempts += 1
+            raise DwsError("calendar remains unavailable")
+
+    dws = CalendarUnavailable()
+    job_id = seed_consumer_job(store, dws)
+    runner = FakeMeetingRunner(consumer_send_decision())
+    for offset in range(3):
+        consume_meeting_alignment_jobs(
+            store, dws, runner, now=NOW + timedelta(minutes=offset), limit=1, max_attempts=2,
+        )
+
+    stopped = store.get_meeting_alignment_job(job_id)
+    receipt = json.loads(stopped.calendar_summary_result_json)
+    assert stopped.status == "failed"
+    assert stopped.available_at == ""
+    assert receipt["state"] == "retry_exhausted"
+    assert receipt["failure_count"] == receipt["retry_limit"] == 2
+    assert json.loads(stopped.send_result_json)["status"] == "sent"
+    assert meeting_delivery_summary(stopped) == "消息已发送，日历更新失败"
+    assert dws.update_attempts == 2
     assert len(dws.send_calls) == 1
 
 
@@ -3314,7 +3398,7 @@ def test_ready_delivery_source_failure_uses_counted_retry(tmp_path):
     assert runner.calls == 0
 
 
-def test_ready_delivery_retries_provider_outage_after_attempt_limit(tmp_path):
+def test_provider_outage_keeps_unknown_delivery_on_original_reviewed_plan(tmp_path):
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     dws = ConsumerDws()
     job_id = seed_consumer_job(store, dws)
@@ -3327,7 +3411,10 @@ def test_ready_delivery_retries_provider_outage_after_attempt_limit(tmp_path):
     )
     _set_meeting_job_fields(store, job_id, attempts=3)
 
+    attempts = []
+
     def unavailable_send(conversation_id, text, **kwargs):
+        attempts.append(conversation_id)
         raise DwsError("THREADPOOL_BUSY", retryable_external_dependency=True)
 
     dws.send_message = unavailable_send
@@ -3336,10 +3423,19 @@ def test_ready_delivery_retries_provider_outage_after_attempt_limit(tmp_path):
     ) == {job_id}
 
     job = store.get_meeting_alignment_job(job_id)
-    assert job.status == "retry"
+    assert job.status == "ready_to_send"
     assert "THREADPOOL_BUSY" in job.error
     assert job.available_at == "2026-07-14T10:14:00+08:00"
     assert job.send_result_json == "{}"
+
+
+    assert deliver_ready_meeting_alignment_jobs(
+        store, dws, now=NOW + timedelta(minutes=4), limit=1,
+    ) == {job_id}
+    result = store.get_meeting_alignment_job(job_id)
+    assert result.status == "failed"
+    assert result.decision_json == job.decision_json
+    assert len(attempts) == 1
 
 
 def test_requeue_failed_meeting_delivery_preserves_review_and_key(tmp_path):
@@ -4645,3 +4741,61 @@ def test_reuses_existing_dingtalk_todo_with_verified_executor(tmp_path, monkeypa
     deliver_meeting_todos(store, dws, 42, [todo])
 
     assert meeting_todo_record(store, 42, todo) == {"status": "verified", "task_id": "existing-todo"}
+
+
+def test_meeting_group_candidates_list_ten_with_their_place_among_all_found():
+    read = [{"conversation_id": f"cid-{index}", "title": f"群{index}"} for index in range(12)]
+
+    listed = meeting_alignment._top_meeting_group_candidates(read, found=836)
+
+    assert len(listed) == meeting_alignment.MEETING_GROUP_CANDIDATE_LIMIT == 10
+    assert [item["conversation_id"] for item in listed] == [f"cid-{index}" for index in range(10)]
+    assert listed[0]["rank"] == "1/836" and listed[-1]["rank"] == "10/836"
+
+
+def test_meeting_reads_only_the_most_recently_active_found_groups(tmp_path):
+    from datetime import timezone
+
+    scope = ProviderScope("dingtalk", "default")
+    groups = [GroupRef(scope, f"cid-{index}", f"项目群{index}") for index in range(14)]
+    active = {f"cid-{index}": datetime(2026, 12, 11, index, tzinfo=timezone.utc) for index in (2, 5, 9)}
+    policy = meeting_alignment._MeetingGroupDiscoveryPolicy(["项目"], "项目", active)
+
+    chosen = policy.select_groups_to_read(SimpleNamespace(), groups)
+
+    assert [group.external_group_id for group in chosen[:3]] == ["cid-9", "cid-5", "cid-2"]
+    assert len(chosen) == 10 and policy.found_count == 14
+
+
+def test_group_members_and_messages_are_reused_for_one_day(tmp_path):
+    from datetime import timedelta, timezone
+
+    from app.group_discovery import DailyCachedGroupReads
+
+    scope = ProviderScope("dingtalk", "default")
+    group = GroupRef(scope, "cid-1", "项目群")
+    calls = []
+
+    class Provider:
+        capabilities = SimpleNamespace(member_lists=True, message_history=True)
+
+        def __init__(self):
+            self.scope = scope
+
+        def list_group_members(self, group):
+            calls.append("members")
+            return (MemberRef(scope, "open-a"),)
+
+        def read_recent_group_messages(self, group, *, limit):
+            calls.append("messages")
+            return (GroupMessage(scope, "0", group, None, None, "项目进展"),)
+
+    clock = {"now": datetime(2026, 12, 11, 8, tzinfo=timezone.utc)}
+    cached = DailyCachedGroupReads(Provider(), AutoReplyStore(tmp_path / "cache.sqlite3"), now=lambda: clock["now"])
+    for _ in range(2):
+        assert cached.list_group_members(group) == (MemberRef(scope, "open-a"),)
+        assert [m.text_excerpt for m in cached.read_recent_group_messages(group, limit=30)] == ["项目进展"]
+    assert calls == ["members", "messages"]
+    clock["now"] += timedelta(days=1, minutes=1)
+    cached.list_group_members(group)
+    assert calls == ["members", "messages", "members"]

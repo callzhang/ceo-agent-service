@@ -376,7 +376,7 @@ def test_common_developer_does_not_inject_domain_workflows_into_unrelated_tasks(
 
 def test_consumer_task_keeps_existing_complete_order():
     result = assemble_consumer_task(task_context='sources\nfeedback', scheduled_prompt='scheduled', continuation='\ncontinuation')
-    assert result == ('## Runtime Invariants\nPreserve typed proposal contracts and session boundaries. The proposal must match the supplied JSON Schema exactly.\n\n'
+    assert result == ('## Runtime Invariants\nPreserve typed proposal contracts and session boundaries. Match the output contract supplied for this turn.\n\n'
                       '## Scheduled Consumer Prompt\nscheduled\n\nsources\nfeedback\ncontinuation')
 
 

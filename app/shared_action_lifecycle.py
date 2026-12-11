@@ -243,6 +243,27 @@ def record_direct_email_action_outcome(db, *, action_id, expected_status, expect
     return receipt_id
 
 
+def _earlier_body_was_never_sent(db, action_id, agent_run_id):
+    """Whether readback proved the body stored on this Action never went out.
+
+    The Action keeps the first prepared body for its key. When an earlier
+    attempt was read back as not sent and a later approved revision was sent
+    instead, the sent body is the one this Action delivered.
+    """
+    receipts = db.execute(
+        'select status,provider_result_json,agent_run_id from action_receipts where action_id=?',
+        (action_id,),
+    ).fetchall()
+    sent = [row for row in receipts if row['provider_result_json'] is not None]
+    # The recording Audit run approved the Consumer run whose send this is.
+    approved = db.execute('select parent_id from runs where id=?', (agent_run_id,)).fetchone()
+    return (
+        any(row['status'] == 'confirmed_no_effect' for row in receipts)
+        and len(sent) == 1 and approved is not None
+        and sent[0]['agent_run_id'] == approved['parent_id']
+    )
+
+
 def record_sent_action(db, *, operation=None, target_json=None, provider_json, result_digest,
                        external_action_key, business_object_key, action_identity,
                        channel, conversation_id, trigger_message_id, reply_text,
@@ -278,7 +299,13 @@ def record_sent_action(db, *, operation=None, target_json=None, provider_json, r
         })
     else:
         action = get_action(db, int(match['id']))
-        if action is not None and action['prepared_body'] not in (None, reply_text):
+        replaces_unsent_body = (
+            action is not None
+            and action['prepared_body'] not in (None, reply_text)
+            and _earlier_body_was_never_sent(db, action['id'], agent_run_id)
+        )
+        if (action is not None and action['prepared_body'] not in (None, reply_text)
+                and not replaces_unsent_body):
             raise ValueError('conflicting message delivery projection')
         if action is None or (
             action['external_action_key'] != (external_action_key or None)
@@ -300,6 +327,8 @@ def record_sent_action(db, *, operation=None, target_json=None, provider_json, r
         ):
             if action[field] in (None, '') and value not in (None, ''):
                 changes[field] = value
+        if replaces_unsent_body:
+            changes['prepared_body'] = reply_text
         if action['operation'] is None and operation is not None:
             changes['operation'] = operation
         if action['agent_run_id'] is None and agent_run_id is not None:
@@ -540,7 +569,19 @@ def prepare_outbound_action(db, *, channel, delivery_key, final_body, feedback_t
     return create_action(db, values=action)
 
 
-def claim_outbound_action(db, *, channel, delivery_key, operation):
+def record_meeting_delivery_prepared(db, *, delivery_key):
+    """Bind a newly prepared meeting action to the durable dispatch protocol."""
+    from app.action_entity_storage import append_action_receipt
+
+    action_id = _prepared_message_action_id(db, "dingtalk", delivery_key)
+    clock = db.execute("select current_timestamp").fetchone()[0]
+    append_action_receipt(db, action_id, values={
+        "operation": "prepare_meeting_delivery", "target": delivery_key,
+        "created_at": clock, "updated_at": clock,
+    })
+
+
+def claim_outbound_action(db, *, channel, delivery_key, operation, resume_preflight_rejection=False):
     """Commit the possible-effect boundary once for one prepared Action."""
     if not db.in_transaction:
         raise ValueError('prepared Action claim requires caller-owned transaction')
@@ -552,19 +593,48 @@ def claim_outbound_action(db, *, channel, delivery_key, operation):
     if not operation:
         raise ValueError('actual provider operation is required')
     dispatched = db.execute(
-        'select operation,target from action_receipts where action_id=? and dispatched_at is not null',
+        'select id,operation,target from action_receipts where action_id=? and dispatched_at is not null order by id desc limit 1',
         (action_id,),
     ).fetchone()
     if dispatched is not None:
         if dispatched['operation'] != operation or dispatched['target'] != delivery_key:
             raise ValueError('prepared Action dispatch identity conflicts')
-        return storage.ActionWriteResult(None, 0)
+        if not resume_preflight_rejection or db.execute(
+            "select 1 from action_receipts where action_id=? and operation=? and target=? "
+            "and status='confirmed_no_effect' and json_extract(outcome_json,'$.dispatch_id')=? "
+            "and json_extract(outcome_json,'$.source')='provider_preflight'",
+            (action_id, operation, delivery_key, dispatched["id"]),
+        ).fetchone() is None:
+            return storage.ActionWriteResult(None, 0)
     clock = db.execute('select current_timestamp').fetchone()[0]
     receipt_id = append_action_receipt(db, action_id, values={
         'status': None, 'operation': operation, 'target': delivery_key,
         'dispatched_at': clock, 'created_at': clock, 'updated_at': clock,
     })
     return storage.ActionWriteResult(receipt_id, 1)
+
+
+def record_outbound_preflight_rejection(db, *, channel, delivery_key, operation, dispatch_id, error):
+    """Keep the exact rejected preflight as a separate, immutable action observation."""
+    if not db.in_transaction:
+        raise ValueError('prepared Action preflight evidence requires caller-owned transaction')
+    from app.action_entity_storage import append_action_receipt
+
+    action_id = _prepared_message_action_id(db, channel, delivery_key)
+    dispatch = db.execute(
+        "select id from action_receipts where action_id=? and operation=? and target=? "
+        "and dispatched_at is not null order by id desc limit 1",
+        (action_id, operation, delivery_key),
+    ).fetchone()
+    if dispatch is None or dispatch["id"] != dispatch_id:
+        return False
+    clock = db.execute("select current_timestamp").fetchone()[0]
+    append_action_receipt(db, action_id, values={
+        "operation": operation, "target": delivery_key, "status": "confirmed_no_effect",
+        "outcome_json": json.dumps({"dispatch_id": dispatch_id, "source": "provider_preflight", "error": error}),
+        "observed_at": clock, "created_at": clock, "updated_at": clock,
+    })
+    return True
 
 
 def record_outbound_action_receipt(db, *, channel, delivery_key, provider_result_json, operation):

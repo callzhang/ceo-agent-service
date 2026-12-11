@@ -6,10 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const getAttemptDetail = vi.hoisted(() => vi.fn());
 const getAttemptTrigger = vi.hoisted(() => vi.fn());
 const command = vi.hoisted(() => vi.fn());
+const getResource = vi.hoisted(() => vi.fn());
 
 vi.mock("../api/attempts", () => ({ getAttemptDetail, getAttemptTrigger }));
 vi.mock("../api/console", () => ({
   command,
+  getResource,
   displayValue: (value: unknown) => typeof value === "string" ? value || "未提供" : JSON.stringify(value),
   ConsoleApiError: class ConsoleApiError extends Error {
     constructor(readonly status: number, readonly code: string, message: string) {
@@ -108,11 +110,44 @@ function renderPage(path = "/attempts/8448") {
 describe("AttemptDetailPage", () => {
   afterEach(() => { vi.useRealTimers(); });
   beforeEach(() => {
+    getResource.mockReset();
     getAttemptDetail.mockReset();
     getAttemptTrigger.mockReset();
     command.mockReset();
     getAttemptDetail.mockResolvedValue({ item: detail, meta: { snapshot_at: "2026-08-29T10:01:00Z" } });
     command.mockResolvedValue({ ok: true, message: "反馈已保存", meta: { updated_at: "" } });
+  });
+
+  it("checks the bound OA return through the same recovery control", async () => {
+    getAttemptDetail.mockResolvedValue({
+      item: {
+        ...detail,
+        status: { ...detail.status, raw: "uncertain" },
+        oa: { ...detail.oa, process_instance_id: "oa-process" },
+      },
+      meta: { snapshot_at: "2026-08-29T10:01:00Z" },
+    });
+    getResource.mockResolvedValue({ item: {
+      execution_generation: "original-generation",
+      reason: "",
+      operations: [{
+        operation: "check_oa_return", label: "核对原审批退回", effect: "查询钉钉的原审批记录。",
+        candidate_id: 11, review_id: 12, action_attempt_id: 13,
+      }],
+    } });
+    command.mockResolvedValue({ ok: true, message: "已核对原审批退回并补记结果。" });
+    const user = userEvent.setup();
+
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "查看恢复选项" }));
+    expect(command).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole("button", { name: "核对原审批退回" }));
+    expect(command).toHaveBeenCalledWith("/api/console/recovery/reply-attempt/8448", {
+      operation: "check_oa_return", execution_generation: "original-generation",
+      candidate_id: 11, review_id: 12, action_attempt_id: 13,
+    });
+    expect(await screen.findByText("已核对原审批退回并补记结果。")).toBeVisible();
   });
 
   it("refreshes an open failed Attempt after its Task has recovered without reprocessing", async () => {

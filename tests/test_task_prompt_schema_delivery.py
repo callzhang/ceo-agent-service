@@ -4,7 +4,7 @@ import json
 from types import SimpleNamespace
 
 
-from app.agent_runtime_router import _claude_turn_text
+from app.claude_runtime_adapter import claude_input_contract
 from app.task_agent import TaskAgentCodexRunner, build_task_agent_prompt
 from app.task_models import WorkItem, task_agent_output_schema
 
@@ -73,7 +73,7 @@ def test_native_task_route_declares_schema_once_outside_message(monkeypatch, tmp
     schema = task_agent_output_schema()
     assert json.loads(factory.output_schema_path.read_text()) == schema
     assert factory.use_output_schema is True
-    submitted = _claude_turn_text(factory, prompt)
+    submitted = claude_input_contract(prompt=prompt, developer_instructions=factory.developer_instructions)
     assert "FULL_SKILL_RULE" not in submitted
     assert "CURRENT_SEMANTIC_FACT" in submitted
     assert schema_occurrences(submitted, schema) == 0

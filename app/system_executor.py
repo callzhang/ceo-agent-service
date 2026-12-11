@@ -16,6 +16,7 @@ from app.agent_contracts import (
     parse_persisted_consumer_result,
 )
 from app.external_action_identity import expected_external_action
+from app.failure_recovery import RecoveryAction, external_effect_recovery
 from app.dws_client import DwsError
 from app.reviewed_candidates import candidate_digest
 from app.model_action_schema import candidate_option
@@ -401,33 +402,37 @@ class SystemExecutor:
                 return result
             prior_attempt_reader = getattr(self.store, "get_prior_candidate_action_attempt", None)
             prior_attempt = prior_attempt_reader(action_key, execution_id) if callable(prior_attempt_reader) else None
-            if prior_attempt is not None and prior_attempt.get("status") == "failed":
-                prior_result = json.loads(prior_attempt.get("result_json", "{}"))
-                if (prior_result.get("reason") == "reviewed_message_preparation_mismatch"
-                        or (action.capability == "wechat" and action.operation == "send_message")):
-                    try:
-                        reconciliation = handler.reconcile(
-                            action, action_key=action_key,
-                            candidate={**row, "action_attempt": prior_attempt},
-                        )
-                    except Exception as exc:
-                        reconciliation = None
-                        reconciliation_error = type(exc).__name__
-                    else:
-                        reconciliation_error = ""
-                    if reconciliation is None or reconciliation.status not in ("verified", "confirmed_no_effect"):
-                        result = self._failure(
-                            "external_action_reconciliation_incomplete",
-                            "Provider readback did not establish the prior message outcome",
-                            completed, retryable=True,
-                            source_code=reconciliation_error,
-                        )
-                        self.store.finish_candidate_execution(execution_id, self.owner, "failed", result)
-                        return result
-                    self.store.record_prior_candidate_action_reconciliation(
-                        execution_id, self.owner, index, action_key,
-                        reconciliation.status, reconciliation.provider_result,
+            if prior_attempt is not None and prior_attempt.get("status") in ("failed", "uncertain"):
+                # An earlier execution left this effect unknown. Read it back
+                # with the text that attempt was approved to send: not sent
+                # lets this execution send, sent completes it, anything else
+                # goes to a person. A prior attempt still marked dispatched
+                # may be in flight and is not read back.
+                try:
+                    prior_action = (ProposedAction.model_validate(prior_attempt["action"])
+                                    if isinstance(prior_attempt.get("action"), dict) else action)
+                    reconciliation = handler.reconcile(
+                        prior_action, action_key=action_key,
+                        candidate={**row, **(prior_attempt.get("candidate") or {}),
+                                   "action_attempt": prior_attempt, "earlier_execution": True},
                     )
+                except Exception as exc:
+                    reconciliation = None
+                    reconciliation_error = type(exc).__name__
+                else:
+                    reconciliation_error = ""
+                if reconciliation is None or reconciliation.status not in ("verified", "confirmed_no_effect"):
+                    result = self._failure(
+                        "external_action_reconciliation_incomplete",
+                        f"读回未能确认上次是否已执行：{action.description}",
+                        completed, source_code=reconciliation_error,
+                    )
+                    self.store.finish_candidate_execution(execution_id, self.owner, "failed", result)
+                    return result
+                self.store.record_prior_candidate_action_reconciliation(
+                    execution_id, self.owner, index, action_key,
+                    reconciliation.status, reconciliation.provider_result,
+                )
             preparation_reference = getattr(handler, "prepared_owner_reference", None)
             preparation_owner = (
                 preparation_reference(action, row)
@@ -499,7 +504,10 @@ class SystemExecutor:
                     "source_code": str(source_code) if source_code else "",
                     "source": str(source) if source else "",
                 })
-            if outcome.status == "verified":
+            decision = external_effect_recovery(
+                outcome.status, original_input_valid=outcome.provider_result.get("pre_action_failure") is not True,
+            )
+            if decision.action is RecoveryAction.RECORD_EFFECT:
                 self.store.record_candidate_external_action(
                     execution_id, self.owner, index, action_key, action.operation,
                     action.target, outcome.provider_result,
@@ -508,14 +516,14 @@ class SystemExecutor:
                 completed.append(action.action_identity)
                 receipt_refs.append({"action_identity": action.action_identity, "external_action_key": action_key})
                 continue
-            if outcome.status == "business_state_changed":
+            if decision.reason == "business_state_changed":
                 self.store.record_candidate_action_outcome(
                     execution_id, self.owner, index, "failed", outcome.provider_result,
                 )
                 result = SystemExecutionResult(
                     outcome="failed",
                     summary=f"Reviewed action {action.action_identity} no longer matches provider business state",
-                    error={"code": "business_state_changed", "retryable": False, "authorization_required": False},
+                    error={"code": decision.reason, "retryable": False, "authorization_required": False},
                     external_result=AuditExternalResult(
                         operation_id=action_key,
                         live_result_reference={
@@ -532,7 +540,7 @@ class SystemExecutor:
                     invalidate_reason="business_state_changed",
                 )
                 return result
-            input_invalid = outcome.status == "confirmed_no_effect" and outcome.provider_result.get("pre_action_failure") is True
+            input_invalid = decision.reason == "external_action_input_invalid"
             if not input_invalid:
                 self.store.record_candidate_action_outcome(execution_id, self.owner, index, outcome.status, outcome.provider_result)
             if (outcome.status == "uncertain"
@@ -558,14 +566,11 @@ class SystemExecutor:
                         completed.append(action.action_identity)
                         receipt_refs.append({"action_identity": action.action_identity, "external_action_key": action_key})
                         continue
-            if outcome.status == "confirmed_no_effect" and outcome.provider_result.get("pre_action_failure") is True:
-                code, status = "external_action_input_invalid", "failed"
-            elif outcome.status == "confirmed_no_effect":
-                code, status = "external_action_no_effect", "retry"
-            elif outcome.status == "uncertain":
-                code, status = "external_action_uncertain", "uncertain"
-            else:
-                code, status = "external_action_failed", "failed"
+            code = decision.reason
+            status = {
+                RecoveryAction.RESUME_ACTION: "retry",
+                RecoveryAction.RECONCILE_EFFECT: "uncertain",
+            }.get(decision.action, "failed")
             reason = str(outcome.provider_result.get("reason") or "")
             result = self._failure(
                 code, f"未能确认：{action.description}" + (f"（原因：{reason}）" if reason else ""), completed,

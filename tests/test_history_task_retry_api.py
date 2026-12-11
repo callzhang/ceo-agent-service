@@ -12,6 +12,7 @@ def _failed_retryable_task(
     *,
     code: str = "dependency_read_unavailable",
     retryable: bool = True,
+    task_error: str | None = None,
 ):
     assert store.enqueue_reply_task(
         conversation_id="scheduled:retry-api",
@@ -48,7 +49,7 @@ def _failed_retryable_task(
     store.fail_agent_run(claim.run.id, error, owner="test-worker")
     store.fail_reply_task(
         task.id,
-        code,
+        code if task_error is None else task_error,
         expected_execution_generation=task.execution_generation,
     )
     return task, claim.run.id
@@ -265,3 +266,96 @@ def test_task_retry_api_continues_exact_bounded_retryable_marker(tmp_path: Path)
     assert current.execution_generation != task.execution_generation
     assert store.get_service_state(marker_key) == marker
 
+
+
+def test_task_failed_after_approved_audit_retries_in_a_new_generation(tmp_path: Path):
+    # Tasks 423015 and 423079 failed in system execution after Audit approved;
+    # their latest run is the completed Audit, and the retry refused them.
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    assert store.enqueue_reply_task(
+        conversation_id="cid-exec", conversation_title="Group", single_chat=False,
+        trigger_message_id="msg-exec", trigger_create_time="2026-12-10T00:00:00Z",
+        trigger_sender="someone", trigger_text="please reply",
+        execution_generation="generation-1",
+    )
+    task = store.claim_reply_task(store.get_reply_task_for_message("cid-exec", "msg-exec").id)
+    audit = store.claim_agent_run(
+        task.id, task.execution_generation, role=AgentRole.AUDIT, proposal_revision=0,
+        turn_attempt=0, parent_agent_run_id=None, operation_id="audit-op", owner="test-worker",
+    ).run
+    store.complete_agent_run(audit.id, {"outcome": "approve"}, owner="test-worker")
+    store.fail_reply_task(
+        task.id, "prepared Action owner is missing",
+        expected_execution_generation=task.execution_generation,
+    )
+
+    response = _client(store).post(f"/api/console/history/tasks/{task.id}/retry")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["item"]["retried_run_id"] == audit.id
+    retried = store.get_reply_task(task.id)
+    assert retried.status == "pending"
+    assert retried.execution_generation != task.execution_generation
+
+
+def test_recovery_entry_binds_run_without_attempt_and_reports_new_generation(tmp_path: Path):
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    task, run_id = _failed_retryable_task(store)
+    client = _client(store)
+    history = client.get(f"/api/console/history/tasks/{task.id}").json()["item"]
+    assert history["attempts"] == []
+    url = f"/api/console/recovery/reply-task/{task.id}"
+
+    state = client.get(url).json()["item"]
+    assert state["object_id"] == task.id
+    assert state["object_type"] == "reply_task"
+    assert state["execution_generation"] == task.execution_generation
+    choice, = state["operations"]
+    binding = {
+        "operation": choice["operation"],
+        "execution_generation": state["execution_generation"],
+        "run_id": choice["run_id"],
+    }
+    assert binding["run_id"] == run_id
+    assert store.get_reply_task(task.id).status == "failed"
+
+    assert client.post(url, json={**binding, "run_id": True}).status_code == 422
+    mismatched = client.post(url, json={**binding, "run_id": run_id + 1})
+    assert mismatched.status_code == 409
+    assert mismatched.json()["details"]["current"] == state
+
+    applied = client.post(url, json=binding)
+    assert applied.status_code == 200, applied.text
+    result = applied.json()["item"]
+    assert result["operation"] == "retry_current_input"
+    assert result["source_run_id"] == run_id
+    assert result["current"]["status"] == "pending"
+    assert result["current"]["execution_generation"] != task.execution_generation
+    assert result["current"]["operations"] == []
+    assert store.get_agent_run(run_id).status == "failed"
+    assert store.get_reply_task(task.id).current_input_id == task.current_input_id
+
+    duplicate = client.post(url, json=binding)
+    assert duplicate.status_code == 409
+    assert duplicate.json()["details"]["current"] == result["current"]
+    assert store.get_reply_task(task.id).execution_generation == result["current"]["execution_generation"]
+
+
+
+def test_recovery_entry_keeps_unknown_external_effect_out_of_task_retry(tmp_path: Path):
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    task, run_id = _failed_retryable_task(store, task_error="external_action_uncertain")
+    client = _client(store)
+    url = f"/api/console/recovery/reply-task/{task.id}"
+    state = client.get(url).json()["item"]
+
+    assert state["operations"] == []
+    assert "核对外部动作" in state["reason"]
+    response = client.post(url, json={
+        "operation": "retry_current_input",
+        "execution_generation": task.execution_generation,
+        "run_id": run_id,
+    })
+    assert response.status_code == 409
+    assert response.json()["details"]["current"] == state
+    assert store.get_reply_task(task.id).execution_generation == task.execution_generation

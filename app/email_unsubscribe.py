@@ -2213,7 +2213,13 @@ class PlaywrightUnsubscribeBrowser:
               for (const node of trustedDocumentQuery(
                 'button:not([type]), button[type=button], [role=button], [id=confirmOptOutURL]'
               ).slice(0, 64)) {
-                if (!visible(node) || node.form) continue;
+                // A form's own submitters are bound as forms below. A
+                // type=button control never submits its form: the page's
+                // script acts on it (beehiiv's confirmation dialog), so it is
+                // a standalone button even inside a form.
+                if (!visible(node)) continue;
+                if (node.form && (trustedGetAttribute(node, 'type') || '')
+                    .toLowerCase() !== 'button') continue;
                 const selector = elementPath(node);
                 if (!selector) continue;
                 buttons.push({

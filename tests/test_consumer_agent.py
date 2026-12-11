@@ -67,6 +67,7 @@ from app.store import (
 from tests.runtime_route_env import claude_api_env, codex_api_env, set_env
 from tests.support.native_protocol import install_protocol_native_trajectories
 from tests.support.native_consumer_output_fixture import native_consumer_stream_for_command
+from app.codex_runner import output_schema_instructions
 
 
 @pytest.fixture(autouse=True)
@@ -939,6 +940,51 @@ def test_consumer_codex_turn_uses_matching_native_schema_and_parser(
         native_output_schema_path("consumer", purpose=purpose)
     )
     assert result.result.outcome.value == "no_action"
+
+
+@pytest.mark.parametrize(
+    ("capability", "operation", "target", "payload", "field"),
+    [
+        ("dingtalk-oa", "revert_task", {
+            "process_instance_id": "approval", "task_id": "task", "target_activity_id": "previous"
+        }, {"revert_action": "REVERT_FOR_APPROVAL", "remark": "   "}, "payload.remark"),
+        ("dingtalk-oa", "comment", {"process_instance_id": "approval"}, {}, "payload.content"),
+        ("dingtalk-doc", "create_document", {"folder_id": "folder"}, {"content": "Body"}, "target.name"),
+        ("dingtalk-doc", "create_doc_comment", {"node_id": "doc"}, {"content": True}, "payload.content"),
+        ("dingtalk-chat", "add_message_emoji", {"conversation_id": "chat"}, {"emoji": "like"}, "target.message_id"),
+        ("dingtalk-chat", "add_message_emoji", {"conversation_id": "chat", "message_id": "message"}, {}, "payload.emoji"),
+        ("dingtalk-calendar", "respond_calendar_event", {"calendar_id": "calendar"}, {"response_status": "accepted"}, "target.event_id"),
+        ("dingtalk-chat", "send_message", {"message_id": "source"}, {"content": "Reply"}, "target.conversation_id"),
+    ],
+)
+def test_invalid_static_fields_are_rejected_before_audit_but_legacy_evidence_remains_readable(
+    capability, operation, target, payload, field,
+):
+    action = {
+        "description": "Work item",
+        "action_identity": "static-contract-case",
+        "capability": capability,
+        "operation": operation,
+        "target": target,
+        "payload": payload,
+    }
+    # A previously admitted action may still be needed as evidence for a readback.
+    assert consumer_agent.ProposedAction.model_validate(action).target == target
+    wire = {
+        "action": "plan",
+        "reason": "Propose the requested action",
+        "target": {},
+        "payload": {"objective": "Handle task", "actions": [action], "sourced_facts": [], "authored_judgment": "Proceed"},
+        "evidence_refs": [],
+        "summary": "Handle task",
+        "risk": "low",
+        "confidence": 0.9,
+        "rule_coverage": 0.9,
+        "information_completeness": 0.9,
+    }
+    raw = json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": json.dumps(wire)}})
+    with pytest.raises(ResultParseError, match=field.replace(".", r"\.")):
+        consumer_agent._parse_consumer_result(raw)
 
 
 def test_consumer_rejects_unregistered_reviewed_action_before_audit():
@@ -3264,7 +3310,7 @@ def test_authored_reference_still_has_short_field_bound(store, task, context):
     with pytest.raises(ValueError, match="runtime_result_reference_text_too_large"):
         ConsumerAgentRunner(
             store=store, workspace=Path("/workspace"),
-            executor=CapturingExecutor(_proposal_jsonl({"reference": "x" * 513})),
+            executor=CapturingExecutor(_proposal_jsonl({"content": "Done.", "reference": "x" * 513})),
         ).run(task, context, proposal_revision=0, parent_agent_run_id=None)
 
 
@@ -3569,7 +3615,7 @@ def test_consumer_rejects_sensitive_result_payload(store, task, context, payload
         ConsumerAgentRunner(
             store=store,
             workspace=Path("/workspace"),
-            executor=CapturingExecutor(_proposal_jsonl(payload)),
+            executor=CapturingExecutor(_proposal_jsonl({"content": "Done.", **payload})),
         ).run(task, context, proposal_revision=0, parent_agent_run_id=None)
 
 
@@ -3988,6 +4034,10 @@ def _expected_empty_skill_session_contract(executor, context):
         "\n\n## 运行环境与能力说明（Runtime Context）"
     )
     assert marker
+    # The schema an API route carries as text is covered by the wire contract hash.
+    developer = developer.removesuffix(
+        "\n\n" + output_schema_instructions(native_output_schema_path("consumer", purpose="general"))
+    )
     contract = {
         "conversation_contract_hash": consumer_wire_contract_hash(),
         "developer_instructions_sha256": hashlib.sha256(

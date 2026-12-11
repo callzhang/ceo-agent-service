@@ -1981,6 +1981,31 @@ class DwsClient:
         )
         return self.parse_messages(payload, conversation_title="", single_chat=False)
 
+    def recent_group_activity(self) -> dict[str, datetime]:
+        """Last message time of the most recently active groups, one page.
+
+        DingTalk returns about seventy groups, newest first, and no usable next
+        page; that page is what meeting group discovery ranks by.
+        """
+        payload = self.run_json([
+            self.dws_bin, "chat", "+chat-list", "--page-size", "100", "--format", "json",
+        ])
+        chats = payload.get("chats") if isinstance(payload, dict) else None
+        if not isinstance(chats, list):
+            raise DwsError("group list response has no chats")
+        activity: dict[str, datetime] = {}
+        for chat in chats:
+            if not isinstance(chat, dict):
+                continue
+            group_id = str(chat.get("openConversationId") or "")
+            try:
+                last = datetime.fromisoformat(str(chat.get("lastMsgCreateAt") or ""))
+            except ValueError:
+                continue
+            if group_id and last.tzinfo is not None:
+                activity[group_id] = last
+        return activity
+
     def search_conversations(self, query: str) -> list[DingTalkConversation]:
         payload = self.run_json(self.build_search_conversations_command(query))
         if payload.get("complete") is not True:
@@ -4810,6 +4835,9 @@ class DwsClient:
         if command[1:4] == ["todo", "task", "create"]:
             return False
         if len(command) >= 3 and command[1:3] == ["doc", "create"]:
+            return False
+        if command[1:4] == ["mail", "message", "batch-update"]:
+            # The Email worker verifies any ambiguous write through a separate read.
             return False
         if len(command) >= 4 and command[1:4] == ["chat", "message", "send"]:
             arguments = command[4:]

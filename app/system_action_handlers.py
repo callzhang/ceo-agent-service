@@ -1,14 +1,18 @@
 """Native, typed handlers for reviewed service-owned actions."""
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 
-from app.agent_contracts import ProposedAction
+from app.agent_contracts import ProposedAction, static_action_field_error
 from app.dingtalk_models import DINGTALK_CALENDAR_RESPONSE_STATUSES, DingTalkConversation, DingTalkMessage
 from app.dws_client import DwsError
+from app.oa_return_target import OA_REVERT_FOR_APPROVAL, previous_approval_activity
 from app.service_message_sender import ServiceMessageSender, agent_message_delivery_key
 from app.system_executor import ActionOutcome
+
+# How long an accepted DingTalk message may take to appear in a readback.
+READBACK_SETTLE = timedelta(minutes=10)
 
 
 class DingTalkMessageHandler:
@@ -17,8 +21,10 @@ class DingTalkMessageHandler:
         self.dws = dws
         self.sender = sender or ServiceMessageSender(store=store, dingtalk=dws)
 
-    def _prepared(self, action: ProposedAction, candidate: dict[str, object]):
-        task, delivery_key = self.prepared_owner_reference(action, candidate)
+    def _prepared(self, action: ProposedAction, candidate: dict[str, object], *, earlier_generation: bool = False):
+        task, delivery_key = self.prepared_owner_reference(
+            action, candidate, earlier_generation=earlier_generation,
+        )
         if task is None or delivery_key is None:
             return task, None
         prepared = self.store.get_outbound_postfix("dingtalk", delivery_key)
@@ -27,11 +33,17 @@ class DingTalkMessageHandler:
             return task, None
         return task, prepared
 
-    def prepared_owner_reference(self, action: ProposedAction, candidate: dict[str, object]):
-        """Return the exact source delivery identity for this reviewed message."""
+    def prepared_owner_reference(self, action: ProposedAction, candidate: dict[str, object], *, earlier_generation: bool = False):
+        """Return the exact source delivery identity for this reviewed message.
+
+        Reading back an attempt from an earlier generation of the same Task
+        uses that attempt's generation in the delivery identity.
+        """
         task = self.store.get_reply_task_for_execution(
             candidate["task_id"], candidate["execution_generation"]
         )
+        if task is None and earlier_generation:
+            task = self.store.get_reply_task(candidate["task_id"])
         if task is None:
             return None, None
         delivery_key = agent_message_delivery_key(
@@ -40,7 +52,7 @@ class DingTalkMessageHandler:
                 action.action_identity + ":" + str(candidate["option_key"])
                 if candidate.get("selection_id") is not None else action.action_identity
             ),
-            execution_generation=task.execution_generation,
+            execution_generation=candidate["execution_generation"],
             proposal_revision=candidate["proposal_revision"],
         )
         return task, delivery_key
@@ -91,8 +103,8 @@ class DingTalkMessageHandler:
                 open_dingtalk_id = None
             elif user_id:
                 open_dingtalk_id = None
-            if not conversation_id and not user_id and not open_dingtalk_id:
-                return ActionOutcome("failed", {"reason": "exact_message_target_missing"})
+            if field_error := static_action_field_error(action):
+                return ActionOutcome("failed", {"reason": field_error[0]})
             receipt = self.sender.send_dingtalk_prepared(
                 prepared, conversation_id=conversation_id, user_id=user_id,
                 open_dingtalk_id=open_dingtalk_id,
@@ -100,7 +112,7 @@ class DingTalkMessageHandler:
         return self._verified(receipt.provider_result)
 
     def reconcile(self, action: ProposedAction, *, action_key: str, candidate: dict[str, object]) -> ActionOutcome | None:
-        task, prepared = self._prepared(action, candidate)
+        task, prepared = self._prepared(action, candidate, earlier_generation=True)
         if task is None:
             return ActionOutcome("failed", {"reason": "reply_task_missing"})
         body = action.payload.get("content", action.payload.get("text", action.payload.get("reply_text")))
@@ -112,7 +124,7 @@ class DingTalkMessageHandler:
                 action.action_identity + ":" + str(candidate["option_key"])
                 if candidate.get("selection_id") is not None else action.action_identity
             ),
-            execution_generation=task.execution_generation,
+            execution_generation=candidate["execution_generation"],
             proposal_revision=candidate["proposal_revision"],
         )
         receipt = self.store.get_outbound_postfix_receipt("dingtalk", delivery_key)
@@ -161,7 +173,7 @@ class DingTalkMessageHandler:
             receipt = self.dws.reconcile_reply_to_trigger(conversation, trigger, prepared.final_body)
             if receipt is None:
                 return None
-            result = self._verified(receipt)
+            result = self._readback(receipt, candidate, prepared)
             if result.status == "verified":
                 self.store.record_outbound_postfix_receipt(
                     "dingtalk", prepared.delivery_key, receipt,
@@ -204,24 +216,42 @@ class DingTalkMessageHandler:
         receipt = self.dws.reconcile_message_send(conversation, body, not_before=boundary)
         if receipt is None:
             return None
+        result = self._readback(receipt, candidate, prepared)
+        if result.status == "verified" and prepared is not None:
+            self.store.record_outbound_postfix_receipt(
+                "dingtalk", prepared.delivery_key, receipt,
+                operation="send_message",
+            )
+        return result
+
+    def _readback(self, receipt: object, candidate: dict[str, object], prepared: object) -> ActionOutcome:
+        """Read a complete provider window back.
+
+        An accepted message can take a while to appear in the provider's
+        list, so an empty window proves nothing was sent only for an attempt
+        an earlier execution made at least READBACK_SETTLE ago.
+        """
         result = self._verified(receipt)
-        if result.status == "verified":
-            if prepared is not None:
-                self.store.record_outbound_postfix_receipt(
-                    "dingtalk", prepared.delivery_key, receipt,
-                    operation="send_message",
-                )
-            return result
         verification = result.provider_result.get("verification")
-        if (result.status == "failed" and isinstance(verification, dict)
+        if not (result.status == "failed" and isinstance(verification, dict)
                 and verification.get("reason") == "complete_readback_no_exact_match"
                 and verification.get("readback_verification", {}).get("completeWindowReadback") is True):
-            prior_attempt = candidate.get("action_attempt") or {}
-            prior_result = json.loads(prior_attempt.get("result_json", "{}"))
-            if (prepared is None
-                    and prior_result.get("reason") == "reviewed_message_preparation_mismatch"):
-                return ActionOutcome("confirmed_no_effect", result.provider_result)
-        return result
+            return result
+        attempt = candidate.get("action_attempt") or {}
+        prior_result = json.loads(attempt.get("result_json", "{}"))
+        if prepared is None and prior_result.get("reason") == "reviewed_message_preparation_mismatch":
+            return ActionOutcome("confirmed_no_effect", result.provider_result)
+        if candidate.get("earlier_execution") is not True:
+            return result
+        try:
+            started = datetime.fromisoformat(str(attempt.get("created_at") or ""))
+        except ValueError:
+            started = None
+        if started is None or started.tzinfo is None:
+            return ActionOutcome("uncertain", {**result.provider_result, "reason": "readback_attempt_time_unknown"})
+        if datetime.now(timezone.utc) - started < READBACK_SETTLE:
+            return ActionOutcome("uncertain", {**result.provider_result, "reason": "readback_not_settled"})
+        return ActionOutcome("confirmed_no_effect", result.provider_result)
 
 
 def native_dingtalk_message_handlers(store: object, dws: object) -> dict[tuple[str, str], DingTalkMessageHandler]:
@@ -257,8 +287,8 @@ class CalendarResponseHandler:
     def dispatch(self, action: ProposedAction, *, action_key: str, candidate: dict[str, object]) -> ActionOutcome:
         event_id = action.target.get("event_id")
         response = action.payload.get("response_status")
-        if not isinstance(event_id, str) or not event_id or response not in DINGTALK_CALENDAR_RESPONSE_STATUSES:
-            return ActionOutcome("failed", {"reason": "calendar_response_identity_missing_or_invalid"})
+        if field_error := static_action_field_error(action):
+            return ActionOutcome("failed", {"reason": field_error[0]})
         attempt = candidate["action_attempt"]
         try:
             principal_id = self.dws.get_current_user_id()
@@ -287,8 +317,8 @@ class CalendarResponseHandler:
     def reconcile(self, action: ProposedAction, *, action_key: str, candidate: dict[str, object]) -> ActionOutcome:
         event_id = action.target.get("event_id")
         response = action.payload.get("response_status")
-        if not isinstance(event_id, str) or not event_id or response not in DINGTALK_CALENDAR_RESPONSE_STATUSES:
-            return ActionOutcome("failed", {"reason": "calendar_response_identity_missing_or_invalid"})
+        if field_error := static_action_field_error(action):
+            return ActionOutcome("failed", {"reason": field_error[0]})
         principal_id = self.dws.get_current_user_id()
         attempt = candidate.get("action_attempt", {})
         expected_principal = json.loads(attempt.get("result_json", "{}")).get("calendar_response_principal")
@@ -340,9 +370,6 @@ class OaDecisionHandler:
     def dispatch(self, action: ProposedAction, *, action_key: str, candidate: dict[str, object]) -> ActionOutcome:
         if action.operation not in self._decisions:
             return ActionOutcome("failed", {"reason": "unsupported_oa_decision"})
-        remark = action.payload.get("remark")
-        if not isinstance(remark, str) or not remark.strip():
-            return ActionOutcome("failed", {"reason": "oa_remark_missing"})
         state, task = self._task_state(action)
         if state == "verified":
             return ActionOutcome("verified", {"readback": task})
@@ -359,7 +386,7 @@ class OaDecisionHandler:
             })
         receipt = self.dws.execute_oa_approval_action(
             action.target["process_instance_id"], action.target["task_id"],
-            self._decisions[action.operation][0], remark,
+            self._decisions[action.operation][0], action.payload["remark"],
         )
         if not isinstance(receipt, dict) or receipt.get("success") is False:
             return ActionOutcome("failed", {"reason": "oa_provider_rejected"})
@@ -397,8 +424,8 @@ class OaRevertHandler(OaDecisionHandler):
         target_activity = action.target.get("target_activity_id")
         revert_action = action.payload.get("revert_action")
         remark = action.payload.get("remark")
-        if not all(isinstance(value, str) and value.strip() for value in (target_activity, revert_action, remark)):
-            return ActionOutcome("failed", {"reason": "oa_revert_parameters_missing"})
+        if field_error := static_action_field_error(action):
+            return ActionOutcome("failed", {"reason": field_error[0]})
         if not self._has_bound_attempt(candidate, action_key):
             return ActionOutcome("uncertain", {"reason": "oa_return_journal_unbound"})
         if candidate["action_attempt"]["status"] == "uncertain":
@@ -414,9 +441,20 @@ class OaRevertHandler(OaDecisionHandler):
             return ActionOutcome("failed", {"reason": "oa_task_target_invalid"})
         if state != "running":
             return ActionOutcome("uncertain", {"reason": "oa_current_task_unresolved"})
+        if revert_action != OA_REVERT_FOR_APPROVAL:
+            return ActionOutcome("business_state_changed", {"reason": "oa_return_to_previous_member_only"})
+        process_id, task_id = action.target["process_instance_id"], action.target["task_id"]
+        try:
+            activities = self.dws.read_oa_revert_activities(task_id)
+            native = self.dws.read_oa_approval_detail(process_id)
+        except DwsError:
+            return ActionOutcome("business_state_changed", {"reason": "oa_previous_return_route_unavailable"})
+        previous_activity = previous_approval_activity(activities, native, process_id, task_id)
+        if previous_activity != target_activity:
+            return ActionOutcome("business_state_changed", {"reason": "oa_return_to_previous_member_only"})
         receipt = self.dws.revert_oa_approval_task(
-            process_instance_id=action.target["process_instance_id"],
-            task_id=action.target["task_id"],
+            process_instance_id=process_id,
+            task_id=task_id,
             target_activity_id=target_activity,
             revert_action=revert_action,
             remark=remark,
@@ -686,8 +724,8 @@ class DocumentCreateHandler:
     def dispatch(self, action: ProposedAction, *, action_key: str, candidate: dict[str, object]) -> ActionOutcome:
         name = action.target.get("name")
         content = action.payload.get("content")
-        if set(action.target) != {"name"} or not isinstance(name, str) or not name.strip() or not isinstance(content, str) or not content.strip():
-            return ActionOutcome("failed", {"reason": "document_creation_parameters_invalid"})
+        if field_error := static_action_field_error(action):
+            return ActionOutcome("failed", {"reason": field_error[0]})
         response = self.dws.create_markdown_doc(name, content)
         node_id = _provider_identity(response, "nodeId")
         if node_id:
@@ -717,8 +755,8 @@ class DocumentCommentHandler:
     def dispatch(self, action: ProposedAction, *, action_key: str, candidate: dict[str, object]) -> ActionOutcome:
         node_id = action.target.get("node_id")
         content = action.payload.get("content")
-        if not isinstance(node_id, str) or not node_id.strip() or not isinstance(content, str) or not content.strip():
-            return ActionOutcome("failed", {"reason": "document_comment_parameters_invalid"})
+        if field_error := static_action_field_error(action):
+            return ActionOutcome("failed", {"reason": field_error[0]})
         response = self.dws.create_doc_comment(node_id, content)
         comment_key = _provider_identity(response, "commentKey")
         if comment_key:
@@ -742,8 +780,8 @@ class OaCommentHandler:
     def dispatch(self, action: ProposedAction, *, action_key: str, candidate: dict[str, object]) -> ActionOutcome:
         process_id = action.target.get("process_instance_id")
         content = action.payload.get("content")
-        if not isinstance(process_id, str) or not process_id.strip() or not isinstance(content, str) or not content.strip():
-            return ActionOutcome("failed", {"reason": "oa_comment_parameters_invalid"})
+        if field_error := static_action_field_error(action):
+            return ActionOutcome("failed", {"reason": field_error[0]})
         dispatch_started_at = datetime.now(timezone.utc).isoformat()
         response = self.dws.comment_oa_approval(process_id, content)
         comment_key = _provider_identity(response, "commentKey") or _provider_identity(response, "commentId")
@@ -867,12 +905,10 @@ class MessageEmotionHandler:
     def dispatch(self, action: ProposedAction, *, action_key: str, candidate: dict[str, object]) -> ActionOutcome:
         conversation_id = action.target.get("conversation_id")
         message_id = action.target.get("message_id")
-        if not isinstance(conversation_id, str) or not conversation_id.strip() or not isinstance(message_id, str) or not message_id.strip():
-            return ActionOutcome("failed", {"reason": "reaction_target_invalid"})
+        if field_error := static_action_field_error(action):
+            return ActionOutcome("failed", {"reason": field_error[0]})
         if action.operation == "add_message_emoji":
             emoji = action.payload.get("emoji")
-            if not isinstance(emoji, str) or not emoji.strip():
-                return ActionOutcome("failed", {"reason": "emoji_missing"})
             response = self.dws.add_message_emoji(conversation_id, message_id, emoji)
             if isinstance(response, dict) and response.get("success") is False:
                 return ActionOutcome("failed", {"provider_result": response})
@@ -880,8 +916,6 @@ class MessageEmotionHandler:
         elif action.operation == "add_message_text_emotion":
             fields = ("text", "emotion_id", "emotion_name", "background_id")
             values = {field: action.payload.get(field) for field in fields}
-            if not all(isinstance(value, str) and value.strip() for value in values.values()):
-                return ActionOutcome("failed", {"reason": "text_emotion_parameters_invalid"})
             response = self.dws.add_message_text_emotion(
                 conversation_id, message_id, **values,
             )

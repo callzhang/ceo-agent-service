@@ -26,6 +26,7 @@ from app.email_category_config import VerifiedEmailFolderBinding
 from app.email_provider_folders import FolderRole, ProviderFolder
 from app.email_unsubscribe import TRANSIENT_BROWSER_UNSUBSCRIBE_RETRIES
 from app.external_retry import MAX_AUTOMATIC_ATTEMPTS, is_transient_external_error
+from app.failure_recovery import RecoveryAction, source_read_recovery
 
 
 SCAN_INTERVAL_SECONDS = 60
@@ -2128,6 +2129,7 @@ def run_email_agent_task_loop(
                     failures += 1
                     last_error_type = type(exc).__name__[:MAX_HEALTH_TEXT_LENGTH]
                 continue
+            reading_source = False
             try:
                 if (
                     _is_direct_email_unsubscribe_task(task)
@@ -2137,7 +2139,9 @@ def run_email_agent_task_loop(
                     direct_result = direct_unsubscribe_runner(task.id)
                     finalize_direct_unsubscribe_task(task, direct_result)
                     continue
+                reading_source = True
                 context = load_task_context(task)
+                reading_source = False
                 from app.task_lifecycle import validate_audited_email_task
 
                 if not validate_audited_email_task(task, context):
@@ -2182,23 +2186,26 @@ def run_email_agent_task_loop(
                     exc_info=True,
                 )
                 try:
-                    if _is_transient_email_provider_error(exc) and (
-                        task.attempts < EMAIL_TASK_TRANSIENT_RETRY_ATTEMPTS
-                    ):
-                        # Mailbox/network hiccups (IMAP handshake timeouts,
-                        # connection resets) are retried with backoff, like a
-                        # deferred orchestration, not recorded as a terminal
-                        # task failure.
+                    transient = _is_transient_email_provider_error(exc)
+                    decision = source_read_recovery(
+                        attempts=task.attempts, max_attempts=EMAIL_TASK_TRANSIENT_RETRY_ATTEMPTS,
+                    ) if transient else None
+                    if decision is not None and decision.action is RecoveryAction.RETRY:
                         task_store.defer_reply_task(
                             task.id,
                             f"email_provider_transient:{last_error_type}",
                             expected_execution_generation=task.execution_generation,
                             available_at=_email_task_retry_available_at(task.attempts),
+                            refund_attempt=not reading_source,
                         )
                     else:
+                        code = (
+                            "email_provider_transient" if transient and reading_source
+                            else "email_consumer_runtime_error"
+                        )
                         task_store.fail_reply_task(
                             task.id,
-                            f"email_consumer_runtime_error:{last_error_type}",
+                            f"{code}:{last_error_type}",
                             expected_execution_generation=task.execution_generation,
                         )
                 except Exception:  # noqa: BLE001 - heartbeat still reports failure
@@ -2855,8 +2862,10 @@ def _run_next_direct_action(
     if action is None:
         return None
 
-    from app.email_provider_actions import ProviderActionResult
+    from app.email_classifier_contracts import EmailAction
+    from app.email_provider_actions import ProviderActionResult, unresolved_mail_state
 
+    interrupted = getattr(action, "outcome_readback_only", False)
     try:
         dws_move_context_reader = getattr(
             email_store, "verified_dws_move_context_for_action", None
@@ -2887,19 +2896,34 @@ def _run_next_direct_action(
             executor = executor_factory(action.account_id)
         if executor is None:
             raise LookupError("provider executor unavailable")
-        result = executor.execute(action)
+        if interrupted and action.action_type in {EmailAction.MOVE, EmailAction.TRASH}:
+            reconcile = getattr(executor, "reconcile_interrupted_move", None)
+            result = reconcile(action) if reconcile else ProviderActionResult(
+                status="failed", provider_operation="move_readback_unresolved",
+                provider_target=action.locator.stable_message_identity, provider_result_id="",
+                error="stale_processing_recovered", retryable=False,
+            )
+        elif interrupted:
+            reconcile = getattr(executor, "reconcile_interrupted_state", None)
+            result = reconcile(action) if reconcile else unresolved_mail_state(
+                action, "provider_state_readback_unsupported",
+            )
+        else:
+            result = executor.execute(action)
     except Exception as exc:  # noqa: BLE001 - every durable claim is terminalized
         # `provider_factory_failed:` prefix is matched by the retryable-status
         # SQL (email_store.py) and must stay first; the message after it is
         # for diagnosis only, not for that match.
-        result = ProviderActionResult(
-            status="failed",
-            provider_operation="provider_factory",
-            provider_target=action.locator.stable_message_identity,
-            provider_result_id="",
-            error=f"provider_factory_failed:{type(exc).__name__}: {exc}"[:300],
-            retryable=True,
-        )
+        error = f"provider_factory_failed:{type(exc).__name__}: {exc}"[:300]
+        if interrupted and action.action_type not in {EmailAction.MOVE, EmailAction.TRASH}:
+            result = unresolved_mail_state(action, error, retryable=True)
+        else:
+            result = ProviderActionResult(
+                status="failed",
+                provider_operation="move_readback_unresolved" if interrupted else "provider_factory",
+                provider_target=action.locator.stable_message_identity,
+                provider_result_id="", error=error, retryable=not interrupted,
+            )
     email_store.complete_direct_action_attempt(
         action,
         status=result.status,
@@ -4505,10 +4529,6 @@ def build_direct_email_unsubscribe_operation(settings: object) -> object:
     )
     from app.email_unsubscribe_page_judge import build_page_judge
 
-    configured_ego_space = os.environ.get("CEO_EMAIL_EGO_SPACE_ID", "").strip()
-    ego_space_id = int(configured_ego_space) if configured_ego_space else None
-    if ego_space_id is not None and ego_space_id <= 0:
-        raise ValueError("CEO_EMAIL_EGO_SPACE_ID must be a positive Ego Lite space ID")
     context = _build_email_unsubscribe_context(settings)
     email_store = context.email_store
     # An Agent reads each page and says what it means; the route order and
@@ -4576,7 +4596,9 @@ def build_direct_email_unsubscribe_operation(settings: object) -> object:
             before_open=before_open,
             persist_result=persist_result,
             start_execution=start_execution,
-            ego_space_id=ego_space_id,
+            # Ego Lite is the service browser: unsubscribe runs in the
+            # principal's open window, where their sign-ins live.
+            ego_window=True,
         )
 
     return DirectEmailUnsubscribeOperation(

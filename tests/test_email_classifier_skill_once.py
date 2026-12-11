@@ -5,7 +5,8 @@ from types import SimpleNamespace
 import pytest
 
 from app.agent_runtime_config import load_runtime_config
-from app.agent_runtime_router import _claude_turn_text, _friday_turn_text
+from app.claude_runtime_adapter import claude_input_contract
+from app.friday_runtime_adapter import friday_turn_text
 from app.codex_runtime_adapter import CodexRuntimeAdapter
 from app.email_classifier_agent import EmailClassifierRoutedBackend
 from tests.runtime_route_env import codex_api_env
@@ -83,5 +84,5 @@ def test_classifier_preserves_managed_skill_and_suppresses_only_native_copy(
     assert recorded["prompt"] == prompt
     assert recorded["conversation_id"] is None
     assert "approval_policy=never" not in command
-    assert _claude_turn_text(factory, prompt).count(prompt) == 1
-    assert _friday_turn_text(factory, prompt).count(prompt) == 1
+    assert claude_input_contract(prompt=prompt, developer_instructions=factory.developer_instructions).count(prompt) == 1
+    assert friday_turn_text(prompt=prompt, developer_instructions=factory.developer_instructions, output_schema_path=factory.output_schema_path).count(prompt) == 1

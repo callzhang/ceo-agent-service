@@ -539,3 +539,26 @@ def test_fresh_trigger_on_exhausted_permission_wait_proposes_audited_oa_return(t
     assert len(consumer.calls) == 2
     assert len(audit.calls) == 2
     assert len(handler.calls) == 1
+
+
+def test_principal_handoff_needs_the_original_message_not_a_ref_spelling(tmp_path):
+    store, task, context = task_and_context(tmp_path)
+    target = {'conversation_id': task.conversation_id, 'message_id': task.trigger_message_id}
+    handoff = consumer_wire_model('general').model_validate({
+        'action': 'handoff_principal', 'reason': 'Only the principal can decide.',
+        'summary': 'Handed to the principal.', 'target': target, 'payload': {},
+        # Task 422768: Claude cited the trigger as the bare id and as a
+        # channel-qualified ref; four retries failed on the spelling alone.
+        'evidence_refs': [task.trigger_message_id],
+        'risk': 'high', 'confidence': 1.0, 'rule_coverage': 1.0,
+        'information_completeness': 1.0,
+    }).to_result()
+    prepared = _prepare_reviewable_candidate(handoff, store=store, task=task,
+        context=context, proposal_revision=0, source_client=None)
+    assert prepared.purpose_output['target'] == target
+    other = handoff.model_copy(update={'purpose_output': {
+        **handoff.purpose_output, 'target': {**target, 'message_id': 'another-message'},
+    }})
+    with pytest.raises(ResultParseError, match='original DingTalk message'):
+        _prepare_reviewable_candidate(other, store=store, task=task,
+            context=context, proposal_revision=0, source_client=None)

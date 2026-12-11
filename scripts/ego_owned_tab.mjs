@@ -1,22 +1,17 @@
-// Allocate only the service tab. Unmanaged user tabs stay outside the SDK's
-// managed-page budget and are preserved when the claim is released.
-export async function openOwnedTab(spaceId, {listTaskSpaces, claimTaskSpace, taskSpace}) {
-  const entry = (await listTaskSpaces()).find(space => space.id === spaceId);
-  if (!entry || !["user", "agent"].includes(entry.ownership)) {
-    throw Error("The configured Ego Lite workspace is unavailable");
-  }
-  const claimed = entry.ownership === "user";
-  const task = claimed ? await claimTaskSpace(entry.id) : await taskSpace(entry.id);
+// Each service run works in a new Ego Lite space of its own. The space shares
+// the browser profile, so the principal's sign-ins apply, but it never touches
+// the principal's windows or tabs. Finishing the run closes the space; a tab
+// left for a person to sign in keeps only that space open.
+export async function openOwnedTab({taskSpace}) {
+  const task = await taskSpace(`CEO Agent ${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
   let page;
   async function close({pageClosed = false, keepPage = false} = {}) {
-    try {
-      if (page && !pageClosed && !keepPage) await page.close();
-    } finally {
-      if (claimed) await task.finish({keep: keepPage ? [page.label] : []});
-    }
+    await task.finish({keep: keepPage && !pageClosed && page ? [page.label] : []});
   }
   try {
-    page = await task.newPage();
+    page = (await task.pages())[0] || await task.newPage();
+    // A new space opens on the browser's new-tab page; start from a blank one.
+    if (await page.url() !== "about:blank") await page.goto("about:blank");
     return {page, close, otherTabs: async () => (await task.tabs()).filter(tab => tab.label !== page.label)};
   } catch (error) {
     await close();

@@ -23,7 +23,7 @@ from urllib.parse import quote
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.dingtalk_models import DingTalkMessage
 from app.agent_runtime_contracts import (
@@ -45,7 +45,7 @@ from app.email_canonical_storage import (
 )
 
 from app.configs_definitions import config_projection
-from app.configs_storage import insert_config, update_config, delete_config
+from app.configs_storage import insert_config, update_config
 from app.action_skill_config_storage import (
     insert_skill_receipt, load_receipt_projection, list_skill_load_receipts,
     latest_skill_load_receipt_for_pid, export_receipt_projection,
@@ -53,12 +53,35 @@ from app.action_skill_config_storage import (
 )
 from app.schedules_definitions import schedule_projection
 from app.schedules_storage import (
-    insert_schedule, update_schedule, delete_schedule,
     rename_schedule_runtime,
 )
 from app.current_schema_manifest import require_current_pair, schema_is_current, schema_objects
 from app.current_publication_sources import current_email_actions_available
+from app.agent_run_store import (
+    AgentRole as AgentRole,
+    AgentRun as AgentRun,
+    AgentRunClaim as AgentRunClaim,
+    AgentRunLeaseLostError as AgentRunLeaseLostError,
+    AgentRunStoreMixin,
+    AgentRuntimeAttempt as AgentRuntimeAttempt,
+    RuntimeAttemptSessionMode as RuntimeAttemptSessionMode,
+)
 from app.logical_run_store import LogicalRunStoreMixin
+from app.service_state_store import (
+    ERROR_RESOLVE_PARAM_SET_SQL,
+    ERROR_SQL as ERROR_SQL,
+    ReplyError as ReplyError,
+    SERVICE_HEALTH_STATE_PREFIX as SERVICE_HEALTH_STATE_PREFIX,
+    SERVICE_HEALTH_STATES as SERVICE_HEALTH_STATES,
+    ServiceStateStoreMixin,
+)
+from app.outbound_message_store import OutboundMessageStoreMixin
+from app.work_summary_store import (
+    WORK_SUMMARY_INPUT_SQL as WORK_SUMMARY_INPUT_SQL,
+    WorkSummaryStoreMixin,
+)
+from app.meeting_store import MeetingStoreMixin
+from app.scheduled_task_store import ScheduledTaskStoreMixin
 
 from app import task_lifecycle_storage as task_claims
 from app.task8_storage import register_task8_functions
@@ -69,17 +92,12 @@ from app.action_feedback_storage import (insert_feedback_action,
 
 
 from app.agent_cron.models import (
-    ScheduledTask,
+    ScheduledTask as ScheduledTask,
+    ScheduledTaskSkillRef as ScheduledTaskSkillRef,
+    ScheduledTaskVersionConflictError as ScheduledTaskVersionConflictError,
     ScheduledTaskRun,
-    ScheduledTaskSkillRef,
     ScheduledTaskSnapshot,
-    ScheduledTaskVersionConflictError,
-    canonical_capabilities_json,
-    canonical_json_object,
-    decode_capabilities_json,
-    decode_json_object,
     ensure_utc_datetime,
-    parse_utc_datetime,
 )
 from app.business_identity import oa_identifiers_from_url, reply_business_object_key
 from app.state_definitions import state_projection
@@ -154,16 +172,13 @@ from app.managed_skills import (
     validate_managed_skill_name,
 )
 from app.meeting_alignment_models import (
-    MeetingAlignmentDecision,
-    MeetingAlignmentJob,
-    MeetingAlignmentQueueStatus,
-    MeetingAlignmentRun,
+    MeetingAlignmentDecision as MeetingAlignmentDecision,
+    MeetingAlignmentJob as MeetingAlignmentJob,
+    MeetingAlignmentQueueStatus as MeetingAlignmentQueueStatus,
+    MeetingAlignmentRun as MeetingAlignmentRun,
 )
 from app.outbound_postfix import (
-    PreparedOutboundMessage,
-    compose_outbound_postfix,
-    normalize_outbound_postfix_inputs,
-    outbound_body_echo_key,
+    PreparedOutboundMessage as PreparedOutboundMessage,
 )
 from app.task_models import (
     FollowUpDraft,
@@ -171,7 +186,7 @@ from app.task_models import (
     TodoEvidenceCandidate,
     TodoEvidenceCandidateStatus,
     WorkProject,
-    WorkSummaryInput,
+    WorkSummaryInput as WorkSummaryInput,
     WorkTodo,
     WorkTodoDingTalkLink,
     WorkUpdate,
@@ -213,10 +228,6 @@ from app.task_semantic_models import (
     FormalTaskBasis,
     ProjectContext,
 )
-from app.work_summary_payload import (
-    decode_work_summary_payload,
-    encode_work_summary_payload,
-)
 from app.business_source_reader import (
     BusinessTaskSignalFact, RequestSourceReader, SourceVersionBinding,
 )
@@ -227,7 +238,8 @@ from app.wechat.standard_review import DELIVERY_RECONCILIATION_REQUIRED
 
 
 from app.action_storage import (
-    OUTBOUND_POSTFIX_SQL, OUTBOUND_POSTFIX_RECEIPT_SQL,
+    OUTBOUND_POSTFIX_SQL as OUTBOUND_POSTFIX_SQL,
+    OUTBOUND_POSTFIX_RECEIPT_SQL as OUTBOUND_POSTFIX_RECEIPT_SQL,
     insert_action,
     update_action,
     delete_action,
@@ -243,16 +255,12 @@ from app.action_storage import (
     task_delivery_projection,
     insert_task_delivery_action,
     task_delivery_set_parts,
-    upsert_meeting_alignment_delivery_claim,
     insert_error_action,
-    error_set_parts,
 )
-from app.action_error_definitions import error_projection
 
 from app.shared_action_definitions import email_projection as email_action_projection
 
 WECHAT_DELIVERY_SQL = task_delivery_projection("wechat_deliveries")
-ERROR_SQL = error_projection()
 FEEDBACK_EVENT_SQL = feedback_projection("feedback_events")
 FEEDBACK_TRANSITION_SQL = feedback_projection("feedback_processing_transitions")
 
@@ -289,10 +297,6 @@ def _native_feedback_batch_projection() -> str:
     """Read Feedback batch facts from their native domain owner."""
     return "select * from feedback_processing_batches"
 FEEDBACK_DECISION_ITEM_SQL = feedback_projection("feedback_iteration_decision_items")
-ERROR_RESOLVE_PARAM_SET_SQL = error_set_parts(
-    update_sql={"resolved_at": "current_timestamp", "resolution": "?"})[0]
-ERROR_REDACT_SET_SQL = error_set_parts(
-    update_sql={"detail": "?", "resolved_at": "current_timestamp", "resolution": "?"})[0]
 
 FAST_PATH_UNREAD_BACKOFF_TASK_ERROR = "waiting_fast_path_unread_backoff"
 SQLITE_BUSY_TIMEOUT_SECONDS = 30
@@ -315,7 +319,6 @@ CODEX_SESSION_LOCK_RETRY_DELAY_SECONDS = 0.25
 SCHEMA_CHECK_LOCK_RETRY_ATTEMPTS = MAX_AUTOMATIC_ATTEMPTS
 SCHEMA_CHECK_LOCK_RETRY_DELAY_SECONDS = 0.25
 CODEX_CAPACITY_PAUSE_STATE_KEY = "codex_capacity_pause"
-SERVICE_HEALTH_STATE_PREFIX = "service_health:"
 TERMINAL_OA_SOURCE_SKIP_SQL = """
     reply_attempts.send_status in ('uncertain','failed')
     and reply_attempts.send_error='external_action_uncertain'
@@ -380,33 +383,7 @@ SUPERSEDED_HUMAN_ATTEMPT_SUCCESSOR_STATUSES = frozenset(
         "skipped",
     }
 )
-_SCHEDULED_TASK_RUN_ID_JSON_PATHS = (
-    "$.scheduled_consumer.scheduled_task_run_id",
-    "$.raw_payload.scheduled_consumer.scheduled_task_run_id",
-    "$.context.trigger_raw_payload.scheduled_task_run_id",
-)
-# Trigger producers emit exactly one of these shapes. Fixed precedence keeps a
-# malformed mixed-shape payload from linking one input to multiple Trigger runs.
-_SCHEDULED_TASK_RUN_ID_FROM_INPUT_SQL = (
-    "case when inputs.input_compacted=1 then "
-    "case when json_type(inputs.input_provenance_json, '$.source.scheduled_task_run_id')='integer' "
-    "then json_extract(inputs.input_provenance_json, '$.source.scheduled_task_run_id') end "
-    "when json_valid(inputs.trigger_message_json) then coalesce("
-    + ", ".join(
-        "case when json_type(inputs.trigger_message_json, "
-        f"'{path}')='integer' then json_extract(inputs.trigger_message_json, "
-        f"'{path}') end"
-        for path in _SCHEDULED_TASK_RUN_ID_JSON_PATHS
-    )
-    + ") end"
-)
-SERVICE_HEALTH_STATES = frozenset({"healthy", "degraded"})
 REPLY_ATTEMPT_CLOSED_AFTER_REVIEW = "closed_after_review"
-WORK_SUMMARY_INPUT_SQL = """select t.id, w.source_type, w.source_ref, w.payload_json,
-    w.source_created_at, w.body_sha256, w.body_bytes, w.body_compacted,
-    t.status, t.attempts, t.error, t.available_at, t.created_at, t.updated_at
-    from tasks t join work_summary_inputs w on w.task_id=t.id
-    where t.kind='work_summary'"""
 # Native runtime projection for callers that need the current Reply facts.
 # The current business-object key and message identity belong to TaskInput.
 NATIVE_REPLY_TASK_CURRENT_SQL = """select tasks.id,tasks.status,tasks.available_at,
@@ -593,29 +570,8 @@ RUNTIME_OPERATION_WORKLOAD_KINDS = frozenset(
 
 
 
-def _meeting_alignment_job_span(
-    job: "MeetingAlignmentJob",
-) -> tuple[datetime | None, datetime | None]:
-    """A stored job's own start and end, read back from the source it was built from."""
-    end = _parse_optional_datetime(job.ended_at)
-    start = None
-    try:
-        source = json.loads(job.source_json or "{}")
-    except (TypeError, ValueError):
-        source = {}
-    discovery = source.get("discovery")
-    if isinstance(discovery, dict):
-        start = _parse_optional_datetime(discovery.get("started_at"))
-    return start, end
 
 
-def _parse_optional_datetime(value: object) -> datetime | None:
-    if not isinstance(value, str) or not value.strip():
-        return None
-    try:
-        return datetime.fromisoformat(value)
-    except ValueError:
-        return None
 
 
 _INITIALIZED_STORE_PATHS: set[Path] = set()
@@ -755,15 +711,6 @@ class ReplyAttempt(BaseModel):
 
 
 
-class ReplyError(BaseModel):
-    id: int
-    conversation_id: str | None = None
-    message_id: str | None = None
-    kind: str
-    detail: str
-    created_at: str
-    resolved_at: str = ""
-    resolution: str = ""
 
 
 class OperationLog(BaseModel):
@@ -988,16 +935,6 @@ class EmailReplyTaskAuthorizationConflict(RuntimeError):
     """The requested email plan is not the current persisted authorization."""
 
 
-class AgentRole(StrEnum):
-    CONSUMER = "consumer"
-    AUDIT = "audit"
-
-
-class RuntimeAttemptSessionMode(StrEnum):
-    FRESH = "fresh"
-    RESUME = "resume"
-
-
 class AgentRuntimeAttemptStartConflictError(RuntimeError):
     """Raised when another executor already started a persisted attempt."""
 
@@ -1010,66 +947,6 @@ class RuntimeRoutePausedError(RuntimeError):
     """Raised when a route pause races with generalized attempt selection."""
 
 
-class AgentRun(BaseModel):
-    id: int
-    reply_task_id: int
-    execution_generation: str
-    role: AgentRole
-    proposal_revision: int
-    turn_attempt: int
-    parent_agent_run_id: int | None
-    operation_id: str
-    status: str
-    codex_session_id: str = ""
-    transcript_start_line: int = 0
-    transcript_end_line: int = 0
-    final_result_json: str = ""
-    adopted_result_json: str = ""
-    structured_error_json: str = ""
-    tool_events: list[dict[str, object]] = Field(default_factory=list)
-    lease_owner: str = ""
-    lease_expires_at: str = ""
-    started_at: str = ""
-    completed_at: str = ""
-    created_at: str
-    updated_at: str
-
-
-class AgentRuntimeAttempt(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    id: int
-    parent_id: int | None = None
-    workload_kind: str
-    workload_key: str
-    attempt_number: int
-    route_name: str
-    runtime_kind: str
-    credential_mode: str
-    model: str
-    session_mode: RuntimeAttemptSessionMode = RuntimeAttemptSessionMode.FRESH
-    source_session_id: str = ""
-    attempt_purpose: str = "normal"
-    validation_retry_policy_id: str = ""
-    validation_result_schema_id: str = ""
-    session_id: str = ""
-    status: str
-    failure_class: str = ""
-    failure_code: str = ""
-    failover_permitted: bool = False
-    transcript_reference: str = ""
-    transcript_start: int = 0
-    transcript_end: int = 0
-    first_effect_started_at: str = ""
-    lease_owner: str = ""
-    lease_expires_at: str = ""
-    result_schema_id: str = ""
-    started_at: str
-    finished_at: str = ""
-    created_at: str
-    updated_at: str
-
-
 class RuntimeRoutePause(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -1080,12 +957,6 @@ class RuntimeRoutePause(BaseModel):
     updated_at: str
 
 
-
-
-@dataclass(frozen=True)
-class AgentRunClaim:
-    run: AgentRun
-    claimed: bool
 
 
 @dataclass(frozen=True)
@@ -1107,10 +978,6 @@ class ScheduledTaskRunCreateResult:
     run: ScheduledTaskRun | None = None
 
 
-
-
-class AgentRunLeaseLostError(RuntimeError):
-    pass
 
 
 class _AgentRunTerminalSnapshotRequired(RuntimeError):
@@ -1360,7 +1227,10 @@ def _is_sqlite_missing_schema_error(exc: sqlite3.Error) -> bool:
     )
 
 
-class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
+class AutoReplyStore(
+    LogicalRunStoreMixin, ReviewedCandidateStoreMixin, MeetingStoreMixin, ScheduledTaskStoreMixin,
+    WorkSummaryStoreMixin, OutboundMessageStoreMixin, ServiceStateStoreMixin, AgentRunStoreMixin,
+):
     def __init__(
         self,
         path: Path,
@@ -1808,180 +1678,12 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                          {"value": state_json_field("value"), "updated_at": "json_quote(current_timestamp)"})
 
 
-    def prepare_meeting_alignment_message(
-        self, *, delivery_key: str, body: str, original_text: str,
-        target_kind: str, target_id: str, feedback_base_url: str | None = None,
-    ) -> PreparedOutboundMessage:
-        """Atomically bind one meeting preparation to its immutable recipient."""
-        _, key = normalize_outbound_postfix_inputs(
-            channel="dingtalk", delivery_key=delivery_key, body=body
-        )
-        if target_kind not in {"group", "user", "open_user"} or not target_id.strip():
-            raise ValueError("meeting delivery target is invalid")
-        state_key = f"meeting_delivery_target:v1:dingtalk:{key}"
-        target_json = json.dumps(
-            {"kind": target_kind, "id": target_id.strip()}, sort_keys=True
-        )
-        with self._immediate_write_transaction() as db:
-            target = db.execute(f"select value from ({state_projection('service_state')}) where key=?", (state_key,)).fetchone()
-            prepared = db.execute(
-                f"select 1 from ({OUTBOUND_POSTFIX_SQL}) where channel='dingtalk' and delivery_key=?", (key,)
-            ).fetchone()
-            if target is not None:
-                if str(target["value"]) != target_json or prepared is None:
-                    raise ValueError("meeting prepared target binding conflicts")
-            elif prepared is not None:
-                # Legacy receipts do not establish their recipient by body equality.
-                raise ValueError("meeting prepared target is unverified")
-            message = self._prepare_outbound_postfix_in_transaction(
-                db, channel="dingtalk", delivery_key=key, body=body,
-                original_text=original_text, feedback_base_url=feedback_base_url,
-            )
-            if target is None:
-                insert_state(db, 'service_state', {'key': state_key, 'value': target_json})
-            return message
 
-    def resolve_meeting_alignment_delivery_key(
-        self, delivery_key: str, *, target_kind: str, target_id: str,
-    ) -> str:
-        """Reuse a legacy key only for its exact bound recipient; scope new keys."""
-        legacy_key = delivery_key.strip()
-        if not legacy_key:
-            raise ValueError("meeting delivery key is required")
-        if target_kind not in {"group", "user", "open_user"} or not target_id.strip():
-            raise ValueError("meeting delivery target is invalid")
-        target_json = json.dumps(
-            {"kind": target_kind, "id": target_id.strip()}, sort_keys=True
-        )
-        state_key = f"meeting_delivery_target:v1:dingtalk:{legacy_key}"
-        bound = self.get_service_state(state_key)
-        prepared = self.get_outbound_postfix("dingtalk", legacy_key)
-        receipt = self.get_outbound_postfix_receipt("dingtalk", legacy_key)
-        if bound == target_json and prepared is not None:
-            return legacy_key
-        if bound is not None and prepared is None:
-            raise ValueError("meeting prepared target binding conflicts")
-        if bound is None and (prepared is not None or receipt is not None):
-            raise ValueError("meeting prepared target is unverified")
-        target_digest = hashlib.sha256(target_json.encode("utf-8")).hexdigest()
-        return f"{legacy_key}:target:{target_digest}"
 
-    def verify_meeting_alignment_target(self, delivery_key: str, *, target_kind: str, target_id: str) -> None:
-        expected = json.dumps({"kind": target_kind, "id": target_id.strip()}, sort_keys=True)
-        bound = self.get_service_state(f"meeting_delivery_target:v1:dingtalk:{delivery_key.strip()}")
-        if bound != expected:
-            raise ValueError("meeting prepared target binding conflicts")
 
-    def prepare_outbound_postfix(
-        self,
-        channel: str,
-        delivery_key: str,
-        body: str,
-        original_text: str,
-        *,
-        feedback_base_url: str | None = None,
-    ) -> PreparedOutboundMessage:
-        """Persist and return the immutable final form for one provider delivery."""
-        with self._immediate_write_transaction() as db:
-            return self._prepare_outbound_postfix_in_transaction(
-                db,
-                channel=channel,
-                delivery_key=delivery_key,
-                body=body,
-                original_text=original_text,
-                feedback_base_url=feedback_base_url,
-            )
 
-    @staticmethod
-    def _prepare_outbound_postfix_in_transaction(
-        db: sqlite3.Connection,
-        *,
-        channel: str,
-        delivery_key: str,
-        body: str,
-        original_text: str,
-        feedback_base_url: str | None = None,
-    ) -> PreparedOutboundMessage:
-        """Prepare one immutable body inside the caller's existing transaction."""
-        normalized_channel, normalized_delivery_key = normalize_outbound_postfix_inputs(
-            channel=channel,
-            delivery_key=delivery_key,
-            body=body,
-        )
-        row = db.execute(
-            f'select channel, delivery_key, final_body, feedback_token, postfix_version\n               from ({OUTBOUND_POSTFIX_SQL})\n               where channel=? and delivery_key=?',
-            (normalized_channel, normalized_delivery_key),
-        ).fetchone()
-        if row is not None:
-            return PreparedOutboundMessage(
-                channel=str(row["channel"]),
-                delivery_key=str(row["delivery_key"]),
-                final_body=str(row["final_body"]),
-                feedback_token=str(row["feedback_token"]),
-                postfix_version=str(row["postfix_version"]),
-            )
-        prepared = compose_outbound_postfix(
-            channel=normalized_channel,
-            delivery_key=normalized_delivery_key,
-            body=body,
-            original_text=original_text,
-            feedback_base_url=(
-                feedback_spike_vercel_base_url()
-                if feedback_base_url is None
-                else feedback_base_url
-            ),
-        )
-        shared_action_lifecycle.prepare_outbound_action(
-            db, channel=prepared.channel, delivery_key=prepared.delivery_key,
-            final_body=prepared.final_body, feedback_token=prepared.feedback_token,
-            postfix_version=prepared.postfix_version,
-        )
-        return prepared
 
-    def get_outbound_postfix(
-        self,
-        channel: str,
-        delivery_key: str,
-    ) -> PreparedOutboundMessage | None:
-        """Return an already-prepared outbound message without creating one."""
-        normalized_channel = channel.strip()
-        normalized_delivery_key = delivery_key.strip()
-        if normalized_channel not in {"dingtalk", "wechat"}:
-            raise ValueError("unsupported outbound channel")
-        if not normalized_delivery_key:
-            raise ValueError("delivery key is required")
-        with self._connect() as db:
-            row = db.execute(
-                f'select channel, delivery_key, final_body, feedback_token, postfix_version\n                   from ({OUTBOUND_POSTFIX_SQL})\n                   where channel=? and delivery_key=?',
-                (normalized_channel, normalized_delivery_key),
-            ).fetchone()
-        if row is None:
-            return None
-        return PreparedOutboundMessage(
-            channel=str(row["channel"]),
-            delivery_key=str(row["delivery_key"]),
-            final_body=str(row["final_body"]),
-            feedback_token=str(row["feedback_token"]),
-            postfix_version=str(row["postfix_version"]),
-        )
 
-    def recorded_outbound_body_keys(self, channel: str, since: str) -> set[str]:
-        """Echo keys for every message this service sent on a channel since `since`.
-
-        DWS sends as the signed-in user, so a message the service delivered into
-        the user's own robot chat carries the user's identity and cannot be told
-        apart from something the user typed. This record of what we sent is the
-        only thing that separates the two.
-        """
-        normalized_channel = channel.strip()
-        if normalized_channel not in {"dingtalk", "wechat"}:
-            raise ValueError("unsupported outbound channel")
-        with self._connect() as db:
-            rows = db.execute(
-                f'select final_body from ({OUTBOUND_POSTFIX_SQL})\n                   where channel=? and created_at>=?',
-                (normalized_channel, since),
-            ).fetchall()
-        return {outbound_body_echo_key(str(row["final_body"])) for row in rows}
 
     def claim_native_reply_dispatch(self, channel: str, delivery_key: str, *, operation: str) -> bool:
         """Commit the possible-effect boundary before calling the provider."""
@@ -1991,50 +1693,10 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             )
             return cursor.rowcount == 1
 
-    def get_outbound_postfix_receipt(
-        self,
-        channel: str,
-        delivery_key: str,
-    ) -> object | None:
-        """Return the durable provider receipt for one prepared delivery."""
-        normalized_channel, normalized_delivery_key = normalize_outbound_postfix_inputs(
-            channel=channel,
-            delivery_key=delivery_key,
-            body="receipt",
-        )
-        with self._connect() as db:
-            row = db.execute(
-                f'select provider_result_json from ({OUTBOUND_POSTFIX_RECEIPT_SQL})\n                   where channel=? and delivery_key=?',
-                (normalized_channel, normalized_delivery_key),
-            ).fetchone()
-        return None if row is None else json.loads(str(row["provider_result_json"]))
 
-    def record_outbound_postfix_receipt(
-        self,
-        channel: str,
-        delivery_key: str,
-        provider_result: object,
-        *,
-        operation: str,
-    ) -> object:
-        """Persist a provider result once so native replies are not replayed."""
-        normalized_channel, normalized_delivery_key = normalize_outbound_postfix_inputs(
-            channel=channel,
-            delivery_key=delivery_key,
-            body="receipt",
-        )
-        serialized = json.dumps(provider_result, ensure_ascii=False, default=str)
-        with self._immediate_write_transaction() as db:
-            shared_action_lifecycle.record_outbound_action_receipt(
-                db, channel=normalized_channel, delivery_key=normalized_delivery_key,
-                provider_result_json=serialized, operation=operation,
-            )
-            row = db.execute(
-                f'select provider_result_json from ({OUTBOUND_POSTFIX_RECEIPT_SQL})\n                   where channel=? and delivery_key=?',
-                (normalized_channel, normalized_delivery_key),
-            ).fetchone()
-        assert row is not None
-        return json.loads(str(row["provider_result_json"]))
+
+
+
 
     @staticmethod
     def _managed_skill_from_row(row: sqlite3.Row) -> ManagedSkill:
@@ -2245,416 +1907,20 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             ).fetchall()
         return tuple(self._managed_skill_revision_from_row(row) for row in rows)
 
-    @staticmethod
-    def _scheduled_task_time_text(value: datetime, *, field: str) -> str:
-        return ensure_utc_datetime(value, field=field).isoformat(timespec="seconds")
 
-    @staticmethod
-    def _require_scheduled_task_text(value: object, *, field: str) -> str:
-        if not isinstance(value, str) or not value.strip():
-            raise ValueError(f"{field} must be nonempty")
-        return value.strip()
 
-    @staticmethod
-    def _scheduled_task_result_summary(value: object) -> str:
-        if not isinstance(value, str):
-            raise ValueError("scheduled task run result summary must be text")
-        return value.strip()
 
-    @staticmethod
-    def _require_scheduled_task_version(value: object) -> int:
-        if type(value) is not int or value <= 0:
-            raise ValueError(
-                "expected scheduled task version must be a positive integer"
-            )
-        return value
 
-    @staticmethod
-    def _normalize_scheduled_task_skill_refs(
-        skill_refs: Sequence[ScheduledTaskSkillRef],
-    ) -> tuple[ScheduledTaskSkillRef, ...]:
-        if not isinstance(skill_refs, Sequence) or isinstance(skill_refs, (str, bytes)):
-            raise ValueError("scheduled task Skill refs must be a sequence")
-        refs = tuple(skill_refs)
-        if any(not isinstance(ref, ScheduledTaskSkillRef) for ref in refs):
-            raise ValueError("scheduled task Skill refs contain an invalid item")
-        positions = tuple(ref.position for ref in refs)
-        if positions != tuple(range(len(refs))):
-            raise ValueError("scheduled task Skill ref positions must be contiguous")
-        return refs
 
-    @classmethod
-    def _validate_scheduled_task_skill_refs(
-        cls,
-        db: sqlite3.Connection,
-        skill_refs: Sequence[ScheduledTaskSkillRef],
-        *,
-        scheduled_task_id: int = 0,
-    ) -> tuple[ScheduledTaskSkillRef, ...]:
-        refs = cls._normalize_scheduled_task_skill_refs(skill_refs)
-        for ref in refs:
-            if ref.scheduled_task_id not in (0, scheduled_task_id):
-                raise ValueError("scheduled task Skill ref belongs to another task")
-            skill_name = cls._require_scheduled_task_text(
-                ref.skill_name,
-                field="scheduled task Skill ref name",
-            )
-            if ref.skill_source == "managed":
-                if ref.managed_skill_id is None or ref.managed_revision_id is None:
-                    raise ValueError("managed Skill ref requires an exact revision")
-                row = db.execute(
-                    f"""
-                    select skill.name
-                      from ({config_projection('managed_skills')}) skill
-                      join ({config_projection('managed_skill_revisions')}) revision
-                        on revision.skill_id=skill.id
-                     where skill.id=? and revision.id=?
-                    """,
-                    (ref.managed_skill_id, ref.managed_revision_id),
-                ).fetchone()
-                if row is None:
-                    skill = db.execute(
-                        f"select 1 from ({config_projection('managed_skills')}) where id=?",
-                        (ref.managed_skill_id,),
-                    ).fetchone()
-                    if skill is None:
-                        raise ValueError("managed Skill does not exist")
-                    raise ValueError("managed Skill revision does not belong to Skill")
-                if str(row["name"]) != skill_name:
-                    raise ValueError("managed Skill ref name does not match Skill")
-            elif ref.skill_source == "operation":
-                if (
-                    ref.managed_skill_id is not None
-                    or ref.managed_revision_id is not None
-                ):
-                    raise ValueError(
-                        "operation Skill ref must not include managed identifiers"
-                    )
-            else:
-                raise ValueError("scheduled task Skill ref source is invalid")
-        return refs
 
-    @staticmethod
-    def _scheduled_task_skill_refs_in_connection(
-        db: sqlite3.Connection,
-        scheduled_task_id: int,
-    ) -> tuple[ScheduledTaskSkillRef, ...]:
-        rows = db.execute(
-            f"""
-            select scheduled_task_id, skill_source, skill_name,
-                   managed_skill_id, managed_revision_id, position
-              from ({config_projection('scheduled_task_skill_refs')})
-             where scheduled_task_id=?
-             order by position
-            """,
-            (scheduled_task_id,),
-        ).fetchall()
-        return tuple(
-            ScheduledTaskSkillRef(
-                scheduled_task_id=int(row["scheduled_task_id"]),
-                skill_source=str(row["skill_source"]),
-                skill_name=str(row["skill_name"]),
-                managed_skill_id=(
-                    int(row["managed_skill_id"])
-                    if row["managed_skill_id"] is not None
-                    else None
-                ),
-                managed_revision_id=(
-                    int(row["managed_revision_id"])
-                    if row["managed_revision_id"] is not None
-                    else None
-                ),
-                position=int(row["position"]),
-            )
-            for row in rows
-        )
 
-    @classmethod
-    def _scheduled_task_from_row(
-        cls,
-        db: sqlite3.Connection,
-        row: sqlite3.Row,
-    ) -> ScheduledTask:
-        deleted_at = row["deleted_at"]
-        task_id = int(row["id"])
-        runtime_options_json = canonical_json_object(
-            decode_json_object(
-                str(row["runtime_options_json"]),
-                field="scheduled task runtime options",
-            ),
-            field="scheduled task runtime options",
-        )
-        required_runtime_capabilities_json = canonical_capabilities_json(
-            decode_capabilities_json(
-                str(row["required_runtime_capabilities_json"]),
-                field="scheduled task required runtime capabilities",
-            ),
-            field="scheduled task required runtime capabilities",
-        )
-        return ScheduledTask(
-            id=task_id,
-            migration_key=(
-                str(row["migration_key"])
-                if row["migration_key"] is not None
-                else None
-            ),
-            name=str(row["name"]),
-            description=str(row["description"] or row["name"]),
-            prompt=str(row["prompt"]),
-            command=str(row["command"]),
-            cron_expression=str(row["cron_expression"]),
-            timezone_name=str(row["timezone"]),
-            runtime_id=str(row["runtime_id"]),
-            runtime_options_json=runtime_options_json,
-            required_runtime_capabilities_json=(
-                required_runtime_capabilities_json
-            ),
-            working_directory=str(row["working_directory"]),
-            enabled=bool(row["enabled"]),
-            notify_on_completion=bool(row["notify_on_completion"]),
-            version=int(row["version"]),
-            skill_refs=cls._scheduled_task_skill_refs_in_connection(db, task_id),
-            created_at=parse_utc_datetime(
-                row["created_at"], field="scheduled task created_at"
-            ),
-            updated_at=parse_utc_datetime(
-                row["updated_at"], field="scheduled task updated_at"
-            ),
-            deleted_at=(
-                parse_utc_datetime(deleted_at, field="scheduled task deleted_at")
-                if deleted_at is not None
-                else None
-            ),
-        )
 
-    @staticmethod
-    def _scheduled_task_columns() -> str:
-        return (
-            "id, migration_key, name, description, prompt, command, cron_expression, timezone, "
-            "runtime_id, runtime_options_json, working_directory, enabled, notify_on_completion, "
-            "required_runtime_capabilities_json, "
-            "version, created_at, updated_at, deleted_at"
-        )
 
-    @staticmethod
-    def _validate_scheduled_task_execution(
-        *,
-        command: str,
-        prompt: str,
-        runtime_id: str,
-        runtime_options_json: str,
-        required_runtime_capabilities_json: str,
-        working_directory: str,
-        skill_refs: Sequence[ScheduledTaskSkillRef],
-    ) -> None:
-        """Keep trigger execution separate from its downstream Agent instructions."""
-        if command:
-            runtime_fields = (
-                runtime_id,
-                working_directory,
-                runtime_options_json != "{}",
-                required_runtime_capabilities_json != "[]",
-            )
-            if any(runtime_fields):
-                raise ValueError(
-                    "service command scheduled task must not carry runtime "
-                    "or working directory settings"
-                )
-            if bool(prompt) != bool(skill_refs):
-                raise ValueError(
-                    "service command scheduled task must carry its consumer "
-                    "prompt and Skill refs together"
-                )
-            if skill_refs:
-                from app.agent_cron.commands import consumer_skill_names_from_prompt
 
-                if consumer_skill_names_from_prompt(prompt) != tuple(
-                    ref.skill_name for ref in skill_refs
-                ):
-                    raise ValueError(
-                        "service command scheduled task Skill refs must exactly "
-                        "match $skill references in prompt"
-                    )
-            return
-        if not prompt:
-            raise ValueError("scheduled task prompt must be nonempty")
-        if not runtime_id:
-            raise ValueError("scheduled task runtime must be nonempty")
 
-    @classmethod
-    def _replace_scheduled_task_skill_refs(
-        cls,
-        db: sqlite3.Connection,
-        scheduled_task_id: int,
-        skill_refs: Sequence[ScheduledTaskSkillRef],
-    ) -> None:
-        refs = cls._validate_scheduled_task_skill_refs(
-            db,
-            skill_refs,
-            scheduled_task_id=scheduled_task_id,
-        )
-        for row in db.execute(
-            f"select rowid from ({config_projection('scheduled_task_skill_refs', include_rowid=True)}) "
-            "where scheduled_task_id=?", (scheduled_task_id,)
-        ).fetchall():
-            delete_config(db, "scheduled_task_skill_refs", row["rowid"])
-        for ref in refs:
-            insert_config(db, "scheduled_task_skill_refs", {
-                "scheduled_task_id": scheduled_task_id,
-                "skill_source": ref.skill_source,
-                "skill_name": ref.skill_name.strip(),
-                "managed_skill_id": ref.managed_skill_id,
-                "managed_revision_id": ref.managed_revision_id,
-                "position": ref.position,
-            })
 
-    def create_scheduled_task(
-        self,
-        *,
-        name: str,
-        description: str = "",
-        prompt: str = "",
-        command: str = "",
-        cron_expression: str,
-        timezone_name: str,
-        runtime_id: str = "",
-        runtime_options: Mapping[str, object] = MappingProxyType({}),
-        required_runtime_capabilities: Sequence[str] = (),
-        working_directory: str = "",
-        skill_refs: Sequence[ScheduledTaskSkillRef] = (),
-        enabled: bool = True,
-        migration_key: str | None = None,
-        now: datetime | None = None,
-    ) -> ScheduledTask:
-        name = self._require_scheduled_task_text(name, field="scheduled task name")
-        cron_expression = self._require_scheduled_task_text(
-            cron_expression, field="scheduled task Cron expression"
-        )
-        timezone_name = self._require_scheduled_task_text(
-            timezone_name, field="scheduled task timezone"
-        )
-        for field_name, value in (
-            ("description", description),
-            ("prompt", prompt),
-            ("command", command),
-            ("runtime", runtime_id),
-            ("working directory", working_directory),
-        ):
-            if not isinstance(value, str):
-                raise ValueError(f"scheduled task {field_name} must be text")
-        description = description.strip() or name
-        prompt, command, runtime_id = prompt.strip(), command.strip(), runtime_id.strip()
-        if not isinstance(enabled, bool):
-            raise ValueError("scheduled task enabled must be a boolean")
-        if migration_key is not None:
-            migration_key = self._require_scheduled_task_text(
-                migration_key, field="scheduled task migration key"
-            )
-        runtime_options_json = canonical_json_object(
-            runtime_options,
-            field="scheduled task runtime options",
-        )
-        required_runtime_capabilities_json = canonical_capabilities_json(
-            required_runtime_capabilities,
-            field="scheduled task required runtime capabilities",
-        )
-        self._validate_scheduled_task_execution(
-            command=command,
-            prompt=prompt,
-            runtime_id=runtime_id,
-            runtime_options_json=runtime_options_json,
-            required_runtime_capabilities_json=required_runtime_capabilities_json,
-            working_directory=working_directory,
-            skill_refs=skill_refs,
-        )
-        now_value = ensure_utc_datetime(
-            now or datetime.now(timezone.utc),
-            field="scheduled task now",
-        )
-        now_text = now_value.isoformat(timespec="seconds")
-        with self._immediate_write_transaction() as db:
-            if migration_key is not None:
-                existing = db.execute(
-                    f"select {self._scheduled_task_columns()} "
-                    f"from ({schedule_projection()}) where migration_key=?",
-                    (migration_key,),
-                ).fetchone()
-                if existing is not None:
-                    return self._scheduled_task_from_row(db, existing)
-            refs = self._validate_scheduled_task_skill_refs(db, skill_refs)
-            task_id = int(insert_schedule(db, {
-                "migration_key": migration_key, "name": name,
-                "description": description, "prompt": prompt, "command": command,
-                "cron_expression": cron_expression, "timezone": timezone_name,
-                "runtime_id": runtime_id, "runtime_options_json": runtime_options_json,
-                "working_directory": working_directory,
-                "required_runtime_capabilities_json": required_runtime_capabilities_json,
-                "enabled": int(enabled), "version": 1,
-                "created_at": now_text, "updated_at": now_text,
-            }))
-            self._replace_scheduled_task_skill_refs(db, task_id, refs)
-            row = db.execute(
-                f"select {self._scheduled_task_columns()} "
-                f"from ({schedule_projection()}) where id=?",
-                (task_id,),
-            ).fetchone()
-            assert row is not None
-            return self._scheduled_task_from_row(db, row)
 
-    def get_scheduled_task(
-        self,
-        task_id: int,
-        *,
-        include_deleted: bool = False,
-    ) -> ScheduledTask | None:
-        deleted_filter = "" if include_deleted else " and deleted_at is null"
-        with self._connect() as db:
-            row = db.execute(
-                f"select {self._scheduled_task_columns()} "
-                f"from ({schedule_projection()}) where id=?{deleted_filter}",
-                (task_id,),
-            ).fetchone()
-            return self._scheduled_task_from_row(db, row) if row is not None else None
 
-    def list_scheduled_tasks(
-        self,
-        *,
-        include_deleted: bool = False,
-    ) -> tuple[ScheduledTask, ...]:
-        deleted_filter = "" if include_deleted else " where deleted_at is null"
-        with self._connect() as db:
-            rows = db.execute(
-                f"select {self._scheduled_task_columns()} from ({schedule_projection()})"
-                f"{deleted_filter} order by id"
-            ).fetchall()
-            return tuple(self._scheduled_task_from_row(db, row) for row in rows)
-
-    def scheduled_task_ids_for_reply_tasks(
-        self, reply_task_ids: tuple[int, ...]
-    ) -> dict[int, int]:
-        """Map a reply task id to the scheduled task that queued it, if any.
-
-        Derek, 2026-09-27: a queue row for a scheduled task's own reply task
-        had nowhere to link while it was still running (no Attempt exists
-        yet), so History sent it to the generic Status page. It belongs on
-        that scheduled task's own run history instead.
-        """
-        if not reply_task_ids:
-            return {}
-        placeholders = ",".join("?" for _ in reply_task_ids)
-        with self._connect() as db:
-            rows = db.execute(
-                f"""
-                select execution_id, scheduled_task_id
-                from schedule_occurrences as scheduled_task_runs
-                where execution_kind='reply_task' and execution_id in ({placeholders})
-                order by id
-                """,
-                reply_task_ids,
-            ).fetchall()
-        # A reply task is queued by at most one scheduled task run; keep the
-        # latest if a stale row is ever reused.
-        return {int(row["execution_id"]): int(row["scheduled_task_id"]) for row in rows}
 
     @staticmethod
     def _business_task_signal_from_row(row: sqlite3.Row) -> BusinessTaskSignalFact:
@@ -3871,491 +3137,13 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             return tuple(self._business_task_from_row(row) for row in rows)
 
 
-    def update_scheduled_task(
-        self,
-        task_id: int,
-        *,
-        expected_version: int,
-        name: str | None = None,
-        description: str | None = None,
-        prompt: str | None = None,
-        command: str | None = None,
-        cron_expression: str | None = None,
-        timezone_name: str | None = None,
-        runtime_id: str | None = None,
-        runtime_options: Mapping[str, object] | None = None,
-        required_runtime_capabilities: Sequence[str] | None = None,
-        working_directory: str | None = None,
-        skill_refs: Sequence[ScheduledTaskSkillRef] | None = None,
-        now: datetime | None = None,
-    ) -> ScheduledTask:
-        expected_version = self._require_scheduled_task_version(expected_version)
-        now_text = self._scheduled_task_time_text(
-            now or datetime.now(timezone.utc),
-            field="scheduled task now",
-        )
-        with self._immediate_write_transaction() as db:
-            row = db.execute(
-                f"select {self._scheduled_task_columns()} "
-                f"from ({schedule_projection()}) where id=? and deleted_at is null",
-                (task_id,),
-            ).fetchone()
-            if row is None:
-                raise ValueError("scheduled task does not exist")
-            current = self._scheduled_task_from_row(db, row)
-            if current.version != expected_version:
-                raise ScheduledTaskVersionConflictError(
-                    "scheduled task version conflict"
-                )
-            next_name = (
-                self._require_scheduled_task_text(
-                    name, field="scheduled task name"
-                )
-                if name is not None
-                else current.name
-            )
-            updates = {
-                "name": next_name,
-                "description": (
-                    (description.strip() or next_name)
-                    if description is not None
-                    else current.description
-                ),
-                "prompt": prompt.strip() if prompt is not None else current.prompt,
-                "command": (
-                    command.strip() if command is not None else current.command
-                ),
-                "cron_expression": (
-                    self._require_scheduled_task_text(
-                        cron_expression, field="scheduled task Cron expression"
-                    )
-                    if cron_expression is not None
-                    else current.cron_expression
-                ),
-                "timezone": (
-                    self._require_scheduled_task_text(
-                        timezone_name, field="scheduled task timezone"
-                    )
-                    if timezone_name is not None
-                    else current.timezone_name
-                ),
-                "runtime_id": (
-                    runtime_id.strip() if runtime_id is not None else current.runtime_id
-                ),
-                "runtime_options_json": (
-                    canonical_json_object(
-                        runtime_options,
-                        field="scheduled task runtime options",
-                    )
-                    if runtime_options is not None
-                    else current.runtime_options_json
-                ),
-                "required_runtime_capabilities_json": (
-                    canonical_capabilities_json(
-                        required_runtime_capabilities,
-                        field="scheduled task required runtime capabilities",
-                    )
-                    if required_runtime_capabilities is not None
-                    else current.required_runtime_capabilities_json
-                ),
-                "working_directory": (
-                    working_directory
-                    if working_directory is not None
-                    else current.working_directory
-                ),
-            }
-            for field_name in ("prompt", "command", "runtime_id", "working_directory"):
-                if not isinstance(updates[field_name], str):
-                    raise ValueError(
-                        f"scheduled task {field_name.replace('_', ' ')} must be text"
-                    )
-            next_refs = current.skill_refs if skill_refs is None else tuple(skill_refs)
-            self._validate_scheduled_task_execution(
-                command=updates["command"],
-                prompt=updates["prompt"],
-                runtime_id=updates["runtime_id"],
-                runtime_options_json=updates["runtime_options_json"],
-                required_runtime_capabilities_json=(
-                    updates["required_runtime_capabilities_json"]
-                ),
-                working_directory=updates["working_directory"],
-                skill_refs=next_refs,
-            )
-            validated_refs = self._validate_scheduled_task_skill_refs(
-                db,
-                next_refs,
-                scheduled_task_id=task_id,
-            )
-            if update_schedule(db, task_id, expected_version, {
-                **updates, "updated_at": now_text,
-            }) != 1:
-                raise ScheduledTaskVersionConflictError(
-                    "scheduled task version conflict"
-                )
-            self._replace_scheduled_task_skill_refs(db, task_id, validated_refs)
-            updated_row = db.execute(
-                f"select {self._scheduled_task_columns()} "
-                f"from ({schedule_projection()}) where id=?",
-                (task_id,),
-            ).fetchone()
-            assert updated_row is not None
-            return self._scheduled_task_from_row(db, updated_row)
 
-    def adopt_scheduled_task_service_command(
-        self,
-        *,
-        migration_key: str,
-        command: str,
-        seed_description: str = "",
-        consumer_prompt: str = "",
-        consumer_skill_refs: Sequence[ScheduledTaskSkillRef] = (),
-        legacy_consumer_prompt: str = "",
-        legacy_consumer_skill_refs: Sequence[ScheduledTaskSkillRef] = (),
-        now: datetime | None = None,
-    ) -> ScheduledTask | None:
-        """Adopt a repository seed into a service-trigger workflow.
 
-        Name, Cron, and timezone remain user-owned. Runtime and working directory
-        fields are cleared; commands with an Agent consumer receive their default
-        prompt and exact Skill refs only when no consumer config exists yet.
-        Whether the task runs is never touched: a fresh install starts every
-        seeded task paused, and an existing task keeps the state it has.
-        """
-        migration_key = self._require_scheduled_task_text(
-            migration_key, field="scheduled task migration key"
-        )
-        command = self._require_scheduled_task_text(
-            command, field="scheduled task command"
-        )
-        if not isinstance(seed_description, str):
-            raise ValueError("scheduled task seed description must be text")
-        seed_description = seed_description.strip()
-        if not isinstance(consumer_prompt, str):
-            raise ValueError("scheduled task consumer prompt must be text")
-        consumer_prompt = consumer_prompt.strip()
-        if not isinstance(legacy_consumer_prompt, str):
-            raise ValueError("scheduled task legacy consumer prompt must be text")
-        legacy_consumer_prompt = legacy_consumer_prompt.strip()
-        self._validate_scheduled_task_execution(
-            command=command,
-            prompt=consumer_prompt,
-            runtime_id="",
-            runtime_options_json="{}",
-            required_runtime_capabilities_json="[]",
-            working_directory="",
-            skill_refs=consumer_skill_refs,
-        )
-        now_text = self._scheduled_task_time_text(
-            now or datetime.now(timezone.utc), field="scheduled task now"
-        )
-        with self._immediate_write_transaction() as db:
-            row = db.execute(
-                f"select {self._scheduled_task_columns()} "
-                f"from ({schedule_projection()}) where migration_key=?",
-                (migration_key,),
-            ).fetchone()
-            if row is None:
-                return None
-            current = self._scheduled_task_from_row(db, row)
-            if current.deleted_at is not None:
-                return current
-            same_command = current.command == command
-            current_consumer_skill_signature = tuple(
-                (
-                    ref.skill_source,
-                    ref.skill_name,
-                    ref.managed_skill_id,
-                    ref.managed_revision_id,
-                    ref.position,
-                )
-                for ref in current.skill_refs
-            )
-            legacy_consumer_skill_signature = tuple(
-                (
-                    ref.skill_source,
-                    ref.skill_name,
-                    ref.managed_skill_id,
-                    ref.managed_revision_id,
-                    ref.position,
-                )
-                for ref in legacy_consumer_skill_refs
-            )
-            legacy_consumer_config = (
-                same_command
-                and bool(legacy_consumer_prompt)
-                and current.prompt == legacy_consumer_prompt
-                and current_consumer_skill_signature == legacy_consumer_skill_signature
-            )
-            preserve_consumer_config = same_command and bool(
-                current.prompt or current.skill_refs
-            ) and not legacy_consumer_config
-            target_prompt = (
-                current.prompt if preserve_consumer_config else consumer_prompt
-            )
-            target_skill_refs = (
-                current.skill_refs
-                if preserve_consumer_config
-                else tuple(consumer_skill_refs)
-            )
-            target_description = (
-                seed_description
-                if seed_description and current.description.strip() == current.name.strip()
-                else current.description
-            )
-            if (
-                same_command
-                and target_prompt == current.prompt
-                and tuple(target_skill_refs) == current.skill_refs
-                and target_description == current.description
-            ):
-                return current
-            validated_refs = self._validate_scheduled_task_skill_refs(
-                db,
-                target_skill_refs,
-                scheduled_task_id=current.id,
-            )
-            self._validate_scheduled_task_execution(
-                command=command,
-                prompt=target_prompt,
-                runtime_id="",
-                runtime_options_json="{}",
-                required_runtime_capabilities_json="[]",
-                working_directory="",
-                skill_refs=validated_refs,
-            )
-            enabled = current.enabled
-            update_schedule(db, current.id, current.version, {
-                "description": target_description, "command": command,
-                "prompt": target_prompt, "runtime_id": "",
-                "runtime_options_json": "{}",
-                "required_runtime_capabilities_json": "[]",
-                "working_directory": "", "enabled": int(enabled),
-                "updated_at": now_text,
-            })
-            self._replace_scheduled_task_skill_refs(db, current.id, validated_refs)
-            updated_row = db.execute(
-                f"select {self._scheduled_task_columns()} "
-                f"from ({schedule_projection()}) where id=?",
-                (current.id,),
-            ).fetchone()
-            assert updated_row is not None
-            return self._scheduled_task_from_row(db, updated_row)
 
-    def upgrade_scheduled_task_default_copy(
-        self,
-        task_id: int,
-        *,
-        expected_version: int,
-        old_name: str,
-        old_description: str,
-        name: str,
-        description: str,
-        now: datetime | None = None,
-    ) -> ScheduledTask:
-        """Upgrade only individual label fields that still match old seed copy."""
-        if type(task_id) is not int or task_id <= 0:
-            raise ValueError("scheduled task id must be a positive integer")
-        expected_version = self._require_scheduled_task_version(expected_version)
-        old_name = self._require_scheduled_task_text(
-            old_name, field="old scheduled task name"
-        )
-        old_description = self._require_scheduled_task_text(
-            old_description, field="old scheduled task description"
-        )
-        name = self._require_scheduled_task_text(name, field="scheduled task name")
-        description = self._require_scheduled_task_text(
-            description, field="scheduled task description"
-        )
-        now_text = self._scheduled_task_time_text(
-            now or datetime.now(timezone.utc), field="scheduled task now"
-        )
-        with self._immediate_write_transaction() as db:
-            row = db.execute(
-                f"select {self._scheduled_task_columns()} from ({schedule_projection()}) where id=?",
-                (task_id,),
-            ).fetchone()
-            if row is None:
-                raise ValueError("scheduled task does not exist")
-            current = self._scheduled_task_from_row(db, row)
-            if current.version != expected_version:
-                raise ScheduledTaskVersionConflictError(
-                    "scheduled task version conflict"
-                )
-            if current.deleted_at is not None:
-                return current
-            target_name = name if current.name == old_name else current.name
-            target_description = (
-                description if current.description == old_description else current.description
-            )
-            if target_name == current.name and target_description == current.description:
-                return current
-            update_schedule(db, task_id, current.version, {
-                "name": target_name, "description": target_description,
-                "updated_at": now_text,
-            })
-            updated_row = db.execute(
-                f"select {self._scheduled_task_columns()} from ({schedule_projection()}) where id=?",
-                (task_id,),
-            ).fetchone()
-            assert updated_row is not None
-            return self._scheduled_task_from_row(db, updated_row)
 
-    def set_scheduled_task_enabled(
-        self,
-        task_id: int,
-        *,
-        enabled: bool,
-        expected_version: int,
-        now: datetime | None = None,
-    ) -> ScheduledTask:
-        if not isinstance(enabled, bool):
-            raise ValueError("scheduled task enabled must be a boolean")
-        expected_version = self._require_scheduled_task_version(expected_version)
-        now_text = self._scheduled_task_time_text(
-            now or datetime.now(timezone.utc),
-            field="scheduled task now",
-        )
-        with self._immediate_write_transaction() as db:
-            if update_schedule(db, task_id, expected_version, {
-                "enabled": int(enabled), "updated_at": now_text,
-            }) != 1:
-                row = db.execute(
-                    f"select 1 from ({schedule_projection()}) where id=? and deleted_at is null",
-                    (task_id,),
-                ).fetchone()
-                if row is None:
-                    raise ValueError("scheduled task does not exist")
-                raise ScheduledTaskVersionConflictError(
-                    "scheduled task version conflict"
-                )
-            row = db.execute(
-                f"select {self._scheduled_task_columns()} "
-                f"from ({schedule_projection()}) where id=?",
-                (task_id,),
-            ).fetchone()
-            assert row is not None
-            return self._scheduled_task_from_row(db, row)
 
-    def delete_scheduled_task(
-        self,
-        task_id: int,
-        *,
-        expected_version: int,
-        now: datetime | None = None,
-    ) -> ScheduledTask:
-        expected_version = self._require_scheduled_task_version(expected_version)
-        now_text = self._scheduled_task_time_text(
-            now or datetime.now(timezone.utc),
-            field="scheduled task now",
-        )
-        with self._immediate_write_transaction() as db:
-            if delete_schedule(db, task_id, expected_version, now_text) != 1:
-                row = db.execute(
-                    f"select 1 from ({schedule_projection()}) where id=? and deleted_at is null",
-                    (task_id,),
-                ).fetchone()
-                if row is None:
-                    raise ValueError("scheduled task does not exist")
-                raise ScheduledTaskVersionConflictError(
-                    "scheduled task version conflict"
-                )
-            row = db.execute(
-                f"select {self._scheduled_task_columns()} "
-                f"from ({schedule_projection()}) where id=?",
-                (task_id,),
-            ).fetchone()
-            assert row is not None
-            self._resolve_retired_scheduled_service_command_errors(db)
-            return self._scheduled_task_from_row(db, row)
 
-    @staticmethod
-    def _scheduled_task_run_columns(alias: str = "scheduled_task_runs") -> str:
-        from app.scheduled_occurrence_storage import OCCURRENCE_COLUMNS
-        if alias == "scheduled_task_runs":
-            return OCCURRENCE_COLUMNS
-        return (
-            f"{alias}.id, {alias}.event_id, {alias}.scheduled_task_id, "
-            f"{alias}.trigger_kind, {alias}.scheduled_for, "
-            f"{alias}.first_scheduled_for, {alias}.occurrence_count, "
-            f"{alias}.dispatch_status, {alias}.skip_or_error_reason, "
-            f"(select schedule_config_snapshot_json from configs where "
-            f"schedule_snapshot_public_id={alias}.snapshot_id) as snapshot_json, "
-            f"{alias}.execution_kind, {alias}.execution_id, {alias}.lease_owner, "
-            f"{alias}.lease_expires_at, {alias}.created_at, "
-            f"{alias}.dispatched_at, {alias}.result_summary"
-        )
 
-    @classmethod
-    def _scheduled_task_run_from_row(cls, row: sqlite3.Row) -> ScheduledTaskRun:
-        lease_expires_at = row["lease_expires_at"]
-        dispatched_at = row["dispatched_at"]
-        try:
-            snapshot = ScheduledTaskSnapshot.from_json(str(row["snapshot_json"]))
-        except ValueError as exc:
-            raise ValueError("scheduled task run snapshot is invalid") from exc
-        scheduled_task_id = int(row["scheduled_task_id"])
-        if snapshot.task_id != scheduled_task_id:
-            raise ValueError("scheduled task run snapshot task identity is invalid")
-        return ScheduledTaskRun(
-            id=int(row["id"]),
-            event_id=str(row["event_id"]),
-            scheduled_task_id=scheduled_task_id,
-            trigger_kind=str(row["trigger_kind"]),
-            scheduled_for=parse_utc_datetime(
-                row["scheduled_for"], field="scheduled task run scheduled_for"
-            ),
-            first_scheduled_for=parse_utc_datetime(
-                row["first_scheduled_for"],
-                field="scheduled task run first_scheduled_for",
-            ),
-            occurrence_count=int(row["occurrence_count"]),
-            dispatch_status=str(row["dispatch_status"]),
-            skip_or_error_reason=str(row["skip_or_error_reason"]),
-            snapshot=snapshot,
-            execution_kind=str(row["execution_kind"]),
-            execution_id=str(row["execution_id"]),
-            result_summary=str(row["result_summary"]),
-            lease_owner=str(row["lease_owner"]),
-            lease_expires_at=(
-                parse_utc_datetime(
-                    lease_expires_at,
-                    field="scheduled task run lease_expires_at",
-                )
-                if lease_expires_at is not None
-                else None
-            ),
-            created_at=parse_utc_datetime(
-                row["created_at"], field="scheduled task run created_at"
-            ),
-            dispatched_at=(
-                parse_utc_datetime(
-                    dispatched_at,
-                    field="scheduled task run dispatched_at",
-                )
-                if dispatched_at is not None
-                else None
-            ),
-        )
-
-    def create_scheduled_task_run(
-        self,
-        task_id: int,
-        *,
-        trigger_kind: str,
-        scheduled_for: datetime,
-        now: datetime | None = None,
-        event_id: str | None = None,
-    ) -> ScheduledTaskRun:
-        run, _created = self._create_scheduled_task_run(
-            task_id,
-            trigger_kind=trigger_kind,
-            scheduled_for=scheduled_for,
-            now=now,
-            event_id=event_id,
-            dispatch_status="pending",
-            reason="",
-        )
-        return run
 
     def create_scheduled_task_run_if_current(
         self,
@@ -4534,146 +3322,8 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                 self._scheduled_task_run_from_row(row),
             )
 
-    def _create_scheduled_task_run(
-        self,
-        task_id: int,
-        *,
-        trigger_kind: str,
-        scheduled_for: datetime,
-        now: datetime | None,
-        event_id: str | None,
-        dispatch_status: str,
-        reason: str,
-    ) -> tuple[ScheduledTaskRun, bool]:
-        if trigger_kind not in {"scheduled", "manual"}:
-            raise ValueError("scheduled task trigger kind is invalid")
-        if dispatch_status not in {"pending", "skipped"}:
-            raise ValueError("initial scheduled task dispatch status is invalid")
-        if not isinstance(reason, str):
-            raise ValueError("initial scheduled task dispatch reason must be text")
-        reason = reason.strip()
-        if (dispatch_status == "skipped") != bool(reason):
-            raise ValueError("initial skipped status requires exactly one reason")
-        scheduled_for_text = self._scheduled_task_time_text(
-            scheduled_for,
-            field="scheduled task run scheduled_for",
-        )
-        now_text = self._scheduled_task_time_text(
-            now or datetime.now(timezone.utc),
-            field="scheduled task run now",
-        )
-        if event_id is None:
-            event_id = uuid4().hex
-        event_id = self._require_scheduled_task_text(
-            event_id, field="scheduled task run event id"
-        )
-        with self._immediate_write_transaction() as db:
-            task_row = db.execute(
-                f"select {self._scheduled_task_columns()} "
-                f"from ({schedule_projection()}) where id=? and deleted_at is null",
-                (task_id,),
-            ).fetchone()
-            if task_row is None:
-                raise ValueError("scheduled task does not exist")
-            task = self._scheduled_task_from_row(db, task_row)
-            snapshot_json = ScheduledTaskSnapshot.from_task(task).to_json()
-            # Verify the exact bytes that will be persisted are readable.
-            ScheduledTaskSnapshot.from_json(snapshot_json)
-            from app.scheduled_config_storage import intern_scheduled_config
-            snapshot_id = intern_scheduled_config(db, snapshot_json)
-            try:
-                from app.scheduled_occurrence_storage import insert_occurrence
-                cursor = insert_occurrence(
-                    db,
-                    {
-                        "event_id": event_id,
-                        "scheduled_task_id": task_id,
-                        "trigger_kind": trigger_kind,
-                        "scheduled_for": scheduled_for_text,
-                        "first_scheduled_for": scheduled_for_text,
-                        "occurrence_count": 1,
-                        "dispatch_status": dispatch_status,
-                        "skip_or_error_reason": reason,
-                        "execution_kind": "",
-                        "execution_id": "",
-                        "result_summary": "",
-                        "lease_owner": "",
-                        "lease_expires_at": None,
-                        "snapshot_id": snapshot_id,
-                        "created_at": now_text,
-                        "dispatched_at": now_text
-                        if dispatch_status == "skipped"
-                        else None,
-                    },
-                )
-            except sqlite3.IntegrityError:
-                if trigger_kind != "scheduled":
-                    raise
-                existing = db.execute(
-                    f"select {self._scheduled_task_run_columns()} "
-                    f"from schedule_occurrences as scheduled_task_runs "
-                    "where scheduled_task_id=? and trigger_kind='scheduled' "
-                    "and scheduled_for=?",
-                    (task_id, scheduled_for_text),
-                ).fetchone()
-                if existing is None:
-                    raise
-                return self._scheduled_task_run_from_row(existing), False
-            row = db.execute(
-                f"select {self._scheduled_task_run_columns()} "
-                f"from schedule_occurrences as scheduled_task_runs where id=?",
-                (cursor.lastrowid,),
-            ).fetchone()
-            assert row is not None
-            return self._scheduled_task_run_from_row(row), True
 
 
-    def link_scheduled_task_run_execution(
-        self,
-        run_id: int,
-        *,
-        owner: str,
-        execution_kind: str,
-        execution_id: str,
-        result_summary: str = "",
-        now: datetime | None = None,
-    ) -> ScheduledTaskRun:
-        owner = self._require_scheduled_task_text(
-            owner, field="scheduled task run lease owner"
-        )
-        execution_kind = self._require_scheduled_task_text(
-            execution_kind, field="scheduled task run execution kind"
-        )
-        execution_id = self._require_scheduled_task_text(
-            execution_id, field="scheduled task run execution id"
-        )
-        result_summary = self._scheduled_task_result_summary(result_summary)
-        now_text = self._scheduled_task_time_text(
-            now or datetime.now(timezone.utc),
-            field="scheduled task run execution link time",
-        )
-        with self._immediate_write_transaction() as db:
-            cursor = db.execute(
-                """
-                update schedule_occurrences
-                   set execution_kind=?, execution_id=?, result_summary=?
-                 where id=? and dispatch_status='pending' and lease_owner=?
-                   and lease_expires_at > ?
-                   and execution_kind='' and execution_id=''
-                """,
-                (execution_kind, execution_id, result_summary, run_id, owner, now_text),
-            )
-            if cursor.rowcount != 1:
-                raise ValueError(
-                    "scheduled task run lease owner, expiry, or state changed"
-                )
-            row = db.execute(
-                f"select {self._scheduled_task_run_columns()} "
-                f"from schedule_occurrences as scheduled_task_runs where id=?",
-                (run_id,),
-            ).fetchone()
-            assert row is not None
-            return self._scheduled_task_run_from_row(row)
 
     def dispatch_scheduled_task_reply_execution(
         self, run_id: int, *, owner: str, claim_generation: int,
@@ -4748,63 +3398,6 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             assert linked is not None
             return self._scheduled_task_run_from_row(linked), task
 
-    def finish_scheduled_task_dispatch(
-        self,
-        run_id: int,
-        *,
-        owner: str,
-        status: str,
-        reason: str = "",
-        now: datetime | None = None,
-    ) -> ScheduledTaskRun:
-        owner = self._require_scheduled_task_text(
-            owner, field="scheduled task run lease owner"
-        )
-        if status not in {"dispatched", "skipped", "failed"}:
-            raise ValueError("scheduled task dispatch terminal status is invalid")
-        if not isinstance(reason, str):
-            raise ValueError("scheduled task dispatch reason must be text")
-        if status != "dispatched" and not reason.strip():
-            raise ValueError("skipped or failed dispatch requires a reason")
-        now_text = self._scheduled_task_time_text(
-            now or datetime.now(timezone.utc),
-            field="scheduled task dispatch completion time",
-        )
-        with self._immediate_write_transaction() as db:
-            row = db.execute(
-                """
-                select execution_kind, execution_id
-                 from schedule_occurrences as scheduled_task_runs
-                 where id=? and dispatch_status='pending' and lease_owner=?
-                   and lease_expires_at > ?
-                """,
-                (run_id, owner, now_text),
-            ).fetchone()
-            if row is None:
-                raise ValueError(
-                    "scheduled task run lease owner, expiry, or state changed"
-                )
-            if status == "dispatched" and (
-                not str(row["execution_kind"]) or not str(row["execution_id"])
-            ):
-                raise ValueError("dispatched scheduled task run requires execution link")
-            db.execute(
-                """
-                update schedule_occurrences
-                   set dispatch_status=?, skip_or_error_reason=?,
-                       lease_owner='', lease_expires_at=null, dispatched_at=?
-                 where id=? and dispatch_status='pending' and lease_owner=?
-                   and lease_expires_at > ?
-                """,
-                (status, reason.strip(), now_text, run_id, owner, now_text),
-            )
-            finished = db.execute(
-                f"select {self._scheduled_task_run_columns()} "
-                f"from schedule_occurrences as scheduled_task_runs where id=?",
-                (run_id,),
-            ).fetchone()
-            assert finished is not None
-            return self._scheduled_task_run_from_row(finished)
 
     @staticmethod
     def _historical_zero_service_command(command: str, summary: str) -> bool:
@@ -4813,345 +3406,16 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
 
         return historical_zero_result(command, summary)
 
-    @staticmethod
-    def _scheduled_occurrence_has_task_reference(db, occurrence_id: int) -> bool:
-        def unique_objects(pairs):
-            value = {}
-            for key, child in pairs:
-                if key in value:
-                    raise ValueError("duplicate JSON object key")
-                value[key] = child
-            return value
 
-        for trigger, provenance in db.execute(
-            "select trigger_message_json,input_provenance_json from task_inputs "
-            "where trigger_message_json like '%scheduled_task_run_id%' "
-            "or input_provenance_json like '%scheduled_task_run_id%'"
-        ):
-            try:
-                if isinstance(trigger, str):
-                    json.loads(trigger, object_pairs_hook=unique_objects)
-                if isinstance(provenance, str):
-                    json.loads(provenance, object_pairs_hook=unique_objects)
-            except (TypeError, ValueError, json.JSONDecodeError):
-                return True
-        paths = (
-            "$.scheduled_consumer.scheduled_task_run_id",
-            "$.raw_payload.scheduled_consumer.scheduled_task_run_id",
-            "$.context.trigger_raw_payload.scheduled_task_run_id",
-        )
-        input_match = " or ".join(
-            f"cast(json_extract(trigger_message_json,'{path}') as integer)=?"
-            for path in paths
-        )
-        if db.execute(
-            "select 1 from task_inputs where "
-            "json_valid(trigger_message_json) and (" + input_match + ") limit 1",
-            (occurrence_id,) * len(paths),
-        ).fetchone():
-            return True
-        if db.execute(
-            "select 1 from task_inputs where json_valid(input_provenance_json) "
-            "and cast(json_extract(input_provenance_json,'$.source.scheduled_task_run_id') "
-            "as integer)=? limit 1", (occurrence_id,),
-        ).fetchone():
-            return True
-        for (encoded,) in db.execute(
-            "select json(parameters_json) from tasks where kind='meeting_alignment'"
-        ):
-            try:
-                if not isinstance(encoded, str):
-                    return True
-                parameters = json.loads(encoded, object_pairs_hook=unique_objects)
-                if not isinstance(parameters, dict):
-                    return True
-                source = json.loads(
-                    parameters.get("source_json", "{}"),
-                    object_pairs_hook=unique_objects,
-                )
-                if not isinstance(source, dict):
-                    return True
-            except (TypeError, ValueError, json.JSONDecodeError):
-                # A malformed historical source cannot prove the row is unrelated.
-                return True
-            reference = source.get("scheduled_consumer_reference") if isinstance(source, dict) else None
-            if (isinstance(reference, dict)
-                    and type(reference.get("scheduled_task_run_id")) is int
-                    and reference["scheduled_task_run_id"] == occurrence_id):
-                return True
-        return False
 
-    def coalesce_empty_scheduled_occurrence(self, run_id: int, *, command_result) -> bool:
-        """Retire one immediately preceding, proven-empty scheduled command tick."""
-        if not getattr(command_result, "zero_work", False):
-            return False
-        from app.agent_cron.schedule import CronSchedule
-        from datetime import UTC, datetime
 
-        with self._immediate_write_transaction() as db:
-            current = db.execute(
-                "select id,scheduled_task_id,trigger_kind,scheduled_for,first_scheduled_for,"
-                "occurrence_count,dispatch_status,execution_kind,execution_id,snapshot_id,result_summary "
-                "from schedule_occurrences where id=?", (run_id,),
-            ).fetchone()
-            if (current is None or current["trigger_kind"] != "scheduled"
-                    or current["dispatch_status"] != "dispatched"
-                    or current["execution_kind"] != "service_command"
-                    or self._scheduled_occurrence_has_task_reference(db, run_id)):
-                return False
-            snapshot = db.execute(
-                "select schedule_config_snapshot_json from configs "
-                "where schedule_snapshot_public_id=?", (current["snapshot_id"],),
-            ).fetchone()
-            if snapshot is None:
-                return False
-            try:
-                payload = json.loads(snapshot[0])
-            except (TypeError, json.JSONDecodeError):
-                return False
-            command = payload.get("command")
-            if not isinstance(command, str) or command != current["execution_id"]:
-                return False
-            typed_counts = getattr(command_result, "producer_counts", None)
-            if (command_result.summary != current["result_summary"]
-                or not isinstance(typed_counts, tuple)
-                    or len({name for name, _count in typed_counts}) != len(typed_counts)
-                    or any(type(count) is not int or count != 0 for _name, count in typed_counts)):
-                return False
-            prior = db.execute(
-                "select id,scheduled_task_id,trigger_kind,scheduled_for,first_scheduled_for,"
-                "occurrence_count,dispatch_status,execution_kind,execution_id,snapshot_id,result_summary "
-                "from schedule_occurrences where scheduled_task_id=? and ("
-                "julianday(scheduled_for)<julianday(?) or "
-                "(julianday(scheduled_for)=julianday(?) and id<?)) "
-                "order by julianday(scheduled_for) desc,id desc limit 1",
-                (current["scheduled_task_id"], current["scheduled_for"],
-                 current["scheduled_for"], run_id),
-            ).fetchone()
-            if (prior is None or prior["scheduled_task_id"] != current["scheduled_task_id"]
-                    or prior["trigger_kind"] != "scheduled"
-                    or prior["dispatch_status"] != "dispatched"
-                    or prior["execution_kind"] != "service_command"
-                    or prior["execution_id"] != command
-                    or prior["snapshot_id"] != current["snapshot_id"]
-                    or prior["occurrence_count"] < 1
-                    or self._scheduled_occurrence_has_task_reference(db, int(prior["id"]))):
-                return False
-            # Producer counts are transient. A coalesced row therefore remains
-            # eligible as a prior only when its persisted summary independently
-            # proves the complete frozen historical zero grammar.
-            if not self._historical_zero_service_command(command, prior["result_summary"]):
-                return False
-            try:
-                prior_end = datetime.fromisoformat(str(prior["scheduled_for"]).replace("Z", "+00:00"))
-                current_at = datetime.fromisoformat(str(current["scheduled_for"]).replace("Z", "+00:00"))
-                schedule = CronSchedule.parse(payload["cron_expression"], payload["timezone_name"])
-            except (KeyError, TypeError, ValueError):
-                return False
-            next_at = schedule.next_after(prior_end)
-            if next_at.astimezone(UTC) != current_at.astimezone(UTC):
-                return False
-            db.execute(
-                "update schedule_occurrences set first_scheduled_for=?,occurrence_count=? where id=?",
-                (prior["first_scheduled_for"],
-                 int(current["occurrence_count"]) + int(prior["occurrence_count"]), run_id),
-            )
-            db.execute(
-                "delete from run_entity_identity_map where source_kind='scheduled_task_runs' "
-                "and target_id=?", (int(prior["id"]),),
-            )
-            db.execute("delete from schedule_occurrences where id=?", (int(prior["id"]),))
-            return True
 
-    def list_scheduled_task_runs(
-        self,
-        task_id: int,
-    ) -> tuple[ScheduledTaskRun, ...]:
-        with self._connect() as db:
-            rows = db.execute(
-                f"select {self._scheduled_task_run_columns()} "
-                f"from schedule_occurrences as scheduled_task_runs where scheduled_task_id=? order by id",
-                (task_id,),
-            ).fetchall()
-        return tuple(self._scheduled_task_run_from_row(row) for row in rows)
 
-    def get_scheduled_task_run(self, run_id: int) -> ScheduledTaskRun | None:
-        if type(run_id) is not int or run_id <= 0:
-            raise ValueError("scheduled task run id must be positive")
-        with self._connect() as db:
-            row = db.execute(
-                f"select {self._scheduled_task_run_columns()} "
-                f"from schedule_occurrences as scheduled_task_runs where id=?", (run_id,),
-            ).fetchone()
-        return self._scheduled_task_run_from_row(row) if row is not None else None
 
-    def has_later_scheduled_service_success(self, run: ScheduledTaskRun) -> bool:
-        """Require a completed receipt for the same schedule and command."""
-        with self._connect() as db:
-            return db.execute(
-                "select 1 from schedule_occurrences where scheduled_task_id=? "
-                "and (scheduled_for>? or (scheduled_for=? and id>?)) "
-                "and dispatch_status='dispatched' and execution_kind='service_command' "
-                "and execution_id=? and dispatched_at is not null limit 1",
-                (run.scheduled_task_id, run.scheduled_for.isoformat(),
-                 run.scheduled_for.isoformat(), run.id, run.snapshot.command),
-            ).fetchone() is not None
 
-    def get_scheduled_task_run_for_reply_execution(
-        self, reply_task_id: int
-    ) -> ScheduledTaskRun | None:
-        if type(reply_task_id) is not int or reply_task_id <= 0:
-            raise ValueError("scheduled reply execution id must be positive")
-        with self._connect() as db:
-            row = db.execute(
-                f"select {self._scheduled_task_run_columns()} "
-                f"from schedule_occurrences as scheduled_task_runs where execution_kind='reply_task' "
-                "and cast(execution_id as integer)=? order by id desc limit 1",
-                (reply_task_id,),
-            ).fetchone()
-        return self._scheduled_task_run_from_row(row) if row is not None else None
 
-    def latest_scheduled_task_overlap_candidate(
-        self,
-        task_id: int,
-    ) -> ScheduledTaskRun | None:
-        """Return the latest pending trigger or linked execution fact."""
-        with self._connect() as db:
-            row = db.execute(
-                f"select {self._scheduled_task_run_columns()} "
-                f"from schedule_occurrences as scheduled_task_runs where scheduled_task_id=? and ("
-                "dispatch_status='pending' or "
-                "(execution_kind<>'' and execution_id<>'')) "
-                "order by id desc limit 1",
-                (task_id,),
-            ).fetchone()
-        return self._scheduled_task_run_from_row(row) if row is not None else None
 
-    def latest_scheduled_task_runs(
-        self,
-        task_ids: Sequence[int],
-    ) -> dict[int, ScheduledTaskRun]:
-        normalized_ids = tuple(task_ids)
-        if any(type(task_id) is not int or task_id <= 0 for task_id in normalized_ids):
-            raise ValueError("scheduled task ids must be positive integers")
-        if not normalized_ids:
-            return {}
-        placeholders = ",".join("?" for _ in normalized_ids)
-        with self._connect() as db:
-            rows = db.execute(
-                f"""
-                select {self._scheduled_task_run_columns("run")}
-                  from schedule_occurrences as run
-                 where run.scheduled_task_id in ({placeholders})
-                   and run.id = (
-                       select max(latest.id)
-                         from schedule_occurrences as latest
-                        where latest.scheduled_task_id=run.scheduled_task_id
-                   )
-                 order by run.scheduled_task_id
-                """,
-                normalized_ids,
-            ).fetchall()
-        runs = tuple(self._scheduled_task_run_from_row(row) for row in rows)
-        return {run.scheduled_task_id: run for run in runs}
 
-    def list_scheduled_task_runs_page(
-        self,
-        task_id: int,
-        *,
-        before_id: int | None,
-        limit: int,
-    ) -> tuple[ScheduledTaskRun, ...]:
-        if type(task_id) is not int or task_id <= 0:
-            raise ValueError("scheduled task id must be a positive integer")
-        if before_id is not None and (type(before_id) is not int or before_id <= 0):
-            raise ValueError("scheduled task run cursor must be a positive integer")
-        if type(limit) is not int or limit <= 0:
-            raise ValueError("scheduled task run page limit must be positive")
-        cursor_sql = " and id < ?" if before_id is not None else ""
-        parameters: tuple[object, ...] = (
-            (task_id, before_id, limit)
-            if before_id is not None
-            else (task_id, limit)
-        )
-        with self._connect() as db:
-            rows = db.execute(
-                f"select {self._scheduled_task_run_columns()} "
-                f"from schedule_occurrences as scheduled_task_runs where scheduled_task_id=?"
-                f"{cursor_sql} order by id desc limit ?",
-                parameters,
-            ).fetchall()
-        return tuple(self._scheduled_task_run_from_row(row) for row in rows)
-
-    def list_scheduled_task_run_attempts(
-        self,
-        run_ids: Sequence[int],
-    ) -> dict[int, tuple[tuple[int, str], ...]]:
-        """Return reply Attempt ids and states produced from each Trigger run."""
-
-        normalized_ids = tuple(run_ids)
-        if any(type(run_id) is not int or run_id <= 0 for run_id in normalized_ids):
-            raise ValueError("scheduled task run ids must be positive integers")
-        if not normalized_ids:
-            return {}
-        placeholders = ",".join("?" for _ in normalized_ids)
-        with self._connect() as db:
-            rows = db.execute(
-                f"""
-                select distinct
-                       cast({_SCHEDULED_TASK_RUN_ID_FROM_INPUT_SQL} as integer)
-                           as scheduled_task_run_id,
-                       attempts.id as attempt_id,
-                       attempts.send_status as attempt_status
-                  from task_inputs as inputs
-                  join ({REPLY_ATTEMPT_COMMON_SQL}) as attempts
-                    on attempts.channel=inputs.channel
-                   and attempts.conversation_id=inputs.conversation_id
-                   and attempts.trigger_message_id=inputs.trigger_message_id
-                 where {_SCHEDULED_TASK_RUN_ID_FROM_INPUT_SQL}
-                       in ({placeholders})
-                 order by scheduled_task_run_id, attempt_id desc
-                """,
-                normalized_ids,
-            ).fetchall()
-        grouped: dict[int, list[tuple[int, str]]] = {
-            run_id: [] for run_id in normalized_ids
-        }
-        for row in rows:
-            grouped[int(row["scheduled_task_run_id"])].append(
-                (int(row["attempt_id"]), str(row["attempt_status"]))
-            )
-        return {run_id: tuple(attempts) for run_id, attempts in grouped.items()}
-
-    def latest_scheduled_task_run_with_attempt(
-        self,
-        task_id: int,
-    ) -> ScheduledTaskRun | None:
-        """Return the newest Trigger that produced a persisted Agent Attempt."""
-
-        if type(task_id) is not int or task_id <= 0:
-            raise ValueError("scheduled task id must be a positive integer")
-        with self._connect() as db:
-            row = db.execute(
-                f"""
-                select run.*, config.snapshot_json
-                  from task_inputs as inputs
-                  join schedule_occurrences as run
-                    on run.id=cast(
-                        {_SCHEDULED_TASK_RUN_ID_FROM_INPUT_SQL} as integer
-                    )
-                  join ({config_projection('scheduled_task_config_versions')}) as config on config.id=run.snapshot_id
-                  join ({REPLY_ATTEMPT_COMMON_SQL}) as attempts
-                    on attempts.channel=inputs.channel
-                   and attempts.conversation_id=inputs.conversation_id
-                   and attempts.trigger_message_id=inputs.trigger_message_id
-                 where run.scheduled_task_id=?
-                 order by inputs.id desc, attempts.id desc
-                 limit 1
-                """,
-                (task_id,),
-            ).fetchone()
-        return self._scheduled_task_run_from_row(row) if row is not None else None
 
     @staticmethod
     def _runtime_capability_state_key(route_name: str) -> str:
@@ -6044,53 +4308,6 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )
-
-    @staticmethod
-    def _agent_run_from_row(
-        row: sqlite3.Row,
-        *,
-        db: sqlite3.Connection,
-        load_events: bool = True,
-    ) -> AgentRun:
-        from app.native_trajectory import hydrate_run_events, read_native_result_json
-        tool_events: list[dict[str, object]] = []
-        if load_events:
-            db_path = str(db.execute("pragma database_list").fetchone()[2])
-            tool_events = hydrate_run_events(db, row, db_path)
-        return AgentRun(
-            id=row["id"],
-            reply_task_id=row["task_id"],
-            execution_generation=row["execution_generation"],
-            role=AgentRole(row["role"]),
-            proposal_revision=row["proposal_revision"],
-            turn_attempt=row["turn_attempt"],
-            parent_agent_run_id=row["parent_id"],
-            operation_id=row["operation_id"],
-            status=row["status"],
-            codex_session_id=row["session_id"],
-            transcript_start_line=row["transcript_start"],
-            transcript_end_line=row["transcript_end"],
-            final_result_json=(
-                read_native_result_json(db, row)
-                if load_events and row["status"] == "completed" else ""
-            ),
-            adopted_result_json=(
-                str(row["adopted_result_json"] or "")
-                if "adopted_result_json" in row.keys() else ""
-            ),
-            structured_error_json=row["structured_error_json"],
-            tool_events=tool_events,
-            lease_owner=row["lease_owner"],
-            lease_expires_at=row["lease_expires_at"],
-            started_at=row["started_at"],
-            completed_at=row["completed_at"],
-            created_at=row["created_at"],
-            updated_at=row["updated_at"],
-        )
-
-    @staticmethod
-    def _agent_runtime_attempt_from_row(row: sqlite3.Row) -> AgentRuntimeAttempt:
-        return AgentRuntimeAttempt.model_validate(dict(row))
 
     @staticmethod
     def _okr_review_request_from_row(row: sqlite3.Row) -> OkrReviewRequest:
@@ -7244,236 +5461,6 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             raise RuntimeError("manual rerun reply task was not persisted")
         return cls._reply_task_from_native(native)
 
-    def get_agent_run(self, run_id: int, *, load_events: bool = True) -> AgentRun | None:
-        from app.native_trajectory import (
-            hydrate_run_events_from_attempts,
-            read_native_result_json_from_attempt,
-        )
-
-        with self._connect() as db:
-            row = db.execute(
-                """select runs.*,
-                          case runs.role
-                            when 'consumer' then candidate.candidate_json
-                            when 'audit' then review.result_json
-                          end as adopted_result_json
-                   from runs
-                   left join run_adopted_results candidate on candidate.consumer_run_id=runs.id
-                   left join run_adopted_reviews review on review.audit_run_id=runs.id
-                   where runs.id=? and runs.role in ('consumer','audit')""",
-                (run_id,),
-            ).fetchone()
-            if row is None:
-                return None
-            run = self._agent_run_from_row(row, db=db, load_events=False)
-            if not load_events:
-                return run
-            event_attempts = db.execute(
-                "select runtime_kind, session_id, transcript_reference, transcript_start, transcript_end, started_at, finished_at, parent_id as agent_run_id from runtime_attempts where parent_id=? and session_id<>'' order by id",
-                (run_id,),
-            ).fetchall()
-            result_attempt = db.execute(
-                "select runtime_kind, session_id, transcript_start, transcript_end from runtime_attempts where parent_id=? and status='completed' order by id desc limit 1",
-                (run_id,),
-            ).fetchone()
-            db_path = str(self.path.resolve())
-
-        return run.model_copy(update={
-            "tool_events": hydrate_run_events_from_attempts(
-                row, event_attempts, db_path
-            ),
-            "final_result_json": (
-                read_native_result_json_from_attempt(row, result_attempt)
-                if run.status == "completed" else ""
-            ),
-        })
-
-    def _agent_run_native_snapshot(self, row: sqlite3.Row, *, db: sqlite3.Connection):
-        """Capture metadata and native references together, without file I/O."""
-        run = self._agent_run_from_row(row, db=db, load_events=False)
-        event_attempts = db.execute(
-            "select runtime_kind, session_id, transcript_reference, "
-            "transcript_start, transcript_end, started_at, finished_at "
-            "from runtime_attempts "
-            "where parent_id=? and session_id<>'' order by id",
-            (run.id,),
-        ).fetchall()
-        result_attempt = (
-            db.execute(
-                "select runtime_kind, session_id, transcript_start, transcript_end "
-                "from runtime_attempts "
-                "where parent_id=? and status='completed' "
-                "order by id desc limit 1",
-                (run.id,),
-            ).fetchone()
-            if run.status == "completed" else None
-        )
-        return run, event_attempts, result_attempt
-
-    def _hydrate_written_agent_run(self, row: sqlite3.Row, snapshot) -> AgentRun:
-        """Read native files only after the metadata transaction commits."""
-        from app.native_trajectory import (
-            hydrate_run_events_from_attempts,
-            read_native_result_json_from_attempt,
-        )
-
-        run, event_attempts, result_attempt = snapshot
-        return run.model_copy(update={
-            "tool_events": hydrate_run_events_from_attempts(
-                row, event_attempts, str(self.path.resolve())
-            ),
-            "final_result_json": (
-                read_native_result_json_from_attempt(row, result_attempt)
-                if run.status == "completed" else ""
-            ),
-        })
-
-    def next_agent_run_turn_attempt(
-        self,
-        reply_task_id: int,
-        execution_generation: str,
-        *,
-        role: AgentRole,
-        proposal_revision: int,
-    ) -> int:
-        """Return the next persisted attempt number for one Agent role/revision."""
-        role = AgentRole(role)
-        if not execution_generation.strip():
-            raise ValueError("execution_generation must be non-empty")
-        if proposal_revision < 0:
-            raise ValueError("proposal_revision must not be negative")
-        with self._connect() as db:
-            row = db.execute(
-                """select coalesce(max(turn_attempt), -1) + 1 as next_turn_attempt
-                from runs where task_id=? and execution_generation=? and role=?
-                  and proposal_revision=?""",
-                (
-                    reply_task_id,
-                    execution_generation,
-                    role.value,
-                    proposal_revision,
-                ),
-            ).fetchone()
-            return int(row["next_turn_attempt"])
-
-    def latest_completed_consumer_run_id_for_business_object(
-        self, business_object_key: str
-    ) -> int | None:
-        """The newest completed Consumer run on any task of one business object."""
-        if not business_object_key:
-            return None
-        with self._connect() as db:
-            row = db.execute(
-                """select runs.id from runs join tasks on tasks.id=runs.task_id
-                join task_inputs input on input.id=tasks.current_input_id
-                where tasks.kind='reply' and input.business_object_key=?
-                  and runs.role='consumer' and runs.status='completed'
-                order by runs.id desc limit 1""",
-                (business_object_key,),
-            ).fetchone()
-        return int(row["id"]) if row else None
-
-    def list_agent_runs_for_task_generation(
-        self,
-        reply_task_id: int,
-        execution_generation: str,
-        *,
-        load_events: bool = True,
-    ) -> list[AgentRun]:
-        with self._connect() as db:
-            rows = db.execute(
-                """select runs.*,
-                       case runs.role when 'consumer' then candidate.candidate_json
-                         when 'audit' then review.result_json end as adopted_result_json
-                from runs left join run_adopted_results candidate on candidate.consumer_run_id=runs.id
-                left join run_adopted_reviews review on review.audit_run_id=runs.id
-                where runs.task_id=? and runs.execution_generation=? and runs.role in ('consumer','audit')
-                order by runs.proposal_revision, case runs.role when 'consumer' then 0 else 1 end,
-                         runs.turn_attempt, runs.id""",
-                (reply_task_id, execution_generation),
-            ).fetchall()
-            runs = [
-                self._agent_run_from_row(row, db=db, load_events=False)
-                for row in rows
-            ]
-            event_attempts_by_run = {}
-            result_attempt_by_run = {}
-            if load_events and rows:
-                run_ids = [int(row["id"]) for row in rows]
-                placeholders = ",".join("?" for _ in run_ids)
-                event_attempts = db.execute(
-                    "select parent_id as agent_run_id, runtime_kind, session_id, transcript_reference, "
-                    "transcript_start, transcript_end, started_at, finished_at "
-                    f"from runtime_attempts where session_id<>'' and parent_id in ({placeholders}) order by parent_id,id",
-                    run_ids,
-                ).fetchall()
-                for attempt in event_attempts:
-                    event_attempts_by_run.setdefault(int(attempt["agent_run_id"]), []).append(attempt)
-                result_attempts = db.execute(
-                    "select parent_id as agent_run_id, runtime_kind, session_id, transcript_start, transcript_end "
-                    f"from runtime_attempts where status='completed' and parent_id in ({placeholders}) order by parent_id,id desc",
-                    run_ids,
-                ).fetchall()
-                for attempt in result_attempts:
-                    result_attempt_by_run.setdefault(int(attempt["agent_run_id"]), attempt)
-
-        if not load_events or not rows:
-            return runs
-        from app.native_trajectory import (
-            hydrate_run_events_from_attempts,
-            read_native_result_json_from_attempt,
-        )
-        db_path = str(self.path.resolve())
-        hydrated = []
-        for run, row in zip(runs, rows):
-            run_id = int(row["id"])
-            hydrated.append(run.model_copy(update={
-                "tool_events": hydrate_run_events_from_attempts(
-                    row, event_attempts_by_run.get(run_id, []), db_path
-                ),
-                "final_result_json": read_native_result_json_from_attempt(
-                    row, result_attempt_by_run.get(run_id)
-                ) if run.status == "completed" else "",
-            }))
-        return hydrated
-
-    def list_agent_run_summaries_for_terminal_runs(
-        self,
-        run_ids: list[int],
-    ) -> dict[int, list[AgentRun]]:
-        terminal_ids = list(
-            dict.fromkeys(
-                run_id for run_id in run_ids if type(run_id) is int and run_id > 0
-            )
-        )
-        if not terminal_ids:
-            return {}
-        placeholders = ", ".join("?" for _ in terminal_ids)
-        with self._connect() as db:
-            rows = db.execute(
-                f"""with terminal_runs as (
-                    select id as terminal_id, task_id, execution_generation from runs
-                    where id in ({placeholders}) and role in ('consumer','audit'))
-                select terminal_runs.terminal_id, runs.*,
-                       case runs.role when 'consumer' then candidate.candidate_json
-                         when 'audit' then review.result_json end as adopted_result_json
-                from terminal_runs join runs on runs.task_id=terminal_runs.task_id
-                  and runs.execution_generation=terminal_runs.execution_generation
-                left join run_adopted_results candidate on candidate.consumer_run_id=runs.id
-                left join run_adopted_reviews review on review.audit_run_id=runs.id
-                order by terminal_runs.terminal_id, runs.proposal_revision,
-                         case runs.role when 'consumer' then 0 else 1 end,
-                         runs.turn_attempt, runs.id""",
-                terminal_ids,
-            ).fetchall()
-            summaries: dict[int, list[AgentRun]] = {}
-            for row in rows:
-                terminal_id = int(row["terminal_id"])
-                summaries.setdefault(terminal_id, []).append(
-                    self._agent_run_from_row(row, db=db, load_events=False)
-                )
-            return summaries
-
     def agent_run_lease_is_active(
         self,
         run_id: int,
@@ -8547,54 +6534,6 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             )
 
 
-    def set_agent_runtime_attempt_session(
-        self,
-        attempt_id: int,
-        session_id: str,
-        transcript_reference: str | None = None,
-        *,
-        transcript_start: int | None = None,
-        owner: str = "legacy-runtime-owner",
-        now: str | datetime | None = None,
-    ) -> AgentRuntimeAttempt:
-        session_id = self._require_runtime_attempt_text(
-            session_id, field="session_id"
-        )
-        if transcript_reference is not None and not isinstance(
-            transcript_reference, str
-        ):
-            raise TypeError("transcript_reference must be a string")
-        with self._agent_run_write_transaction(now) as (db, (_, now_text)):
-            row = self._runtime_attempt_for_transition(db, attempt_id)
-            selected_reference = (
-                row["transcript_reference"]
-                if transcript_reference is None
-                else transcript_reference
-            )
-            if row["status"] not in {"starting", "running"}:
-                if (
-                    row["session_id"] == session_id
-                    and row["transcript_reference"] == selected_reference
-                ):
-                    return self._agent_runtime_attempt_from_row(row)
-                raise ValueError("cannot mutate terminal runtime attempt")
-            self._require_runtime_attempt_owner(row, owner=owner, now_text=now_text)
-            from app.run_entity_storage import update_runtime_attempt_cas
-            changes = {
-                "session_id": session_id,
-                "transcript_reference": selected_reference,
-                "transcript_start": row["transcript_start"] if transcript_start is None else transcript_start,
-                "transcript_end": max(row["transcript_end"], row["transcript_start"] if transcript_start is None else transcript_start),
-                "updated_at": now_text,
-            }
-            if update_runtime_attempt_cas(
-                db, attempt_id=attempt_id, expected={"status": row["status"]}, changes=changes
-            ) is None:
-                raise ValueError("runtime attempt transition conflict")
-            return self._agent_runtime_attempt_from_row(
-                self._runtime_attempt_for_transition(db, attempt_id)
-            )
-
     def fail_agent_runtime_attempt(
         self,
         attempt_id: int,
@@ -8724,110 +6663,6 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                 self._runtime_attempt_for_transition(db, attempt_id)
             )
 
-    def mark_agent_runtime_attempt_superseded(
-        self,
-        attempt_id: int,
-    ) -> AgentRuntimeAttempt:
-        with self._agent_run_write_transaction(None) as (db, (_, now_text)):
-            row = self._runtime_attempt_for_transition(db, attempt_id)
-            if row["status"] == "superseded":
-                return self._agent_runtime_attempt_from_row(row)
-            if row["status"] == "completed":
-                raise ValueError("cannot transition from completed runtime attempt")
-            if row["status"] != "failed":
-                raise ValueError("only failed runtime attempts can be superseded")
-            successor = db.execute(
-                """
-                select 1 from runtime_attempts as agent_runtime_attempts
-                where workload_kind=? and workload_key=? and attempt_number>?
-                limit 1
-                """,
-                (row["workload_kind"], row["workload_key"], row["attempt_number"]),
-            ).fetchone()
-            if successor is None:
-                raise ValueError("runtime attempt requires a durably claimed successor")
-            cursor = db.execute(
-                """
-                update runtime_attempts as agent_runtime_attempts
-                set status='superseded', updated_at=?
-                where agent_runtime_attempts.id=? and status='failed'
-                """,
-                (now_text, attempt_id),
-            )
-            if cursor.rowcount != 1:
-                raise ValueError("runtime attempt transition conflict")
-            return self._agent_runtime_attempt_from_row(
-                self._runtime_attempt_for_transition(db, attempt_id)
-            )
-
-    def list_agent_runtime_attempts(
-        self,
-        agent_run_id: int,
-    ) -> list[AgentRuntimeAttempt]:
-        with self._connect() as db:
-            rows = db.execute(
-                """
-                select * from runtime_attempts
-                where workload_kind='agent_run' and parent_id=?
-                order by attempt_number
-                """,
-                (agent_run_id,),
-            ).fetchall()
-            return [self._agent_runtime_attempt_from_row(row) for row in rows]
-
-    def list_agent_runtime_attempts_for_runs(
-        self,
-        agent_run_ids: list[int],
-    ) -> dict[int, list[AgentRuntimeAttempt]]:
-        run_ids = list(
-            dict.fromkeys(
-                run_id
-                for run_id in agent_run_ids
-                if type(run_id) is int and run_id > 0
-            )
-        )
-        attempts_by_run: dict[int, list[AgentRuntimeAttempt]] = {
-            run_id: [] for run_id in run_ids
-        }
-        if not run_ids:
-            return attempts_by_run
-        with self._connect() as db:
-            for start in range(0, len(run_ids), 800):
-                chunk = run_ids[start : start + 800]
-                placeholders = ", ".join("?" for _ in chunk)
-                rows = db.execute(
-                    f"select * from runtime_attempts "
-                    f"where workload_kind='agent_run' and parent_id in ({placeholders}) "
-                    "order by parent_id, attempt_number",
-                    tuple(chunk),
-                ).fetchall()
-                for row in rows:
-                    run_id = int(row["parent_id"])
-                    attempts_by_run[run_id].append(
-                        self._agent_runtime_attempt_from_row(row)
-                    )
-        return attempts_by_run
-
-    def list_runtime_operation_attempts(
-        self,
-        workload_kind: str,
-        workload_key: str,
-    ) -> list[AgentRuntimeAttempt]:
-        workload_kind, workload_key = self._validate_runtime_operation_workload(
-            workload_kind, workload_key
-        )
-        with self._connect() as db:
-            rows = db.execute(
-                """
-                select * from runtime_attempts
-                where workload_kind<>'agent_run'
-                  and workload_kind=? and workload_key=?
-                order by attempt_number
-                """,
-                (workload_kind, workload_key),
-            ).fetchall()
-            return [self._agent_runtime_attempt_from_row(row) for row in rows]
-
     def runtime_operation_parent_is_runnable(
         self,
         workload_kind: str,
@@ -8840,14 +6675,6 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             return self._runtime_operation_parent_exists(
                 db, workload_kind, workload_key
             )
-
-    def get_agent_runtime_attempt(self, attempt_id: int) -> AgentRuntimeAttempt | None:
-        with self._connect() as db:
-            row = db.execute(
-                'select * from runtime_attempts where id=?', (attempt_id,)
-            ).fetchone()
-            return None if row is None else self._agent_runtime_attempt_from_row(row)
-
 
     @staticmethod
     def _require_current_agent_run_write_access(
@@ -8901,320 +6728,6 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             """,
             (error_json, now_text, now_text, task_id, current_generation),
         )
-
-    def claim_agent_run(
-        self,
-        reply_task_id: int,
-        execution_generation: str,
-        *,
-        role: AgentRole,
-        proposal_revision: int,
-        turn_attempt: int,
-        parent_agent_run_id: int | None,
-        operation_id: str,
-        owner: str,
-        fresh_session: bool = False,
-        lease_seconds: int = 1800,
-        now: str | datetime | None = None,
-    ) -> AgentRunClaim:
-        role = AgentRole(role)
-        if not execution_generation.strip():
-            raise ValueError("execution_generation must be non-empty")
-        if proposal_revision < 0:
-            raise ValueError("proposal_revision must not be negative")
-        if turn_attempt < 0:
-            raise ValueError("turn_attempt must not be negative")
-        if parent_agent_run_id is not None and parent_agent_run_id <= 0:
-            raise ValueError("parent_agent_run_id must be positive")
-        operation_id = operation_id.strip()
-        if role is AgentRole.CONSUMER and operation_id:
-            raise ValueError("Consumer operation_id must be empty")
-        if role is AgentRole.AUDIT and not operation_id:
-            raise ValueError("Audit operation_id must be non-empty")
-        if (
-            role is AgentRole.CONSUMER
-            and proposal_revision == 0
-            and parent_agent_run_id is not None
-        ):
-            raise ValueError("Initial Consumer parent must be empty")
-        if (
-            role is AgentRole.CONSUMER
-            and proposal_revision > 0
-            and parent_agent_run_id is None
-        ):
-            raise ValueError("Revised Consumer parent must be non-empty")
-        if not owner.strip():
-            raise ValueError("owner must be non-empty")
-        if lease_seconds <= 0:
-            raise ValueError("lease_seconds must be positive")
-        with self._agent_run_write_transaction(now) as (
-            db,
-            (now_value, now_text),
-        ):
-            lease_expires_at = (
-                now_value + timedelta(seconds=lease_seconds)
-            ).strftime("%Y-%m-%d %H:%M:%S")
-            task = db.execute(
-                "select execution_generation from tasks where id=? and kind='reply'",
-                (reply_task_id,),
-            ).fetchone()
-            if task is None:
-                raise ValueError("reply task does not exist")
-            if task["execution_generation"] != execution_generation:
-                raise ValueError("reply task execution generation mismatch")
-            parent = None
-            if role is AgentRole.AUDIT and parent_agent_run_id is not None:
-                parent = db.execute(
-                    """select id from runs where id=? and role='consumer' and task_id=?
-                      and execution_generation=? and proposal_revision=?""",
-                    (
-                        parent_agent_run_id,
-                        reply_task_id,
-                        execution_generation,
-                        proposal_revision,
-                    ),
-                ).fetchone()
-                if parent is None:
-                    raise ValueError(
-                        "Audit parent must be the matching Consumer turn"
-                    )
-            if role is AgentRole.CONSUMER and proposal_revision > 0:
-                parent = db.execute(
-                    """select id from runs where id=? and role='audit' and task_id=?
-                      and execution_generation=? and proposal_revision=?""",
-                    (
-                        parent_agent_run_id,
-                        reply_task_id,
-                        execution_generation,
-                        proposal_revision - 1,
-                    ),
-                ).fetchone()
-                if parent is None:
-                    raise ValueError(
-                        "Revised Consumer parent must be the previous Audit turn"
-                    )
-            prior_revision_predicate = (
-                "proposal_revision<=?" if role is AgentRole.AUDIT
-                else "proposal_revision=?"
-            )
-            prior_session = db.execute(
-                f"""
-                select case
-                  when status='failed' and json_valid(structured_error_json)
-                  then case when json_type(structured_error_json, '$.session_continuable')='false'
-                    then '' else session_id end
-                  else session_id end as session_id
-                from runs
-                where task_id=? and execution_generation=? and role=?
-                  and {prior_revision_predicate}
-                order by proposal_revision desc, turn_attempt desc, id desc
-                limit 1
-                """,
-                (
-                    reply_task_id,
-                    execution_generation,
-                    role.value,
-                    proposal_revision,
-                ),
-            ).fetchone()
-            codex_session_id = (
-                str(prior_session["session_id"])
-                if prior_session is not None and not fresh_session
-                else ""
-            )
-            cursor = db.execute(
-                """insert or ignore into runs
-                (task_id,execution_generation,role,proposal_revision,turn_attempt,parent_id,
-                 operation_id,session_id,lease_owner,lease_expires_at,started_at,created_at,
-                 updated_at,status,transcript_start,transcript_end,structured_error_json,error,completed_at)
-                values (?,?,?,?,?,?,?,?,?,?,?,?,?,'running',0,0,'',NULL,'')""",
-                (reply_task_id, execution_generation, role.value, proposal_revision,
-                 turn_attempt, parent_agent_run_id, operation_id, codex_session_id,
-                 owner, lease_expires_at, now_text, now_text, now_text),
-            )
-            claimed = cursor.rowcount == 1
-            row = db.execute(
-                """select runs.* from runs join tasks on tasks.id=runs.task_id
-                where runs.task_id=? and tasks.kind='reply' and runs.execution_generation=? and runs.role=?
-                  and runs.proposal_revision=? and runs.turn_attempt=?""",
-                (
-                    reply_task_id,
-                    execution_generation,
-                    role.value,
-                    proposal_revision,
-                    turn_attempt,
-                ),
-            ).fetchone()
-            if row is None:
-                raise RuntimeError("agent run claim did not create a row")
-            if (
-                row["parent_id"] != parent_agent_run_id
-                or row["operation_id"] != operation_id
-            ):
-                raise ValueError("conflicting agent turn identity")
-            if (
-                not claimed
-                and row["status"] == "running"
-                and row["lease_expires_at"] <= now_text
-            ):
-                reclaimed = db.execute(
-                    """update runs set lease_owner=?, lease_expires_at=?, updated_at=?
-                    where id=? and role in ('consumer','audit') and status='running' and lease_expires_at<=?""",
-                    (owner, lease_expires_at, now_text, row["id"], now_text),
-                )
-                claimed = reclaimed.rowcount == 1
-                row = db.execute("select * from runs where id=?", (row["id"],)).fetchone()
-            snapshot = self._agent_run_native_snapshot(row, db=db)
-        return AgentRunClaim(
-            run=self._hydrate_written_agent_run(row, snapshot),
-            claimed=claimed,
-        )
-
-    def renew_agent_run_lease(
-        self,
-        run_id: int,
-        *,
-        owner: str,
-        lease_seconds: int = 1800,
-        now: str | datetime | None = None,
-    ) -> AgentRun:
-        if not owner.strip():
-            raise ValueError("owner must be non-empty")
-        if lease_seconds <= 0:
-            raise ValueError("lease_seconds must be positive")
-        with self._agent_run_write_transaction(now) as (
-            db,
-            (now_value, now_text),
-        ):
-            self._require_current_agent_run_write_access(
-                db,
-                run_id,
-                owner=owner,
-                now_text=now_text,
-                expected_status="running",
-                status_error="agent run lease requires running status",
-            )
-            lease_expires_at = (
-                now_value + timedelta(seconds=lease_seconds)
-            ).strftime("%Y-%m-%d %H:%M:%S")
-            cursor = db.execute(
-                """
-                update runs
-                set lease_expires_at=?, updated_at=?
-                where id=? and role in ('consumer','audit') and status='running' and lease_owner=?
-                  and lease_expires_at>?
-                """,
-                (
-                    lease_expires_at,
-                    now_text,
-                    run_id,
-                    owner,
-                    now_text,
-                ),
-            )
-            if cursor.rowcount != 1:
-                row = db.execute(
-                    "select * from runs where id=? and role in ('consumer','audit')",
-                    (run_id,),
-                ).fetchone()
-                if row is None:
-                    raise ValueError("agent run does not exist")
-                if row["status"] != "running":
-                    raise AgentRunLeaseLostError(f"agent run lease lost: {run_id}")
-                raise AgentRunLeaseLostError(f"agent run lease lost: {run_id}")
-            updated = db.execute(
-                "select * from runs where id=? and role in ('consumer','audit')",
-                (run_id,),
-            ).fetchone()
-            snapshot = self._agent_run_native_snapshot(updated, db=db)
-        return self._hydrate_written_agent_run(updated, snapshot)
-
-    def set_agent_run_session(
-        self,
-        run_id: int,
-        codex_session_id: str,
-        *,
-        owner: str,
-        transcript_start_line: int = 0,
-        allow_session_handoff: bool = False,
-        now: str | datetime | None = None,
-    ) -> AgentRun:
-        if not codex_session_id.strip():
-            raise ValueError("codex_session_id must be non-empty")
-        if not owner.strip():
-            raise ValueError("owner must be non-empty")
-        if transcript_start_line < 0:
-            raise ValueError("transcript_start_line must not be negative")
-        with self._agent_run_write_transaction(now) as (db, (_, now_text)):
-            self._require_current_agent_run_write_access(
-                db,
-                run_id,
-                owner=owner,
-                now_text=now_text,
-                status_error="agent run session requires running status",
-            )
-            current = db.execute(
-                "select role, session_id from runs where id=?",
-                (run_id,),
-            ).fetchone()
-            if current is None:
-                raise ValueError("agent run does not exist")
-            current_session_id = str(current["session_id"] or "")
-            replace_session = (
-                allow_session_handoff
-                and bool(current_session_id)
-                and current_session_id != codex_session_id
-            )
-            cursor = db.execute(
-                """
-                update runs
-                set session_id=case
-                        when session_id='' or ? then ? else session_id
-                    end,
-                    transcript_start=case
-                        when session_id='' or ? then ? else transcript_start
-                    end,
-                    transcript_end=max(transcript_end, ?),
-                    updated_at=?
-                where id=? and role in ('consumer','audit') and status='running' and lease_owner=?
-                  and lease_expires_at>?
-                  and (session_id='' or session_id=? or ?)
-                """,
-                (
-                    int(replace_session),
-                    codex_session_id,
-                    int(replace_session),
-                    transcript_start_line,
-                    transcript_start_line,
-                    now_text,
-                    run_id,
-                    owner,
-                    now_text,
-                    codex_session_id,
-                    int(replace_session),
-                ),
-            )
-            if cursor.rowcount != 1:
-                row = db.execute(
-                    "select * from runs where id=?",
-                    (run_id,),
-                ).fetchone()
-                if row is None:
-                    raise ValueError("agent run does not exist")
-                if row["status"] != "running":
-                    raise ValueError("agent run session requires running status")
-                if (
-                    row["lease_owner"] != owner
-                    or row["lease_expires_at"] <= now_text
-                ):
-                    raise AgentRunLeaseLostError(f"agent run lease lost: {run_id}")
-                raise ValueError("agent run session cannot be replaced")
-            updated = db.execute(
-                "select * from runs where id=? and role in ('consumer','audit')",
-                (run_id,),
-            ).fetchone()
-            snapshot = self._agent_run_native_snapshot(updated, db=db)
-        return self._hydrate_written_agent_run(updated, snapshot)
 
     def append_agent_run_event(
         self,
@@ -11154,7 +8667,8 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
         recovery_code: str = "",
         reset_runtime_sessions: bool = False,
     ) -> ReplyTask:
-        """Reopen a failed Consumer or Audit turn in a new runtime generation.
+        """Reopen a failed Consumer or Audit turn, or a failed execution of an
+        approved Audit, in a new runtime generation.
 
         The generation isolates immutable run history; it is not a new
         conversation.  A repaired turn resumes a still-accessible route
@@ -11174,8 +8688,10 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                 (task_id, task["execution_generation"] if task else None),
             ).fetchone()
             if not task or task["kind"] != "reply" or task["status"] != "failed" or not row \
-                    or int(row["id"]) != run_id or row["status"] != "failed" \
-                    or row["role"] not in {AgentRole.CONSUMER.value, AgentRole.AUDIT.value}:
+                    or int(row["id"]) != run_id \
+                    or row["role"] not in {AgentRole.CONSUMER.value, AgentRole.AUDIT.value} \
+                    or not (row["status"] == "failed"
+                            or (row["role"] == AgentRole.AUDIT.value and row["status"] == "completed")):
                 raise ValueError("failed reply task is not retryable")
             if reset_runtime_sessions:
                 input_id = task["claimed_input_id"] or task["current_input_id"]
@@ -13342,1312 +10858,6 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             if changed != 1:
                 raise ValueError("only confirmed stale writing candidate can be resolved to unknown")
 
-    @staticmethod
-    def _native_meeting_alignment_job(db: sqlite3.Connection, task_id: int) -> MeetingAlignmentJob | None:
-        from app.task_entity_storage import get_task
-
-        task = get_task(db, task_id)
-        if task is None or task["kind"] != "meeting_alignment":
-            return None
-        parameters = task["parameters"]
-        result = db.execute(
-            "select * from task_results where task_id=? and result_kind='meeting_alignment'",
-            (task_id,),
-        ).fetchone()
-        output = {} if result is None else dict(result)
-        values = {
-            "id": task_id, "meeting_id": parameters["meeting_id"],
-            "title": parameters.get("title", ""), "source_json": parameters.get("source_json", "{}"),
-            "participants_json": parameters.get("participants_json", "[]"),
-            "ended_at": parameters.get("ended_at", ""), "eligible_at": parameters.get("eligible_at", ""),
-            "status": task["status"], "attempts": task["attempts"] or 0,
-            "locked_at": task["locked_at"], "available_at": task["available_at"] or "",
-            "error": task["error"] or "", "created_at": task["created_at"],
-            "updated_at": task["updated_at"],
-            **{name: output.get(name) for name in (
-                "decision_json", "target_kind", "target_id", "target_title", "mentions_json",
-                "final_message", "send_result_json", "calendar_summary_status",
-                "calendar_summary_result_json",
-            )},
-        }
-        defaults = {"decision_json": "{}", "target_kind": "", "target_id": "", "target_title": "",
-                    "mentions_json": "[]", "final_message": "", "send_result_json": "{}",
-                    "calendar_summary_status": "not_started", "calendar_summary_result_json": "{}"}
-        for name, default in defaults.items():
-            if values[name] is None:
-                values[name] = default
-        return MeetingAlignmentJob.model_validate(values)
-
-    @staticmethod
-    def _meeting_alignment_run_from_row(
-        row: sqlite3.Row,
-        ref: object,
-    ) -> MeetingAlignmentRun:
-        from app.native_standalone import NativeStandaloneDecision, meeting_decision
-
-        values = {key: row[key] for key in row.keys() if key in MeetingAlignmentRun.model_fields}
-        if "task_id" in row.keys():
-            values.setdefault("task_id", row["task_id"])
-        if "completed_at" in row.keys():
-            values.setdefault("finished_at", row["completed_at"] or "")
-        if "session_id" in row.keys():
-            values.setdefault("codex_session_id", row["session_id"] or "")
-        if "transcript_start" in row.keys():
-            values.setdefault("codex_transcript_start_line", row["transcript_start"] or 0)
-        if "transcript_end" in row.keys():
-            values.setdefault("codex_transcript_end_line", row["transcript_end"] or 0)
-        native = (meeting_decision(ref) if ref is not None else
-                  NativeStandaloneDecision(
-                      False, "native_reference_unavailable",
-                      tool_events_reason="native_reference_unavailable",
-                  ))
-        values.update(
-            decision_json=native.decision_json,
-            audit_summary=native.audit_summary,
-            audit_tool_events_json=native.audit_tool_events_json,
-            native_available=native.available,
-            native_reason=native.reason,
-            tool_events_available=native.tool_events_available,
-            tool_events_reason=native.tool_events_reason,
-        )
-        return MeetingAlignmentRun.model_validate(values)
-
-    @staticmethod
-    def _validate_meeting_alignment_status(status: object) -> str:
-        return TypeAdapter(MeetingAlignmentQueueStatus).validate_python(status)
-
-    def attach_meeting_alignment_segment(
-        self,
-        job_id: int,
-        *,
-        segment_id: str,
-        eligible_at: str,
-        status: str,
-    ) -> bool:
-        """Record a later recording of a meeting and reopen its job to re-summarise.
-
-        Returns False when this recording is already attached, so a repeated scan
-        does not keep reopening a job that is already covering it.
-        """
-        with self._immediate_write_transaction() as db:
-            from app.task_entity_storage import get_task, update_task_cas
-
-            row = db.execute(
-                "select id from tasks where kind='meeting_alignment' and id=?",
-                (job_id,),
-            ).fetchone()
-            if row is None:
-                return False
-            task = get_task(db, job_id)
-            assert task is not None
-            source_json = task["parameters"].get("source_json", "{}")
-            try:
-                source = json.loads(source_json or "{}")
-            except (TypeError, ValueError):
-                source = {}
-            segments = source.get("extra_segment_ids")
-            segments = list(segments) if isinstance(segments, list) else []
-            if segment_id in segments:
-                return False
-            segments.append(segment_id)
-            source["extra_segment_ids"] = segments
-            params = {**task["parameters"], "source_json": json.dumps(source, ensure_ascii=False, sort_keys=True),
-                      "eligible_at": eligible_at}
-            changed = update_task_cas(
-                db, task_id=job_id, expected={"status": task["status"]},
-                changes={"status": status, "attempts": 0, "locked_at": None,
-                         "available_at": "", "error": "", "updated_at": db.execute("select current_timestamp").fetchone()[0]},
-                parameters=params,
-            )
-            return changed is not None
-
-    def upsert_meeting_alignment_job(
-        self,
-        *,
-        meeting_id: str,
-        title: str,
-        source_json: str,
-        participants_json: str,
-        ended_at: str,
-        eligible_at: str,
-        status: MeetingAlignmentQueueStatus,
-    ) -> int:
-        validated_status = self._validate_meeting_alignment_status(status)
-        from app.task_entity_storage import associate_business_key, create_task, get_task
-
-        with self._immediate_write_transaction() as db:
-            existing = db.execute(
-                "select id from tasks where kind='meeting_alignment' and json_extract(parameters_json,'$.meeting_id')=?",
-                (meeting_id,),
-            ).fetchone()
-            if existing is None:
-                task = create_task(db, values={"kind": "meeting_alignment", "status": validated_status,
-                    "available_at": "", "attempts": 0, "error": "", "locked_at": None,
-                    "created_at": db.execute("select current_timestamp").fetchone()[0],
-                    "updated_at": db.execute("select current_timestamp").fetchone()[0]}, parameters={
-                    "meeting_id": meeting_id, "title": title, "source_json": source_json,
-                    "participants_json": participants_json, "ended_at": ended_at, "eligible_at": eligible_at})
-                task_id = int(task["id"])
-                associate_business_key(db, task_id=task_id,
-                    business_key=f"meeting-alignment:{task_id}:{meeting_id}")
-                db.execute(
-                    "insert into task_results(task_id,result_kind,decision_json,target_kind,target_id,target_title,"
-                    "mentions_json,final_message,send_result_json,calendar_summary_status,calendar_summary_result_json) "
-                    "values(?,'meeting_alignment','{}','','','','[]','','{}','not_started','{}')",
-                    (task_id,),
-                )
-                return task_id
-            task_id = int(existing["id"])
-            task = get_task(db, task_id)
-            assert task is not None
-            if task["status"] == "waiting":
-                parameters = {**task["parameters"], "title": title, "source_json": source_json,
-                    "participants_json": participants_json, "ended_at": ended_at, "eligible_at": eligible_at}
-                from app.task_entity_storage import update_task_cas
-                update_task_cas(db, task_id=task_id, expected={"status": "waiting"},
-                    changes={"status": validated_status, "updated_at": db.execute("select current_timestamp").fetchone()[0]},
-                    parameters=parameters)
-            return task_id
-
-    def get_meeting_alignment_job(self, job_id: int) -> MeetingAlignmentJob:
-        with self._connect() as db:
-            job = self._native_meeting_alignment_job(db, job_id)
-            if job is None:
-                raise ValueError(f"meeting alignment job not found: {job_id}")
-            return job
-
-    def get_meeting_delivery_key(self, task_id: int) -> str:
-        from app.task_entity_storage import get_meeting_delivery_key
-
-        with self._connect() as db:
-            return get_meeting_delivery_key(db, task_id)
-
-    def find_meeting_alignment_job_for_segment(
-        self,
-        *,
-        title: str,
-        started_at: str,
-        ended_at: str,
-        max_gap: timedelta,
-    ) -> MeetingAlignmentJob | None:
-        """The job for the meeting this recording belongs to, if one exists.
-
-        One meeting can be recorded in several parts, and each part arrives with
-        its own provider id, so the id alone cannot tell two recordings of one
-        meeting apart from two meetings. Same title within `max_gap` of an
-        existing job's own span is the same meeting.
-        """
-        segment_start = datetime.fromisoformat(started_at)
-        segment_end = datetime.fromisoformat(ended_at)
-        with self._connect() as db:
-            ids = [int(row[0]) for row in db.execute(
-                "select id from tasks where kind='meeting_alignment' and json_extract(parameters_json,'$.title')=? "
-                "order by datetime(json_extract(parameters_json,'$.ended_at')) desc,id desc limit 50", (title,))]
-            jobs = [self._native_meeting_alignment_job(db, task_id) for task_id in ids]
-        for job in jobs:
-            if job is None:
-                continue
-            other_start, other_end = _meeting_alignment_job_span(job)
-            if other_start is None or other_end is None:
-                continue
-            if segment_start - other_end <= max_gap and other_start - segment_end <= max_gap:
-                return job
-        return None
-
-    def get_meeting_alignment_job_by_meeting_id(
-        self,
-        meeting_id: str,
-    ) -> MeetingAlignmentJob | None:
-        with self._connect() as db:
-            row = db.execute("select id from tasks where kind='meeting_alignment' and json_extract(parameters_json,'$.meeting_id')=?", (meeting_id,)).fetchone()
-            return None if row is None else self._native_meeting_alignment_job(db, int(row["id"]))
-
-    def list_sent_meeting_alignment_jobs(self) -> list[MeetingAlignmentJob]:
-        """Return delivered meeting conclusions in stable chronological order."""
-        with self._connect() as db:
-            ids = [int(row[0]) for row in db.execute(
-                "select t.id from tasks t join task_results r on r.task_id=t.id and r.result_kind='meeting_alignment' "
-                "where t.kind='meeting_alignment' and t.status='sent' and trim(r.final_message)<>'' "
-                "order by datetime(json_extract(t.parameters_json,'$.ended_at')),t.id")]
-            return [job for task_id in ids if (job := self._native_meeting_alignment_job(db, task_id)) is not None]
-
-    def list_meeting_alignment_jobs_ended_between(
-        self, start: str, end: str
-    ) -> list[MeetingAlignmentJob]:
-        """Every discovered meeting that ended in [start, end), oldest first."""
-        with self._connect() as db:
-            ids = [int(row[0]) for row in db.execute(
-                "select id from tasks where kind='meeting_alignment' "
-                "and datetime(json_extract(parameters_json,'$.ended_at'))>=datetime(?) "
-                "and datetime(json_extract(parameters_json,'$.ended_at'))<datetime(?) "
-                "order by datetime(json_extract(parameters_json,'$.ended_at')),id", (start, end))]
-            return [job for task_id in ids if (job := self._native_meeting_alignment_job(db, task_id)) is not None]
-
-    def recurring_meeting_group_targets(self, title: str) -> list[tuple[str, str, int]]:
-        with self._connect() as db:
-            rows = db.execute(
-                "select r.target_id,max(r.target_title) as target_title,count(*) as sent_count "
-                "from tasks t join task_results r on r.task_id=t.id and r.result_kind='meeting_alignment' "
-                "where t.kind='meeting_alignment' and json_extract(t.parameters_json,'$.title')=? "
-                "and t.status='sent' and r.target_kind='group' and trim(r.target_id)<>'' and trim(r.final_message)<>'' "
-                "group by r.target_id having count(*)>=2 "
-                "order by sent_count desc,max(t.id) desc limit 5",
-                (title,),
-            ).fetchall()
-        return [
-            (str(row["target_id"]), str(row["target_title"]), int(row["sent_count"]))
-            for row in rows
-        ]
-
-
-    def claim_meeting_alignment_jobs(
-        self,
-        limit: int,
-        now: str,
-    ) -> list[MeetingAlignmentJob]:
-        if limit <= 0:
-            return []
-        from app.task_entity_storage import update_task_cas
-        with self._immediate_write_transaction() as db:
-            rows = db.execute(
-                "select id,status,locked_at,attempts,available_at,parameters_json from tasks "
-                "where kind='meeting_alignment' and status in ('waiting','pending','retry') "
-                "and datetime(json_extract(parameters_json,'$.eligible_at'))<=datetime(?) "
-                "and (coalesce(available_at,'')='' or datetime(available_at)<=datetime(?)) "
-                "order by max(datetime(json_extract(parameters_json,'$.eligible_at')) ,"
-                "coalesce(datetime(nullif(available_at,'')),datetime(json_extract(parameters_json,'$.eligible_at')))),id limit ?",
-                (now, now, limit),
-            ).fetchall()
-            jobs = []
-            stamp = db.execute("select current_timestamp").fetchone()[0]
-            for row in rows:
-                task_id = int(row["id"])
-                changed = update_task_cas(db, task_id=task_id,
-                    expected={"status": row["status"], "locked_at": row["locked_at"]},
-                    changes={"status": "processing", "attempts": (row["attempts"] or 0) + 1,
-                             "locked_at": stamp, "updated_at": stamp})
-                if changed is not None:
-                    job = self._native_meeting_alignment_job(db, task_id)
-                    if job is not None:
-                        jobs.append(job)
-            return sorted(jobs, key=lambda job: (
-                max(self._parse_stored_timestamp(job.eligible_at),
-                    self._parse_stored_timestamp(job.available_at or job.eligible_at)), job.id))
-
-    def update_meeting_alignment_job(self, job_id: int, **values: object) -> None:
-        if not values:
-            return
-        allowed_columns = {
-            "title",
-            "source_json",
-            "participants_json",
-            "ended_at",
-            "eligible_at",
-            "status",
-            "locked_at",
-            "available_at",
-            "error",
-            "decision_json",
-            "target_kind",
-            "target_id",
-            "target_title",
-            "mentions_json",
-            "final_message",
-            "send_result_json",
-            "calendar_summary_status",
-            "calendar_summary_result_json",
-        }
-        filtered = self._filter_allowed_values(values, allowed_columns)
-        settled_status = filtered.get("status")
-        release_ready_lock_on_transition = False
-        if "status" in filtered:
-            filtered["status"] = self._validate_meeting_alignment_status(
-                filtered["status"]
-            )
-            if (
-                filtered["status"] == "ready_to_send"
-                and "locked_at" not in filtered
-            ):
-                release_ready_lock_on_transition = True
-                filtered.setdefault("available_at", "")
-            elif filtered["status"] in {
-                "waiting",
-                "pending",
-                "no_action",
-                "sent",
-                "retry",
-                "failed",
-                "quarantined",
-                "skipped",
-                "needs_human",
-            }:
-                filtered.setdefault("locked_at", None)
-        from app.task_entity_storage import get_task, update_task_cas
-        lifecycle_fields = {name: filtered.pop(name) for name in tuple(filtered)
-                            if name in {"status", "locked_at", "available_at", "error"}}
-        with self._immediate_write_transaction() as db:
-            task = get_task(db, job_id)
-            if task is None or task["kind"] != "meeting_alignment":
-                return
-            parameters = {name: filtered.pop(name) for name in tuple(filtered)
-                          if name in {"title", "source_json", "participants_json", "ended_at", "eligible_at"}}
-            results = filtered
-            if lifecycle_fields.get("status") in {"waiting", "pending", "no_action", "sent", "retry", "failed", "quarantined", "skipped", "needs_human"}:
-                lifecycle_fields.setdefault("locked_at", None)
-            if release_ready_lock_on_transition and lifecycle_fields.get("status") == "ready_to_send":
-                lifecycle_fields.setdefault("available_at", "")
-                if task["status"] != "ready_to_send":
-                    lifecycle_fields.setdefault("locked_at", None)
-            if lifecycle_fields:
-                lifecycle_fields["updated_at"] = db.execute("select current_timestamp").fetchone()[0]
-                update_task_cas(db, task_id=job_id,
-                    expected={"status": task["status"], "locked_at": task["locked_at"]},
-                    changes=lifecycle_fields,
-                    parameters={**task["parameters"], **parameters} if parameters else None)
-            elif parameters:
-                update_task_cas(db, task_id=job_id,
-                    expected={"status": task["status"]}, changes={"updated_at": db.execute("select current_timestamp").fetchone()[0]},
-                    parameters={**task["parameters"], **parameters})
-            if results:
-                inserted = {
-                    "task_id": job_id, "result_kind": "meeting_alignment",
-                    "decision_json": "{}", "target_kind": "", "target_id": "", "target_title": "",
-                    "mentions_json": "[]", "final_message": "", "send_result_json": "{}",
-                    "calendar_summary_status": "not_started", "calendar_summary_result_json": "{}",
-                    **results,
-                }
-                columns = list(inserted)
-                db.execute(
-                    f"insert into task_results({','.join(columns)}) values({','.join('?' for _ in columns)}) "
-                    f"on conflict(task_id,result_kind) do update set {','.join(f'{name}=excluded.{name}' for name in results)}",
-                    tuple(inserted.values()),
-                )
-        if settled_status in {"sent", "skipped"}:
-            self.compact_meeting_consumer_input(job_id)
-
-    def compact_meeting_consumer_input(self, job_id: int) -> bool:
-        """Retire nonreplayable input only after every field has an exact source."""
-        from app.meeting_consumer_source import (
-            compact_meeting_consumer, scheduled_consumer_source_fields,
-        )
-
-        job = self.get_meeting_alignment_job(job_id)
-        if job.status not in {"sent", "skipped"}:
-            return False
-        if "scheduled_consumer" not in json.loads(job.source_json):
-            return False
-        with self._connect() as db:
-            attempts = db.execute(
-                "select a.runtime_kind,a.session_id,a.transcript_start,a.transcript_end "
-                "from runtime_attempts a join runs r on a.parent_id=r.id "
-                "join run_provenance p on p.run_id=r.id and p.source_type='meeting_alignment_runs' "
-                "where r.task_id=? and a.status not in ('starting','running') order by a.id desc",
-                (job_id,),
-            ).fetchall()
-        compact = compact_meeting_consumer(job.source_json, attempts,
-            source_reader=lambda context: scheduled_consumer_source_fields(self, context))
-        if compact is None:
-            return False
-        from app.task_entity_storage import get_task, update_task_cas
-        with self._immediate_write_transaction() as db:
-            task = get_task(db, job_id)
-            if task is None or task["kind"] != "meeting_alignment" or task["status"] not in {"sent", "skipped"}:
-                return False
-            if task["parameters"].get("source_json", "{}") != job.source_json:
-                return False
-            parameters = {**task["parameters"], "source_json": compact}
-            changed = update_task_cas(db, task_id=job_id,
-                expected={"status": task["status"], "updated_at": task["updated_at"]},
-                changes={"updated_at": db.execute("select current_timestamp").fetchone()[0]},
-                parameters=parameters)
-            return changed is not None
-
-    def compact_terminal_meeting_consumer_inputs(self) -> dict[str, int]:
-        """One explicit migration batch; normal writes compact their own job."""
-        with self._connect() as db:
-            ids = [int(row[0]) for row in db.execute(
-                "select id from tasks where kind='meeting_alignment' and status in ('sent','skipped')"
-            )]
-        compacted = sum(self.compact_meeting_consumer_input(job_id) for job_id in ids)
-        return {"examined": len(ids), "compacted": compacted}
-
-
-    def claim_ready_to_send_meeting_alignment_jobs(
-        self,
-        limit: int,
-        now: str,
-    ) -> list[MeetingAlignmentJob]:
-        if limit <= 0:
-            return []
-        token = uuid4().hex
-        from app.task_entity_storage import update_task_cas
-        with self._connect() as db:
-            candidate = db.execute(
-                "select 1 from tasks where kind='meeting_alignment' and status='ready_to_send' and locked_at is null "
-                "and (coalesce(available_at,'')='' or datetime(available_at)<=datetime(?)) "
-                "limit 1",
-                (now,),
-            ).fetchone()
-            if candidate is None:
-                return []
-        with claim_connection(self, immediate=True) as db:
-            if db is None:
-                return []
-            ids = [int(row[0]) for row in db.execute(
-                "select id from tasks where kind='meeting_alignment' and status='ready_to_send' "
-                "and locked_at is null and (coalesce(available_at,'')='' or datetime(available_at)<=datetime(?)) "
-                "order by id limit ?", (now, limit))]
-            jobs = []
-            stamp = db.execute("select current_timestamp").fetchone()[0]
-            for task_id in ids:
-                changed = update_task_cas(db, task_id=task_id,
-                    expected={"status": "ready_to_send", "locked_at": None},
-                    changes={"locked_at": stamp, "updated_at": stamp})
-                if changed is None:
-                    continue
-                upsert_meeting_alignment_delivery_claim(
-                    db, job_id=task_id, claim_token=token,
-                )
-                job = self._native_meeting_alignment_job(db, task_id)
-                if job is not None:
-                    jobs.append(job.model_copy(update={"delivery_claim_token": token}))
-            return jobs
-
-    def claim_ready_to_send_meeting_alignment_job(
-        self, job_id: int, *, now: str
-    ) -> MeetingAlignmentJob | None:
-        if job_id <= 0:
-            raise ValueError("meeting alignment job id must be positive")
-        from app.task_entity_storage import update_task_cas
-        with claim_connection(self, immediate=True) as db:
-            if db is None:
-                return None
-            row = db.execute("select status,locked_at,available_at from tasks "
-                "where id=? and kind='meeting_alignment'", (job_id,)).fetchone()
-            if row is None or row["status"] != "ready_to_send" or row["locked_at"] is not None or (
-                row["available_at"] and db.execute("select datetime(?)<=datetime(?)", (row["available_at"], now)).fetchone()[0] != 1
-            ):
-                return None
-            stamp = db.execute("select current_timestamp").fetchone()[0]
-            if update_task_cas(db, task_id=job_id, expected={"status": "ready_to_send", "locked_at": None},
-                               changes={"locked_at": stamp, "updated_at": stamp}) is None:
-                return None
-            token = uuid4().hex
-            upsert_meeting_alignment_delivery_claim(
-                db, job_id=job_id, claim_token=token,
-            )
-            job = self._native_meeting_alignment_job(db, job_id)
-            return None if job is None else job.model_copy(update={"delivery_claim_token": token})
-
-    def release_ready_to_send_meeting_alignment_claims(
-        self, jobs: list[MeetingAlignmentJob]
-    ) -> None:
-        if not jobs:
-            return
-        from app.task_entity_storage import update_task_cas
-        with self._immediate_write_transaction() as db:
-            stamp = db.execute("select current_timestamp").fetchone()[0]
-            for job in jobs:
-                claim = db.execute("select td_claim_token from actions where record_type='meeting_alignment_delivery_claims' "
-                    "and td_claim_job_id=?", (job.id,)).fetchone()
-                if claim is None or claim[0] != job.delivery_claim_token or not job.delivery_claim_token:
-                    continue
-                update_task_cas(db, task_id=job.id,
-                    expected={"status": "ready_to_send", "locked_at": job.locked_at},
-                    changes={"locked_at": None, "updated_at": stamp})
-                db.execute("delete from actions where record_type='meeting_alignment_delivery_claims' "
-                           "and td_claim_job_id=? and td_claim_token=?", (job.id, job.delivery_claim_token))
-
-    def schedule_ready_to_send_meeting_alignment_retry(
-        self,
-        job_id: int,
-        *,
-        error: str,
-        available_at: str,
-    ) -> MeetingAlignmentJob:
-        from app.task_entity_storage import get_task, update_task_cas
-        with self._immediate_write_transaction() as db:
-            task = get_task(db, job_id)
-            if task is None or task["kind"] != "meeting_alignment" or task["status"] != "ready_to_send" or task["locked_at"] is None:
-                raise ValueError(
-                    "ready meeting retry requires an exclusive claim"
-                )
-            updated = update_task_cas(db, task_id=job_id,
-                expected={"status": "ready_to_send", "locked_at": task["locked_at"]},
-                changes={"attempts": (task["attempts"] or 0) + 1, "available_at": available_at,
-                         "error": error, "locked_at": None,
-                         "updated_at": db.execute("select current_timestamp").fetchone()[0]})
-            assert updated is not None
-            return self._native_meeting_alignment_job(db, job_id)
-
-    def reset_ready_to_send_meeting_alignment_jobs(
-        self,
-    ) -> list[MeetingAlignmentJob]:
-        from app.task_entity_storage import update_task_cas
-        with self._immediate_write_transaction() as db:
-            rows = db.execute("select id,locked_at from tasks where kind='meeting_alignment' "
-                              "and status='ready_to_send' and locked_at is not null").fetchall()
-            updated_ids = []
-            stamp = db.execute("select current_timestamp").fetchone()[0]
-            for row in rows:
-                changed = update_task_cas(db, task_id=int(row["id"]),
-                    expected={"status": "ready_to_send", "locked_at": row["locked_at"]},
-                    changes={"locked_at": None, "updated_at": stamp})
-                if changed is not None:
-                    updated_ids.append(int(row["id"]))
-            db.execute("delete from actions where record_type='meeting_alignment_delivery_claims'")
-            jobs = [job for task_id in updated_ids if (job := self._native_meeting_alignment_job(db, task_id)) is not None]
-            return sorted(jobs, key=lambda job: job.id)
-
-    def reset_processing_meeting_alignment_jobs(
-        self,
-    ) -> list[MeetingAlignmentJob]:
-        with self._agent_run_write_transaction(None) as (db, (_, now_text)):
-            from app.task_entity_storage import update_task_cas
-            from app.run_entity_storage import update_run_cas, update_runtime_attempt_cas
-
-            task_rows = db.execute("select id,attempts,locked_at,lease_owner,lease_expires_at from tasks "
-                "where kind='meeting_alignment' and status='processing' order by id").fetchall()
-            recovered = []
-            for task in task_rows:
-                task_id = int(task["id"])
-                changed = update_task_cas(db, task_id=task_id,
-                    expected={"status": "processing", "locked_at": task["locked_at"]},
-                    changes={"status": "retry", "attempts": max((task["attempts"] or 0) - 1, 0),
-                             "locked_at": None, "lease_owner": "", "owner_pid": 0,
-                             "lease_expires_at": "", "updated_at": now_text})
-                if changed is not None:
-                    job = self._native_meeting_alignment_job(db, task_id)
-                    if job is not None:
-                        recovered.append(job)
-            task_ids = [int(task["id"]) for task in task_rows]
-            if task_ids:
-                placeholders = ",".join("?" for _ in task_ids)
-                runs = db.execute("select r.id from runs r join run_provenance p on p.run_id=r.id "
-                    f"where p.source_type='meeting_alignment_runs' and r.task_id in ({placeholders}) "
-                    "and r.status='running' order by r.id", task_ids).fetchall()
-                error = json.dumps({"kind": "meeting_alignment_service_startup_requeue",
-                    "message": "service restarted while meeting work was claimed"}, ensure_ascii=False)
-                for row in runs:
-                    run_id = int(row["id"])
-                    update_run_cas(db, run_id=run_id, expected={"status": "running"},
-                        changes={"status": "retry", "error": error, "completed_at": now_text,
-                                 "updated_at": now_text, "lease_owner": "", "lease_expires_at": ""})
-                    attempts = db.execute("select id,status from runtime_attempts where parent_id=? "
-                        "and workload_kind in ('meeting','meeting_audit') and status in ('starting','running')", (run_id,)).fetchall()
-                    for attempt in attempts:
-                        update_runtime_attempt_cas(db, attempt_id=int(attempt["id"]),
-                            expected={"status": attempt["status"]},
-                            changes={"status": "failed", "failure_class": "process",
-                                     "failure_code": "runtime_parent_requeued", "failover_permitted": 1,
-                                     "lease_owner": "", "lease_expires_at": "", "finished_at": now_text,
-                                     "updated_at": now_text})
-            return sorted(recovered, key=lambda job: job.id)
-
-    def rerun_meeting_alignment_jobs(self, job_ids: list[int]) -> list[int]:
-        """Reset selected unsent terminal meeting jobs for fresh analysis.
-
-        Existing meeting alignment runs remain immutable. Only the queue
-        projection and retry counter are reset; delivery must be reached again
-        through the current analysis and target-selection path. A prepared
-        delivery or live owner must use its existing recovery path instead.
-        """
-        ids = sorted({int(job_id) for job_id in job_ids if int(job_id) > 0})
-        if not ids:
-            return []
-        with self._immediate_write_transaction() as db:
-            from app.task_entity_storage import get_meeting_delivery_key, update_task_cas
-
-            changed_ids = []
-            for task_id in ids:
-                task = db.execute("select * from tasks where id=? and kind='meeting_alignment'", (task_id,)).fetchone()
-                if task is None or task["status"] not in {"failed", "no_action", "needs_human"} or task["locked_at"] is not None:
-                    continue
-                result = db.execute("select * from task_results where task_id=? and result_kind='meeting_alignment'", (task_id,)).fetchone()
-                if result is None or result["send_result_json"] != "{}":
-                    continue
-                key = get_meeting_delivery_key(db, task_id)
-                target_key_prefix = key + ":target:"
-                if db.execute(
-                    f"select 1 from ({OUTBOUND_POSTFIX_SQL}) where channel='dingtalk' "
-                    "and (delivery_key in (?,?) or substr(delivery_key,1,length(?))=?) limit 1",
-                    (key, key + ":sensitive", target_key_prefix, target_key_prefix),
-                ).fetchone() or db.execute(
-                    f"select 1 from ({OUTBOUND_POSTFIX_RECEIPT_SQL}) where channel='dingtalk' "
-                    "and (delivery_key in (?,?) or substr(delivery_key,1,length(?))=?) limit 1",
-                    (key, key + ":sensitive", target_key_prefix, target_key_prefix),
-                ).fetchone():
-                    continue
-                if db.execute("select 1 from actions where record_type='meeting_alignment_delivery_claims' and td_claim_job_id=? limit 1", (task_id,)).fetchone():
-                    continue
-                if task["lease_owner"] and db.execute("select julianday(?)>julianday('now')", (task["lease_expires_at"],)).fetchone()[0]:
-                    continue
-                if db.execute("select 1 from runs r join run_provenance p on p.run_id=r.id "
-                    "where p.source_type='meeting_alignment_runs' and r.task_id=? and r.status='running' limit 1", (task_id,)).fetchone():
-                    continue
-                if db.execute("select 1 from runtime_attempts a join runs r on r.id=a.parent_id "
-                    "join run_provenance p on p.run_id=r.id and p.source_type='meeting_alignment_runs' "
-                    "where r.task_id=? and a.status in ('starting','running') limit 1", (task_id,)).fetchone():
-                    continue
-                changed = update_task_cas(db, task_id=task_id,
-                    expected={"status": task["status"], "locked_at": task["locked_at"], "updated_at": task["updated_at"]},
-                    changes={"status": "retry", "attempts": 0, "locked_at": None, "available_at": "", "error": "",
-                             "updated_at": db.execute("select current_timestamp").fetchone()[0]})
-                if changed is None:
-                    continue
-                db.execute("update task_results set decision_json='{}',target_kind='',target_id='',target_title='',mentions_json='[]',final_message='',send_result_json='{}' "
-                           "where task_id=? and result_kind='meeting_alignment'", (task_id,))
-                changed_ids.append(task_id)
-            return changed_ids
-
-    def attach_asr_transcript_and_rerun_meeting_job(
-        self, job_id: int, transcript: dict[str, Any]
-    ) -> int | None:
-        """Bind a complete, provenance-bearing ASR transcript to one failed job.
-
-        This is a same-identity source recovery, not a delivery retry. It applies
-        the ordinary meeting rerun effect guards and preserves prior runs.
-        """
-        from app.meeting_alignment_source import MeetingAsrTranscript
-
-        if not isinstance(job_id, int) or isinstance(job_id, bool) or job_id <= 0:
-            return None
-        evidence = MeetingAsrTranscript.model_validate(transcript)
-        transcript_json = evidence.model_dump(mode="json")
-        with self._immediate_write_transaction() as db:
-            from app.task_entity_storage import get_meeting_delivery_key, get_task, update_task_cas
-            task = get_task(db, job_id)
-            if task is None or task["kind"] != "meeting_alignment" or task["status"] != "failed" or task["locked_at"] is not None:
-                return None
-            try:
-                source_json = task["parameters"].get("source_json", "{}")
-                source = json.loads(source_json or "{}")
-            except (TypeError, ValueError):
-                return None
-            if (
-                not isinstance(source, dict)
-                or source.get("meeting_id") != task["parameters"].get("meeting_id")
-                or "asr_transcript" in source
-                or not isinstance(source.get("calendar_evidence"), dict)
-                or source["calendar_evidence"].get("source") != "calendar"
-                or self._native_meeting_alignment_job(db, job_id).send_result_json != "{}"
-            ):
-                return None
-            delivery_key = get_meeting_delivery_key(db, job_id)
-            target_key_prefix = delivery_key + ":target:"
-            if db.execute(
-                f"select 1 from ({OUTBOUND_POSTFIX_SQL}) outbound where outbound.channel='dingtalk' "
-                "and (outbound.delivery_key in (?,?) or substr(outbound.delivery_key,1,length(?))=?) limit 1",
-                (delivery_key, delivery_key + ":sensitive", target_key_prefix, target_key_prefix),
-            ).fetchone() or db.execute(
-                f"select 1 from ({OUTBOUND_POSTFIX_RECEIPT_SQL}) outbound where outbound.channel='dingtalk' "
-                "and (outbound.delivery_key in (?,?) or substr(outbound.delivery_key,1,length(?))=?) limit 1",
-                (delivery_key, delivery_key + ":sensitive", target_key_prefix, target_key_prefix),
-            ).fetchone():
-                return None
-            if db.execute(
-                "select 1 from actions where record_type='meeting_alignment_delivery_claims' and td_claim_job_id=? limit 1", (job_id,),
-            ).fetchone():
-                return None
-            if task["lease_owner"] and db.execute("select julianday(?)>julianday('now')", (task["lease_expires_at"],)).fetchone()[0]:
-                return None
-            if db.execute(
-                "select 1 from runs r join run_provenance p on p.run_id=r.id "
-                "where p.source_type='meeting_alignment_runs' and r.task_id=? and r.status='running' limit 1",
-                (job_id,),
-            ).fetchone():
-                return None
-            if db.execute(
-                "select 1 from runtime_attempts a join runs r on r.id=a.parent_id "
-                "join run_provenance p on p.run_id=r.id and p.source_type='meeting_alignment_runs' "
-                "where a.workload_kind in ('meeting','meeting_audit') and r.task_id=? and a.status in ('starting','running') limit 1",
-                (job_id,),
-            ).fetchone():
-                return None
-
-            source["asr_transcript"] = transcript_json
-            source_json = json.dumps(source, ensure_ascii=False, sort_keys=True)
-            params = {**task["parameters"], "source_json": source_json}
-            updated = update_task_cas(db, task_id=job_id,
-                expected={"status": "failed", "locked_at": None, "updated_at": task["updated_at"]},
-                changes={"status": "retry", "attempts": 0, "locked_at": None, "available_at": "", "error": "",
-                         "updated_at": db.execute("select current_timestamp").fetchone()[0]}, parameters=params)
-            if updated is None:
-                return None
-            db.execute("update task_results set decision_json='{}',target_kind='',target_id='',target_title='',mentions_json='[]',final_message='',send_result_json='{}' "
-                       "where task_id=? and result_kind='meeting_alignment'", (job_id,))
-            return job_id
-
-    def baseline_meeting_alignment_jobs_before(
-        self,
-        activated_at: str,
-    ) -> list[MeetingAlignmentJob]:
-        from app.task_entity_storage import update_task_cas
-        with self._immediate_write_transaction() as db:
-            rows = db.execute("select t.id,t.status,t.locked_at,t.updated_at from tasks t join task_results r "
-                "on r.task_id=t.id and r.result_kind='meeting_alignment' where t.kind='meeting_alignment' "
-                "and datetime(json_extract(t.parameters_json,'$.ended_at'))<datetime(?) "
-                "and t.status in ('waiting','pending','processing','retry','ready_to_send','failed') "
-                "and r.send_result_json='{}' order by t.id", (activated_at,)).fetchall()
-            jobs = []
-            for row in rows:
-                task_id = int(row["id"])
-                changed = update_task_cas(db, task_id=task_id,
-                    expected={"status": row["status"], "locked_at": row["locked_at"], "updated_at": row["updated_at"]},
-                    changes={"status": "no_action", "locked_at": None, "available_at": "", "error": "",
-                             "updated_at": db.execute("select current_timestamp").fetchone()[0]})
-                if changed is None:
-                    continue
-                db.execute("update task_results set decision_json='{}',target_kind='',target_id='',target_title='',mentions_json='[]',final_message='',send_result_json='{}' "
-                           "where task_id=? and result_kind='meeting_alignment'", (task_id,))
-                job = self._native_meeting_alignment_job(db, task_id)
-                if job is not None:
-                    jobs.append(job)
-            return jobs
-
-    @staticmethod
-    def _meeting_has_outbound_history(db: sqlite3.Connection, job_id: int) -> bool:
-        from app.task_entity_storage import get_meeting_delivery_key
-
-        key = get_meeting_delivery_key(db, job_id)
-        target_prefix = key + ":target:"
-        for projection in (OUTBOUND_POSTFIX_SQL, OUTBOUND_POSTFIX_RECEIPT_SQL):
-            if db.execute(
-                f"select 1 from ({projection}) outbound where channel='dingtalk' "
-                "and (delivery_key in (?,?) or substr(delivery_key,1,length(?))=?) limit 1",
-                (key, key + ":sensitive", target_prefix, target_prefix),
-            ).fetchone():
-                return True
-        return False
-
-    def claim_meeting_todo_creation(self, key: str) -> bool:
-        with self._immediate_write_transaction() as db:
-            if db.execute(
-                f"select 1 from ({state_projection('service_state')}) where key=?",
-                (key,),
-            ).fetchone():
-                return False
-            upsert_state(
-                db, "service_state", {"key": key, "value": "creating"},
-                {"value": state_json_field("value"), "updated_at": "json_quote(current_timestamp)"},
-            )
-            return True
-
-    def meeting_has_outbound_history(self, job_id: int) -> bool:
-        with self._connect() as db:
-            return self._meeting_has_outbound_history(db, job_id)
-
-    def reopen_meeting_alignment_job_for_replay(
-        self,
-        job_id: int,
-        *,
-        title: str,
-        source_json: str,
-        participants_json: str,
-        ended_at: str,
-        eligible_at: str,
-    ) -> MeetingAlignmentJob | None:
-        from app.meeting_alignment_models import previous_meeting_audit_feedback
-        from app.task_entity_storage import get_task, update_task_cas
-        with self._immediate_write_transaction() as db:
-            task = get_task(db, job_id)
-            current = self._native_meeting_alignment_job(db, job_id)
-            if (task is None or task["kind"] != "meeting_alignment" or current is None
-                    or task["status"] not in {"no_action", "failed", "needs_human"}
-                    or task["locked_at"] is not None or current.send_result_json != "{}"):
-                return None
-            if db.execute(
-                "select 1 from actions where record_type='meeting_alignment_delivery_claims' "
-                "and td_claim_job_id=? limit 1",
-                (job_id,),
-            ).fetchone():
-                return None
-            if task["lease_owner"] and db.execute(
-                "select julianday(?)>julianday('now')", (task["lease_expires_at"],)
-            ).fetchone()[0]:
-                return None
-            if db.execute(
-                "select 1 from runs r join run_provenance p on p.run_id=r.id "
-                "where p.source_type='meeting_alignment_runs' and r.task_id=? "
-                "and r.status='running' limit 1",
-                (job_id,),
-            ).fetchone() or db.execute(
-                "select 1 from runtime_attempts a join runs r on r.id=a.parent_id "
-                "join run_provenance p on p.run_id=r.id "
-                "and p.source_type='meeting_alignment_runs' "
-                "where r.task_id=? and a.status in ('starting','running') limit 1",
-                (job_id,),
-            ).fetchone():
-                return None
-            if self._meeting_has_outbound_history(db, job_id):
-                return None
-            parameters = {**task["parameters"], "title": title, "source_json": source_json,
-                          "participants_json": participants_json, "ended_at": ended_at, "eligible_at": eligible_at}
-            changed = update_task_cas(db, task_id=job_id,
-                expected={"status": task["status"], "updated_at": task["updated_at"]},
-                changes={"status": "pending", "attempts": 0, "locked_at": None,
-                         "available_at": "", "error": "",
-                         "updated_at": db.execute("select current_timestamp").fetchone()[0]},
-                parameters=parameters)
-            if changed is None:
-                return None
-            feedback, _ = previous_meeting_audit_feedback(current.decision_json)
-            retained_decision = (
-                json.dumps({"_service_audit": json.loads(current.decision_json)["_service_audit"]}, ensure_ascii=False)
-                if feedback is not None else "{}"
-            )
-            db.execute("update task_results set decision_json=?,target_kind='',target_id='',target_title='',mentions_json='[]',final_message='',send_result_json='{}' "
-                       "where task_id=? and result_kind='meeting_alignment'", (retained_decision, job_id))
-            return self._native_meeting_alignment_job(db, job_id)
-
-    def restore_confirmed_meeting_delivery(
-        self, job: MeetingAlignmentJob, *, key: str, prepared: PreparedOutboundMessage,
-        receipt: dict[str, object], result_json: str,
-    ) -> bool:
-        """CAS restore of an already-delivered primary; preserve its exact body."""
-        from app.meeting_alignment_delivery import MeetingDeliveryResult
-        from app.meeting_alignment_models import (
-            load_persisted_meeting_alignment_decision,
-            meeting_decision_audit_is_approved,
-        )
-
-        result = MeetingDeliveryResult.model_validate_json(result_json)
-        if (result.message_text != prepared.final_body or result.send_result != receipt
-                or result.target_kind != job.target_kind or result.target_id != job.target_id
-                or result.ordinary_follow_up_deliveries
-                or result.sensitive_private_deliveries or result.sensitive_private_merged):
-            return False
-        try:
-            stored_decision = json.loads(job.decision_json)
-            if (
-                isinstance(stored_decision, dict)
-                and "_service_audit" in stored_decision
-                and not meeting_decision_audit_is_approved(job.decision_json)
-            ):
-                return False
-            decision, _ = load_persisted_meeting_alignment_decision(job.decision_json)
-        except (TypeError, ValueError, json.JSONDecodeError):
-            return False
-        from app.task_entity_storage import get_meeting_delivery_key, get_task, update_task_cas
-        with self._immediate_write_transaction() as db:
-            if get_meeting_delivery_key(db, job.id) != key:
-                return False
-            body = db.execute(f"select final_body from ({OUTBOUND_POSTFIX_SQL}) where channel='dingtalk' and delivery_key=?", (key,)).fetchone()
-            saved = db.execute(f"select provider_result_json from ({OUTBOUND_POSTFIX_RECEIPT_SQL}) where channel='dingtalk' and delivery_key=?", (key,)).fetchone()
-            if body is None or saved is None or body["final_body"] != prepared.final_body or json.loads(saved["provider_result_json"]) != receipt:
-                return False
-            target = db.execute(f"select value from ({state_projection('service_state')}) where key=?",
-                (f"meeting_delivery_target:v1:dingtalk:{key}",)).fetchone()
-            if decision.target is None or decision.ordinary_follow_up_messages:
-                return False
-            binding_target_kind = (
-                "group" if decision.target.kind == "group"
-                else "user" if decision.target.direct_user_id
-                else "open_user"
-            )
-            expected_target = {"kind": binding_target_kind, "id": job.target_id}
-            if target is None or json.loads(target["value"]) != expected_target:
-                return False
-            if db.execute(f"select 1 from ({OUTBOUND_POSTFIX_SQL}) where channel='dingtalk' and delivery_key=?", (f"{key}:sensitive",)).fetchone():
-                return False
-            task = get_task(db, job.id)
-            if task is None or task["kind"] != "meeting_alignment" or task["lease_owner"] and db.execute(
-                "select julianday(?)>julianday('now')", (task["lease_expires_at"],)).fetchone()[0]:
-                return False
-            current = self._native_meeting_alignment_job(db, job.id)
-            if (current is None or current.status != "failed" or current.locked_at is not None
-                    or current.send_result_json != "{}" or current.decision_json != job.decision_json
-                    or current.target_kind != job.target_kind or current.target_id != job.target_id
-                    or current.updated_at != job.updated_at or current.source_json != job.source_json):
-                return False
-            result_update = db.execute(
-                "update task_results set send_result_json=?,final_message=? where task_id=? "
-                "and result_kind='meeting_alignment' and decision_json=? and target_kind=? and target_id=? "
-                "and send_result_json='{}' and final_message=?",
-                (result_json, prepared.final_body, job.id, job.decision_json, job.target_kind,
-                 job.target_id, job.final_message),
-            )
-            if result_update.rowcount != 1:
-                return False
-            changed = update_task_cas(db, task_id=job.id,
-                expected={"status": "failed", "locked_at": None, "updated_at": job.updated_at,
-                          "lease_owner": task["lease_owner"], "lease_expires_at": task["lease_expires_at"]},
-                changes={"status": "ready_to_send", "available_at": "", "error": "",
-                         "updated_at": db.execute("select current_timestamp").fetchone()[0]})
-            if changed is None:
-                raise RuntimeError("Meeting Task changed while restoring the confirmed delivery")
-            return True
-
-    def requeue_failed_meeting_delivery(self, job_id: int) -> MeetingAlignmentJob | None:
-        """Resume a reviewed unsent delivery after independent provider readback."""
-        from app.meeting_alignment_models import (
-            load_persisted_meeting_alignment_decision,
-            meeting_decision_audit_is_approved,
-        )
-        from app.task_entity_storage import get_task, update_task_cas
-
-        current = self.get_meeting_alignment_job(job_id)
-        if current is None or not meeting_decision_audit_is_approved(current.decision_json):
-            return None
-        decision, _ = load_persisted_meeting_alignment_decision(current.decision_json)
-        if decision.target is None:
-            return None
-        target_kind = (
-            "group" if decision.target.kind == "group"
-            else "user" if decision.target.direct_user_id
-            else "open_user"
-        )
-        target_id = (
-            decision.target.conversation_id if target_kind == "group"
-            else decision.target.direct_user_id or decision.target.open_dingtalk_id
-        )
-        if target_id != current.target_id:
-            return None
-        with self._immediate_write_transaction() as db:
-            task = get_task(db, job_id)
-            latest = self._native_meeting_alignment_job(db, job_id)
-            if (task is None or latest is None or task["kind"] != "meeting_alignment"
-                    or task["status"] != "failed" or task["locked_at"] is not None
-                    or latest.decision_json != current.decision_json
-                    or latest.updated_at != current.updated_at
-                    or latest.source_json != current.source_json
-                    or latest.send_result_json != "{}"
-                    or latest.target_kind != current.target_kind
-                    or latest.target_id != current.target_id
-                    or latest.final_message != current.final_message
-                    or latest.error != current.error):
-                return None
-            from app.task_entity_storage import get_meeting_delivery_key
-            delivery_key = get_meeting_delivery_key(db, job_id)
-            target_key_prefix = delivery_key + ":target:"
-            if db.execute(
-                f"select 1 from ({OUTBOUND_POSTFIX_RECEIPT_SQL}) outbound "
-                "where outbound.channel='dingtalk' and (outbound.delivery_key in (?,?) "
-                "or substr(outbound.delivery_key,1,length(?))=?) limit 1",
-                (delivery_key, delivery_key + ":sensitive", target_key_prefix, target_key_prefix),
-            ).fetchone():
-                return None
-            if task["lease_owner"] and db.execute(
-                "select julianday(?)>julianday('now')", (task["lease_expires_at"],),
-            ).fetchone()[0]:
-                return None
-            changed = update_task_cas(
-                db, task_id=job_id,
-                expected={"status": "failed", "locked_at": None,
-                          "updated_at": task["updated_at"]},
-                changes={"status": "ready_to_send", "available_at": "", "error": "",
-                         "updated_at": db.execute("select current_timestamp").fetchone()[0]},
-            )
-            return self._native_meeting_alignment_job(db, job_id) if changed else None
-
-    def request_failed_meeting_audit_recovery(
-        self, job_id: int, *, expected_candidate_sha256: str,
-    ) -> MeetingAlignmentJob | None:
-        """Queue one independent Audit of an unchanged failed Meeting candidate."""
-        import hmac
-        from app.meeting_alignment_models import (
-            load_persisted_meeting_alignment_decision,
-            meeting_alignment_decision_digest,
-            meeting_audit_result_from_record,
-            meeting_decision_audit_is_approved,
-        )
-
-        current = self.get_meeting_alignment_job(job_id)
-        if (
-            current is None or current.status != "failed" or current.locked_at
-            or current.send_result_json != "{}" or current.decision_json == "{}"
-        ):
-            return None
-        try:
-            error = json.loads(current.error)
-            raw_decision = json.loads(current.decision_json)
-            decision, _ = load_persisted_meeting_alignment_decision(
-                current.decision_json
-            )
-            candidate_json = current.decision_json
-        except (TypeError, ValueError, json.JSONDecodeError):
-            return None
-        if not isinstance(error, dict) or not isinstance(raw_decision, dict):
-            return None
-        prior_audit = raw_decision.get("_service_audit")
-        prior_result = (
-            prior_audit.get("result") if isinstance(prior_audit, dict) else None
-        )
-        try:
-            parsed_prior_result = meeting_audit_result_from_record(
-                prior_result, digest=meeting_alignment_decision_digest(decision),
-            )
-        except (TypeError, ValueError):
-            parsed_prior_result = None
-        prior_return = (
-            error.get("kind") == "meeting_audit_recovery_unapproved"
-            and isinstance(prior_audit, dict)
-            and parsed_prior_result is not None
-            and parsed_prior_result.outcome == "return"
-            and prior_audit.get("candidate_sha256")
-            == meeting_alignment_decision_digest(decision)
-        )
-        if prior_return:
-            candidate_json = json.dumps(
-                decision.model_dump(mode="json"),
-                ensure_ascii=False,
-                separators=(",", ":"),
-            )
-        initial_target_failure = (
-            error.get("kind") == "meeting_target"
-            and not isinstance(prior_audit, dict)
-        )
-        if (
-            not (initial_target_failure or prior_return)
-            or meeting_decision_audit_is_approved(current.decision_json)
-            or not expected_candidate_sha256
-            or not hmac.compare_digest(
-                meeting_alignment_decision_digest(decision),
-                expected_candidate_sha256,
-            )
-            or decision.action != "send" or decision.target is None
-            or decision.ordinary_follow_up_messages
-            or decision.sensitive_private_messages
-            or decision.final_message != current.final_message
-        ):
-            return None
-        target_kind = (
-            "group" if decision.target.kind == "group"
-            else "user" if decision.target.direct_user_id
-            else "open_user"
-        )
-        target_id = (
-            decision.target.conversation_id if target_kind == "group"
-            else decision.target.direct_user_id or decision.target.open_dingtalk_id
-        )
-        if not target_id or (decision.target.kind, target_id) != (
-            current.target_kind, current.target_id,
-        ):
-            return None
-        marker = json.dumps({
-            "kind": "meeting_audit_recovery_requested",
-            "message": "Audit the unchanged failed Meeting candidate only.",
-            "candidate_sha256": expected_candidate_sha256,
-        }, ensure_ascii=False, sort_keys=True)
-        from app.task_entity_storage import get_task, update_task_cas
-        with self._immediate_write_transaction() as db:
-            task = get_task(db, job_id)
-            latest = self._native_meeting_alignment_job(db, job_id)
-            if (task is None or latest is None or task["kind"] != "meeting_alignment"
-                    or task["status"] != "failed" or task["locked_at"] is not None
-                    or latest.decision_json != current.decision_json
-                    or latest.source_json != current.source_json
-                    or latest.target_kind != current.target_kind
-                    or latest.target_id != current.target_id
-                    or latest.final_message != current.final_message
-                    or latest.error != current.error or latest.send_result_json != "{}"
-                    or latest.updated_at != current.updated_at):
-                return None
-            from app.task_entity_storage import get_meeting_delivery_key
-            delivery_key = get_meeting_delivery_key(db, job_id)
-            target_key_prefix = delivery_key + ":target:"
-            if db.execute(
-                f"select 1 from ({OUTBOUND_POSTFIX_RECEIPT_SQL}) outbound "
-                "where outbound.channel='dingtalk' and (outbound.delivery_key in (?,?) "
-                "or substr(outbound.delivery_key,1,length(?))=?) limit 1",
-                (delivery_key, delivery_key + ":sensitive", target_key_prefix, target_key_prefix),
-            ).fetchone():
-                return None
-            changed = update_task_cas(
-                db, task_id=job_id,
-                expected={"status": "failed", "locked_at": None,
-                          "updated_at": task["updated_at"]},
-                changes={"status": "retry", "available_at": "", "error": marker,
-                         "updated_at": db.execute("select current_timestamp").fetchone()[0]},
-            )
-            if changed is None:
-                return None
-            candidate = db.execute(
-                "update task_results set decision_json=? where task_id=? "
-                "and result_kind='meeting_alignment' and decision_json=?",
-                (candidate_json, job_id, current.decision_json),
-            )
-            if candidate.rowcount != 1:
-                raise RuntimeError("Meeting candidate changed while queuing its frozen re-audit")
-            return self._native_meeting_alignment_job(db, job_id)
-
-    def complete_failed_meeting_audit_recovery(
-        self, job: MeetingAlignmentJob, *, audited_decision_json: str | None,
-        approved: bool, error: str = "",
-    ) -> MeetingAlignmentJob | None:
-        """CAS the exact audit-only result; approve alone re-enters delivery."""
-        from app.meeting_alignment_models import (
-            meeting_alignment_decision_digest,
-            meeting_decision_audit_is_approved,
-        )
-
-        try:
-            original = MeetingAlignmentDecision.model_validate_json(job.decision_json)
-            audited_payload = (
-                json.loads(audited_decision_json)
-                if audited_decision_json is not None else None
-            )
-            if isinstance(audited_payload, dict):
-                audited_payload = {
-                    key: value for key, value in audited_payload.items()
-                    if key != "_service_audit"
-                }
-            audited = (
-                MeetingAlignmentDecision.model_validate(audited_payload)
-                if audited_payload is not None else original
-            )
-        except (TypeError, ValueError):
-            return None
-        original_digest = meeting_alignment_decision_digest(original)
-        if (
-            meeting_alignment_decision_digest(audited) != original_digest
-            or original.model_dump(mode="json") != audited.model_dump(mode="json")
-            or (approved and (
-                audited_decision_json is None
-                or not meeting_decision_audit_is_approved(audited_decision_json)
-            ))
-            or (approved and error)
-            or (not approved and not error)
-            or job.status != "processing"
-            or job.send_result_json != "{}"
-        ):
-            return None
-        next_status = "ready_to_send" if approved else "failed"
-        target_kind = "group" if original.target and original.target.kind == "group" else "user"
-        target_id = (
-            original.target.conversation_id if target_kind == "group"
-            else (original.target.direct_user_id or original.target.open_dingtalk_id)
-            if original.target else ""
-        )
-        binding_kind = (
-            "group" if target_kind == "group"
-            else "user" if original.target and original.target.direct_user_id
-            else "open_user"
-        )
-        delivery_key = self.resolve_meeting_alignment_delivery_key(
-            f"meeting-alignment:{job.id}:{job.meeting_id}",
-            target_kind=binding_kind,
-            target_id=target_id,
-        )
-        from app.task_entity_storage import get_task, update_task_cas
-        with self._immediate_write_transaction() as db:
-            task = get_task(db, job.id)
-            current = self._native_meeting_alignment_job(db, job.id)
-            if (task is None or current is None or task["kind"] != "meeting_alignment"
-                    or task["status"] != "processing" or task["locked_at"] != job.locked_at
-                    or current.decision_json != job.decision_json
-                    or current.source_json != job.source_json
-                    or current.target_kind != job.target_kind
-                    or current.target_id != job.target_id
-                    or current.final_message != job.final_message
-                    or current.error != job.error or current.send_result_json != "{}"):
-                return None
-            if next_status == "ready_to_send" and db.execute(
-                f"select 1 from ({OUTBOUND_POSTFIX_RECEIPT_SQL}) "
-                "where channel='dingtalk' and delivery_key=?", (delivery_key,),
-            ).fetchone():
-                return None
-            if task["lease_owner"] and db.execute(
-                "select julianday(?)>julianday('now')", (task["lease_expires_at"],),
-            ).fetchone()[0]:
-                return None
-            result = db.execute(
-                "update task_results set decision_json=? where task_id=? "
-                "and result_kind='meeting_alignment' and decision_json=? "
-                "and target_kind=? and target_id=? and final_message=? "
-                "and send_result_json='{}'",
-                (audited_decision_json or job.decision_json, job.id,
-                 job.decision_json, job.target_kind, job.target_id, job.final_message),
-            )
-            if result.rowcount != 1:
-                return None
-            changed = update_task_cas(
-                db, task_id=job.id,
-                expected={"status": "processing", "locked_at": job.locked_at,
-                          "updated_at": task["updated_at"]},
-                changes={"status": next_status, "locked_at": None, "available_at": "",
-                         "error": error,
-                         "updated_at": db.execute("select current_timestamp").fetchone()[0]},
-            )
-            if changed is None:
-                raise RuntimeError("Meeting Task changed while completing Audit recovery")
-            return self._native_meeting_alignment_job(db, job.id)
-
-
-
-
-    def list_meeting_alignment_runs(
-        self,
-        job_id: int,
-    ) -> list[MeetingAlignmentRun]:
-        from app.native_standalone import native_run_ref
-
-        with self._connect() as db:
-            rows = db.execute(
-                """
-                select r.*, p.job_id from runs r
-                join run_provenance p on p.run_id=r.id and p.source_type='meeting_alignment_runs'
-                where r.task_id=?
-                order by r.id desc
-                """,
-                (job_id,),
-            ).fetchall()
-            runs = [(row, native_run_ref(db, row["id"], "meeting_alignment_runs")) for row in rows]
-        return [self._meeting_alignment_run_from_row(row, provenance) for row, provenance in runs]
-
-    def get_meeting_alignment_run(self, run_id: int) -> MeetingAlignmentRun | None:
-        from app.native_standalone import native_run_ref
-        with self._connect() as db:
-            row = db.execute(
-                "select r.*, p.job_id from runs r join run_provenance p on p.run_id=r.id "
-                "where r.id=? and p.source_type='meeting_alignment_runs'", (run_id,),
-            ).fetchone()
-            if row is None:
-                return None
-            return self._meeting_alignment_run_from_row(row, native_run_ref(db, run_id, "meeting_alignment_runs"))
-
-
-
-    def recovered_meeting_alignment_run_ids_since(
-        self,
-        created_since: str,
-    ) -> set[int]:
-        """Return retry runs superseded by a completed meeting outcome."""
-        with self._connect() as db:
-            rows = db.execute("select earlier.id from runs earlier "
-                "join run_provenance ep on ep.run_id=earlier.id and ep.source_type='meeting_alignment_runs' "
-                "join tasks jobs on jobs.id=earlier.task_id and jobs.kind='meeting_alignment' "
-                "where earlier.created_at>=? and earlier.status in ('retry','failed') and jobs.status in ('sent','no_action') "
-                "and exists (select 1 from runs later join run_provenance lp on lp.run_id=later.id "
-                "and lp.source_type='meeting_alignment_runs' where later.task_id=earlier.task_id "
-                "and later.id>earlier.id and later.status in ('ready_to_send','sent','no_action'))", (created_since,)).fetchall()
-        return {int(row["id"]) for row in rows}
-
-    def has_later_meeting_alignment_run(self, job_id: int, run_id: int) -> bool:
-        with self._connect() as db:
-            row = db.execute("select 1 from runs r join run_provenance p on p.run_id=r.id "
-                "where p.source_type='meeting_alignment_runs' and r.task_id=? and r.id>? limit 1",
-                (job_id, run_id)).fetchone()
-        return row is not None
-
-    def list_meeting_alignment_runs_for_codex_session(
-        self,
-        codex_session_id: str,
-    ) -> list[MeetingAlignmentRun]:
-        from app.native_standalone import native_run_ref
-
-        with self._connect() as db:
-            rows = db.execute(
-                """
-                select r.*, r.task_id as job_id from runs r
-                join run_provenance p on p.run_id=r.id and p.source_type='meeting_alignment_runs'
-                where r.session_id=? order by r.id desc
-                """,
-                (codex_session_id,),
-            ).fetchall()
-            runs = [(row, native_run_ref(db, row["id"], "meeting_alignment_runs")) for row in rows]
-        return [self._meeting_alignment_run_from_row(row, provenance) for row, provenance in runs]
-
     def create_okr_review_request(
         self,
         *,
@@ -16784,9 +12994,11 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
         expected_execution_generation: str,
         reason: str,
     ) -> bool:
-        """Stop an uncertain failed Reply task by an explicit operator decision.
+        """Close a failed Reply task by an explicit operator decision.
 
-        This does not assert that the external action succeeded. The original
+        Any failed Reply task can be closed this way (Derek 2026-12-10: close
+        stale failures instead of leaving them failed forever). This does not
+        assert that the work or an external action succeeded. The original
         task error and immutable Agent run history remain intact; the separate
         error row records why the operator chose not to continue the action.
         """
@@ -16803,12 +13015,12 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                 "where id=? and status='failed' and execution_generation=?",
                 (task_id, generation),
             ).fetchone()
-            if task is None or str(task["error"] or "") != "external_action_uncertain":
+            if task is None:
                 return False
             cursor = db.execute(
                 "update tasks set status='skipped',available_at='',locked_at=null,"
                 "updated_at=current_timestamp where id=? and kind='reply' and status='failed' "
-                "and error='external_action_uncertain' and execution_generation=?",
+                "and execution_generation=?",
                 (task_id, generation),
             )
             if cursor.rowcount != 1:
@@ -19036,9 +15248,37 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             (attempt_id, current_round["feedback_key"], outcome,
              feedback_business_revision_key(round_id), outcome),
         ).fetchone()
-        if result is None:
-            return AutoReplyStore._feedback_replacement_delivery(db, current_round)
-        return dict(result)
+        if result is not None:
+            return dict(result)
+        if outcome == "business_revision":
+            reassessment = db.execute(
+                f"""
+                select task.id as task_id, audit.id as audit_run_id
+                from ({REPLY_TASK_SQL}) task
+                join ({REPLY_ATTEMPT_COMMON_SQL}) source on source.id=task.manual_rerun_attempt_id
+                  and source.channel=task.channel and source.conversation_id=task.conversation_id
+                  and source.trigger_message_id=task.trigger_message_id
+                join runs audit on audit.id=(
+                    select latest.id from runs latest
+                    where latest.task_id=task.id
+                      and latest.execution_generation=task.execution_generation
+                      and latest.role='audit'
+                    order by latest.id desc limit 1
+                )
+                join run_adopted_reviews review on review.audit_run_id=audit.id
+                  and review.decision='approve' and review.consumer_run_id=audit.parent_id
+                join run_adopted_results candidate on candidate.consumer_run_id=review.consumer_run_id
+                  and candidate.candidate_digest=review.candidate_digest and candidate.invalidated_at=''
+                where task.status='done' and audit.status='completed'
+                  and task.manual_rerun_attempt_id=? and task.manual_rerun_revision_key=?
+                  and json_extract(candidate.candidate_json,'$.outcome')='no_action'
+                  and json_type(candidate.candidate_json,'$.proposal')='null'
+                """,
+                (attempt_id, feedback_business_revision_key(round_id)),
+            ).fetchone()
+            if reassessment is not None:
+                return dict(reassessment)
+        return AutoReplyStore._feedback_replacement_delivery(db, current_round)
 
     @staticmethod
     def _feedback_replacement_delivery(
@@ -19117,7 +15357,11 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
         if result is not None and (
             not isinstance(result, dict)
             or any(type(result.get(key)) is not int or result[key] <= 0
-                   for key in ("task_id", "audit_run_id", "provider_receipt_id"))
+                   for key in ("task_id", "audit_run_id"))
+            or ("provider_receipt_id" in result and (
+                type(result["provider_receipt_id"]) is not int
+                or result["provider_receipt_id"] <= 0
+            ))
         ):
             raise ValueError("resolved feedback business result is invalid")
         return result
@@ -19825,9 +16069,6 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                 attempt_id,
                 audit_tool_events_json,
             )
-            if send_status == "failed":
-                from app.automatic_repair_store import enqueue_in_transaction
-                enqueue_in_transaction(db, "reply_attempts", attempt_id)
             return attempt_id
 
     def update_reply_attempt(
@@ -20138,9 +16379,6 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                     raise AgentRunLeaseLostError(f"reply task superseded: {task_id}")
             if task_status in {"done", "skipped"}:
                 self._compact_settled_reply_task_input(db, task_id)
-            if send_status == "failed":
-                from app.automatic_repair_store import enqueue_in_transaction
-                enqueue_in_transaction(db, "reply_attempts", attempt_id)
             return attempt_id
 
     @staticmethod
@@ -21199,9 +17437,6 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
         updated_at = db.execute("select current_timestamp").fetchone()[0]
         update_action(db, "reply_attempts", attempt_id,
                       {**updates, "updated_at": updated_at})
-        if updates.get("send_status") == "failed":
-            from app.automatic_repair_store import enqueue_in_transaction
-            enqueue_in_transaction(db, "reply_attempts", attempt_id)
 
     def record_reply_feedback(
         self,
@@ -23120,126 +19355,10 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             args.extend([needle] * 11)
         return filters, args
 
-    def enqueue_work_summary_input(
-        self,
-        source_type: str,
-        source_ref: str,
-        payload_json: str,
-    ) -> int:
-        source_created_at, body_sha256, body_bytes = self._work_summary_input_provenance(payload_json)
-        with self._immediate_write_transaction() as db:
-            from app.task_entity_storage import create_task
-            row = db.execute(
-                "select task_id from work_summary_inputs where source_type=? and source_ref=?",
-                (source_type, source_ref),
-            ).fetchone()
-            if row is None:
-                created_at = db.execute("select current_timestamp").fetchone()[0]
-                task = create_task(db, values={
-                    "kind": "work_summary", "status": "pending", "available_at": "",
-                    "attempts": 0, "error": "", "created_at": created_at,
-                    "updated_at": created_at,
-                })
-                db.execute(
-                    "insert into work_summary_inputs(task_id,source_type,source_ref,payload_json,source_created_at,body_sha256,body_bytes,body_compacted) values(?,?,?,?,?,?,?,0)",
-                    (task["id"], source_type, source_ref, encode_work_summary_payload(payload_json), source_created_at, body_sha256, body_bytes),
-                )
-                return int(task["id"])
-            task_id = int(row["task_id"])
-            status = db.execute("select status from tasks where id=?", (task_id,)).fetchone()[0]
-            if status not in {"processing", "done", "skipped"}:
-                db.execute(
-                    "update work_summary_inputs set payload_json=?,source_created_at=?,body_sha256=?,body_bytes=? where task_id=? and body_compacted=0",
-                    (encode_work_summary_payload(payload_json), source_created_at, body_sha256, body_bytes, task_id),
-                )
-                db.execute("update tasks set updated_at=current_timestamp where id=?", (task_id,))
-            return task_id
 
-    @staticmethod
-    def _work_summary_input_provenance(payload_json: str | bytes) -> tuple[str, str, int]:
-        payload_text = decode_work_summary_payload(payload_json)
-        try:
-            decoded = json.loads(payload_text)
-        except json.JSONDecodeError:
-            decoded = {}
-        source = decoded.get("source", {}) if isinstance(decoded, dict) else {}
-        source_created_at = str(source.get("created_at") or "") if isinstance(source, dict) else ""
-        body = payload_text.encode("utf-8")
-        return source_created_at, hashlib.sha256(body).hexdigest(), len(body)
 
-    @staticmethod
-    def _compact_work_summary_input(
-        db: sqlite3.Connection, input_id: int, *, status: str, error: str
-    ) -> None:
-        row = db.execute(
-            "select tasks.id from tasks join work_summary_inputs on work_summary_inputs.task_id=tasks.id "
-            "where tasks.id=? and tasks.kind='work_summary' "
-            "and tasks.status not in ('done', 'skipped') and work_summary_inputs.body_compacted=0",
-            (input_id,),
-        ).fetchone()
-        if row is None:
-            return
-        db.execute(
-            "update work_summary_inputs set payload_json='{}',body_compacted=1 where task_id=? and body_compacted=0",
-            (input_id,),
-        )
-        db.execute(
-            "update tasks set status=?,error=?,updated_at=current_timestamp where id=? and kind='work_summary' and status not in ('done','skipped')",
-            (status, error, input_id),
-        )
 
-    def claim_work_summary_inputs(
-        self,
-        limit: int,
-        *,
-        now: str | None = None,
-    ) -> list[WorkSummaryInput]:
-        if limit <= 0:
-            return []
-        with self._immediate_write_transaction() as db:
-            now_expression = "current_timestamp" if now is None else "?"
-            args: list[object] = [] if now is None else [now]
-            args.append(limit)
-            rows = db.execute(
-                f"""
-                select *
-                from ({WORK_SUMMARY_INPUT_SQL})
-                where status='pending'
-                  and (available_at='' or datetime(available_at) <= datetime({now_expression}))
-                order by id
-                limit ?
-                """,
-                args,
-            ).fetchall()
-            ids = [row["id"] for row in rows]
-            if not ids:
-                return []
-            placeholders = ",".join("?" for _ in ids)
-            db.execute(
-                f"""
-                update tasks
-                set status='processing',attempts=attempts+1,error='',available_at='',updated_at=current_timestamp
-                where kind='work_summary' and id in ({placeholders}) and status='pending'
-                """,
-                ids,
-            )
-            claimed = db.execute(
-                f"""
-                select *
-                from ({WORK_SUMMARY_INPUT_SQL})
-                where id in ({placeholders})
-                order by id
-                """,
-                ids,
-            ).fetchall()
-            return [WorkSummaryInput.model_validate(dict(row)) for row in claimed]
 
-    def get_work_summary_input(self, input_id: int) -> WorkSummaryInput | None:
-        with self._connect() as db:
-            row = db.execute(
-                f'select * from ({WORK_SUMMARY_INPUT_SQL}) where id=?', (input_id,)
-            ).fetchone()
-        return WorkSummaryInput.model_validate(dict(row)) if row is not None else None
 
     @staticmethod
     def _close_task_runs_leaving_processing(
@@ -23294,142 +19413,13 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
         )
         return len(run_ids)
 
-    def reset_stale_processing_work_summary_inputs(self, max_age_seconds: int) -> int:
-        if max_age_seconds <= 0:
-            return 0
-        with self._connect() as db:
-            db.execute("begin immediate")
-            stale = [
-                int(row["id"])
-                for row in db.execute(
-                    f"""
-                    select id from ({WORK_SUMMARY_INPUT_SQL})
-                    where status='processing'
-                      and datetime(updated_at) <= datetime('now', ?)
-                    """,
-                    (f"-{int(max_age_seconds)} seconds",),
-                )
-            ]
-            if not stale:
-                return 0
-            placeholders = ",".join("?" for _ in stale)
-            cursor = db.execute(
-                f"""
-                update tasks
-                set status='pending',attempts=max(attempts-1,0),error='',updated_at=current_timestamp where kind='work_summary' and id in ({placeholders}) and status='processing'
-                """,
-                stale,
-            )
-            self._close_task_runs_leaving_processing(db, stale)
-            return cursor.rowcount
 
-    def reset_processing_work_summary_inputs(self) -> list[WorkSummaryInput]:
-        with self._immediate_write_transaction() as db:
-            rows = db.execute(
-                f"""
-                select *
-                from ({WORK_SUMMARY_INPUT_SQL})
-                where status='processing'
-                order by updated_at, id
-                """
-            ).fetchall()
-            input_ids = [row["id"] for row in rows]
-            if not input_ids:
-                return []
-            placeholders = ",".join("?" for _ in input_ids)
-            db.execute(
-                f"""
-                update tasks
-                set status='pending',attempts=max(attempts-1,0),error='',updated_at=current_timestamp where kind='work_summary' and id in ({placeholders}) and status='processing'
-                """,
-                input_ids,
-            )
-            self._close_task_runs_leaving_processing(db, input_ids)
-            return [WorkSummaryInput.model_validate(dict(row)) for row in rows]
 
-    def mark_work_summary_input_done(
-        self, input_id: int, *, _db: sqlite3.Connection | None = None
-    ) -> None:
-        with self._optional_connection(_db) as db:
-            self._compact_work_summary_input(db, input_id, status="done", error="")
 
-    def mark_work_summary_input_skipped(
-        self,
-        input_id: int,
-        reason: str,
-        *,
-        _db: sqlite3.Connection | None = None,
-    ) -> None:
-        with self._optional_connection(_db) as db:
-            self._compact_work_summary_input(db, input_id, status="skipped", error=reason)
 
-    def mark_work_summary_input_failed(self, input_id: int, error: str) -> None:
-        with self._connect() as db:
-            db.execute(
-                """
-                update tasks
-                set status='failed',error=?,updated_at=current_timestamp where kind='work_summary' and id=? and status not in ('done','skipped')
-                  and exists(select 1 from work_summary_inputs where task_id=tasks.id and body_compacted=0)
-                """,
-                (error, input_id),
-            )
 
-    def requeue_failed_work_summary_input(self, input_id: int, reason: str) -> bool:
-        """Restore one reviewed failure after its root cause has been fixed."""
-        with self._connect() as db:
-            cursor = db.execute(
-                """
-                update tasks
-                set status='pending',attempts=0,error=?,available_at='',updated_at=current_timestamp where kind='work_summary' and id=? and status='failed'
-                  and exists(select 1 from work_summary_inputs where task_id=tasks.id and body_compacted=0)
-                """,
-                (reason.strip(), input_id),
-            )
-            return cursor.rowcount == 1
 
-    def schedule_work_summary_input_retry(
-        self, input_id: int, error: str, *, available_at: str
-    ) -> None:
-        with self._connect() as db:
-            cursor = db.execute(
-                """
-                update tasks
-                set status='pending',error=?,available_at=?,updated_at=current_timestamp where kind='work_summary' and id=? and status not in ('done','skipped')
-                  and exists(select 1 from work_summary_inputs where task_id=tasks.id and body_compacted=0)
-                """,
-                (error, available_at, input_id),
-            )
-            if cursor.rowcount:
-                self._close_task_runs_leaving_processing(db, [input_id])
 
-    def defer_work_summary_input_for_capacity(
-        self, input_id: int, error: str, *, available_at: str
-    ) -> None:
-        with self._connect() as db:
-            cursor = db.execute(
-                """
-                update tasks
-                set status='pending',attempts=max(attempts-1,0),error=?,available_at=?,updated_at=current_timestamp where kind='work_summary' and id=? and status in ('processing','failed')
-                  and exists(select 1 from work_summary_inputs where task_id=tasks.id and body_compacted=0)
-                """,
-                (error, available_at, input_id),
-            )
-            if cursor.rowcount:
-                self._close_task_runs_leaving_processing(db, [input_id])
-
-    def defer_meeting_alignment_job_for_capacity(
-        self, job_id: int, *, available_at: str, error: str
-    ) -> None:
-        from app.task_entity_storage import get_task, update_task_cas
-        with self._immediate_write_transaction() as db:
-            task = get_task(db, job_id)
-            if task is None or task["kind"] != "meeting_alignment" or task["status"] != "processing":
-                return
-            update_task_cas(db, task_id=job_id,
-                expected={"status": "processing", "locked_at": task["locked_at"]},
-                changes={"status": "retry", "attempts": max((task["attempts"] or 0) - 1, 0),
-                         "locked_at": None, "available_at": available_at, "error": error,
-                         "updated_at": db.execute("select current_timestamp").fetchone()[0]})
 
     @staticmethod
     def _filter_allowed_values(
@@ -24549,18 +20539,6 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             ).fetchone()
             return None if row is None else dict(row)
 
-    def has_unresolved_error(self, conversation_id: str, kind: str) -> bool:
-        """Whether an incident of this kind is already open for this source."""
-        with self._connect() as db:
-            row = db.execute(
-                f"""
-                select 1 from ({ERROR_SQL})
-                where conversation_id=? and kind=? and coalesce(resolved_at, '')=''
-                limit 1
-                """,
-                (conversation_id, kind),
-            ).fetchone()
-        return row is not None
 
     def scheduled_task_failure_streak_started_at(
         self, task_id: int
@@ -24603,43 +20581,8 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             return None
         return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
-    def record_error(
-        self,
-        conversation_id: str | None,
-        message_id: str | None,
-        kind: str,
-        detail: str,
-    ) -> None:
-        with self._immediate_write_transaction() as db:
-            result = insert_error_action(db, {"conversation_id": conversation_id,
-                                              "message_id": message_id, "kind": kind,
-                                              "detail": detail})
-            from app.automatic_repair_store import enqueue_in_transaction
-            enqueue_in_transaction(db, "errors", int(result.lastrowid))
 
-    def list_errors(
-        self, limit: int | None = None, offset: int = 0
-    ) -> list[ReplyError]:
-        with self._connect() as db:
-            query = f"""
-                select *
-                from ({ERROR_SQL})
-                order by id desc
-            """
-            args: tuple[int, ...] = ()
-            if limit is not None:
-                query = f"{query} limit ? offset ?"
-                args = (limit, max(0, offset))
-            rows = db.execute(query, args).fetchall()
-            return [ReplyError.model_validate(dict(row)) for row in rows]
 
-    def get_error(self, error_id: int) -> ReplyError | None:
-        with self._connect() as db:
-            row = db.execute(
-                f"select * from ({ERROR_SQL}) where id=?",
-                (error_id,),
-            ).fetchone()
-            return None if row is None else ReplyError.model_validate(dict(row))
 
     WECHAT_RECONCILED_TASK_KINDS = (
         "wechat_reply_task_done_reconciled",
@@ -24714,133 +20657,10 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             ).fetchall()
             return [ReplyError.model_validate(dict(row)) for row in rows]
 
-    def list_errors_after(self, error_id: int) -> list[ReplyError]:
-        with self._connect() as db:
-            rows = db.execute(
-                f"""
-                select *
-                from ({ERROR_SQL})
-                where id > ?
-                order by id asc
-                """,
-                (error_id,),
-            ).fetchall()
-            return [ReplyError.model_validate(dict(row)) for row in rows]
 
-    def resolve_errors(self, error_ids: list[int], *, resolution: str) -> int:
-        """Close verified historical incidents without removing their audit rows."""
-        unique_ids = sorted({error_id for error_id in error_ids if error_id > 0})
-        if not unique_ids:
-            return 0
-        if not resolution.strip():
-            raise ValueError("error resolution must be non-empty")
-        placeholders = ",".join("?" for _ in unique_ids)
-        with self._connect() as db:
-            cursor = db.execute(
-                f"""
-                update actions
-                set {ERROR_RESOLVE_PARAM_SET_SQL}
-                where record_type='errors' and cast(legacy_key as integer) in ({placeholders})
-                  and error_resolved_at=''
-                """,
-                (resolution.strip(), *unique_ids),
-            )
-            return cursor.rowcount
 
-    def resolve_errors_before_successful_component_tick(
-        self, component: str, *, tick_at: datetime
-    ) -> int:
-        if not component.strip():
-            raise ValueError("component must be non-empty")
-        instant = tick_at if tick_at.tzinfo else tick_at.replace(tzinfo=timezone.utc)
-        # SQLite incident timestamps have second precision; the tick's second
-        # cannot establish whether an incident preceded or followed its start.
-        cutoff = instant.astimezone(timezone.utc).replace(microsecond=0).isoformat()
-        with self._connect() as db:
-            eligible = db.execute(
-                f"""
-                select 1 from ({ERROR_SQL})
-                where kind=? and coalesce(resolved_at, '')=''
-                  and julianday(created_at) < julianday(?) limit 1
-                """,
-                (component, cutoff),
-            ).fetchone()
-        if eligible is None:
-            return 0
-        with self._immediate_write_transaction() as db:
-            cursor = db.execute(
-                f"""
-                update actions
-                set {ERROR_RESOLVE_PARAM_SET_SQL}
-                where record_type='errors' and error_kind=? and coalesce(error_resolved_at, '')=''
-                  and julianday(created_at) < julianday(?)
-                """,
-                (
-                    f"recovered_by_successful_tick:{instant.isoformat()}",
-                    component,
-                    cutoff,
-                ),
-            )
-            return cursor.rowcount
 
-    def resolve_unresolved_errors_by_kind(
-        self,
-        kind: str,
-        *,
-        resolution: str,
-    ) -> int:
-        """Close service incidents after the same component succeeds later."""
-        normalized_kind = kind.strip()
-        normalized_resolution = resolution.strip()
-        if not normalized_kind:
-            raise ValueError("error kind must be non-empty")
-        if not normalized_resolution:
-            raise ValueError("error resolution must be non-empty")
-        with self._immediate_write_transaction() as db:
-            cursor = db.execute(
-                f"""
-                update actions
-                set {ERROR_RESOLVE_PARAM_SET_SQL}
-                where record_type='errors' and replace(error_kind, '-', '_')=replace(?, '-', '_')
-                  and coalesce(error_resolved_at, '')=''
-                """,
-                (normalized_resolution, normalized_kind),
-            )
-            return cursor.rowcount
 
-    def resolve_unresolved_errors_for_conversation_kind(
-        self,
-        conversation_id: str,
-        kind: str,
-        *,
-        resolution: str,
-    ) -> int:
-        """Close only read incidents verified by a later success in that conversation."""
-        normalized_conversation_id = conversation_id.strip()
-        normalized_kind = kind.strip()
-        normalized_resolution = resolution.strip()
-        if not normalized_conversation_id:
-            raise ValueError("conversation id must be non-empty")
-        if not normalized_kind:
-            raise ValueError("error kind must be non-empty")
-        if not normalized_resolution:
-            raise ValueError("error resolution must be non-empty")
-        with self._immediate_write_transaction() as db:
-            cursor = db.execute(
-                f"""
-                update actions
-                set {ERROR_RESOLVE_PARAM_SET_SQL}
-                where record_type='errors' and error_conversation_id=?
-                  and replace(error_kind, '-', '_')=replace(?, '-', '_')
-                  and coalesce(error_resolved_at, '')=''
-                """,
-                (
-                    normalized_resolution,
-                    normalized_conversation_id,
-                    normalized_kind,
-                ),
-            )
-            return cursor.rowcount
 
     def resolve_errors_recovered_by_wechat_reader(self) -> int:
         """Close reader incidents after a later successful reader cycle.
@@ -24865,6 +20685,11 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
 
     def resolve_errors_recovered_by_scheduled_service_command(self) -> int:
         """Close command incidents whose schedule later succeeds or retires."""
+        from app.scheduled_occurrence_storage import scheduled_service_recovery_sql
+
+        recovered = scheduled_service_recovery_sql(
+            "error_event.error_conversation_id", "error_event.error_message_id", "error_event.created_at",
+        )
         with self._connect() as db:
             cursor = db.execute(
                 f"""
@@ -24872,21 +20697,7 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                 set {ERROR_RESOLVE_PARAM_SET_SQL}
                 where record_type='errors' and coalesce(error_event.error_resolved_at, '')=''
                   and error_event.error_kind='scheduled_task_service_command_failed'
-                  and coalesce(error_event.error_conversation_id, '') like 'scheduled-task:%'
-                  and exists (
-                      select 1
-                      from schedule_occurrences as run
-                      where run.scheduled_task_id=cast(
-                            substr(error_event.error_conversation_id, length('scheduled-task:') + 1)
-                            as integer
-                        )
-                        and error_event.error_conversation_id =
-                            'scheduled-task:' || cast(run.scheduled_task_id as text)
-                        and run.dispatch_status='dispatched'
-                        and run.execution_kind='service_command'
-                        and coalesce(run.dispatched_at, '')<>''
-                        and datetime(run.dispatched_at) >= datetime(error_event.created_at)
-                  )
+                  and {recovered}
                 """,
                 ("recovered by later successful scheduled service command",),
             )
@@ -24956,120 +20767,8 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             )
             return cursor.rowcount
 
-    def set_service_health_component(
-        self,
-        component: str,
-        *,
-        state: str,
-        detail: str = "",
-        status: str | None = None,
-        latest_tick_at: str | None = None,
-        latest_error: str | None = None,
-        latest_error_at: str | None = None,
-    ) -> None:
-        """Persist the current health of a service component, not a task."""
-        normalized_component = component.strip()
-        normalized_state = state.strip().lower()
-        if not normalized_component:
-            raise ValueError("service health component must be non-empty")
-        if normalized_state not in SERVICE_HEALTH_STATES:
-            raise ValueError("invalid service health state")
-        key = f"{SERVICE_HEALTH_STATE_PREFIX}{normalized_component}"
-        with self._immediate_write_transaction() as db:
-            existing_row = db.execute(
-                f"select value from ({state_projection('service_state')}) where key=?", (key,)
-            ).fetchone()
-            try:
-                existing = json.loads(str(existing_row["value"] or "")) if existing_row else {}
-            except json.JSONDecodeError:
-                existing = {}
-            if not isinstance(existing, dict):
-                existing = {}
-            payload = {
-                "state": normalized_state,
-                "status": (status or normalized_state).strip().lower(),
-                "detail": detail.strip()[:500],
-                "latest_tick_at": (
-                    latest_tick_at if latest_tick_at is not None
-                    else str(existing.get("latest_tick_at") or "")
-                ),
-                "latest_error": (
-                    latest_error.strip()[:500] if latest_error is not None
-                    else str(existing.get("latest_error") or "")
-                ),
-                "latest_error_at": (
-                    latest_error_at if latest_error_at is not None
-                    else str(existing.get("latest_error_at") or "")
-                ),
-            }
-            upsert_state(
-                db, 'service_state',
-                {'key': key, 'value': json.dumps(payload, ensure_ascii=False, sort_keys=True)},
-                {'value': state_json_field('value'),
-                 'updated_at': 'json_quote(current_timestamp)'},
-            )
 
-    def list_service_health_components(self) -> list[dict[str, str]]:
-        """Return the current health projection for each service component."""
-        with self._connect() as db:
-            rows = db.execute(
-                f"""
-                select key, value, updated_at
-                from ({state_projection('service_state')})
-                where key like ?
-                order by key asc
-                """,
-                (f"{SERVICE_HEALTH_STATE_PREFIX}%",),
-            ).fetchall()
-        components: list[dict[str, str]] = []
-        for row in rows:
-            try:
-                payload = json.loads(str(row["value"] or ""))
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(payload, dict):
-                continue
-            state = str(payload.get("state") or "").strip().lower()
-            if state not in SERVICE_HEALTH_STATES:
-                continue
-            components.append(
-                {
-                    "component": str(row["key"] or "").removeprefix(
-                        SERVICE_HEALTH_STATE_PREFIX
-                    ),
-                    "state": state,
-                    "status": str(payload.get("status") or state),
-                    "detail": str(payload.get("detail") or ""),
-                    "latest_tick_at": str(payload.get("latest_tick_at") or ""),
-                    "latest_error": str(payload.get("latest_error") or ""),
-                    "latest_error_at": str(payload.get("latest_error_at") or ""),
-                    "updated_at": str(row["updated_at"] or ""),
-                }
-            )
-        return components
 
-    def redact_and_resolve_error(
-        self,
-        error_id: int,
-        *,
-        detail: str,
-        resolution: str,
-    ) -> bool:
-        """Replace an unsafe historical detail while retaining its audit outcome."""
-        if error_id <= 0:
-            return False
-        if not detail.strip() or not resolution.strip():
-            raise ValueError("redacted detail and resolution must be non-empty")
-        with self._connect() as db:
-            cursor = db.execute(
-                f"""
-                update actions
-                set {ERROR_REDACT_SET_SQL}
-                where record_type='errors' and cast(legacy_key as integer)=? and coalesce(error_resolved_at, '')=''
-                """,
-                (detail.strip(), resolution.strip(), error_id),
-            )
-            return cursor.rowcount == 1
 
     def resolve_errors_recovered_by_reply_attempts(self) -> int:
         """Close errors whose trigger has a later verified terminal outcome."""
@@ -25216,17 +20915,7 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             ).fetchone()
             return int(row["max_id"])
 
-    def max_error_id(self) -> int:
-        with self._connect() as db:
-            row = db.execute(
-                f"select coalesce(max(id), 0) as max_id from ({ERROR_SQL})"
-            ).fetchone()
-            return int(row["max_id"])
 
-    def count_errors(self) -> int:
-        with self._connect() as db:
-            row = db.execute(f"select count(*) as count from ({ERROR_SQL})").fetchone()
-            return int(row["count"])
 
     def list_operation_logs(
         self,
@@ -26582,38 +22271,7 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
         age_seconds = (now - timestamp.astimezone(timezone.utc)).total_seconds()
         return 0 <= age_seconds < suppression_seconds
 
-    @staticmethod
-    def _set_service_state_in_transaction(
-        db: sqlite3.Connection,
-        key: str,
-        state: dict[str, object],
-    ) -> None:
-        safe_fields = {
-            "status",
-            "reason_code",
-            "started_at",
-            "checked_at",
-            "exited_at",
-            "pid",
-        }
-        safe_state = {
-            field: value for field, value in state.items() if field in safe_fields
-        }
-        upsert_state(
-            db, 'service_state',
-            {'key': key, 'value': json.dumps(safe_state, ensure_ascii=False, sort_keys=True)},
-            {'value': state_json_field('value'),
-             'updated_at': 'json_quote(current_timestamp)'},
-        )
 
-    def get_service_state(self, key: str) -> str | None:
-        projection = "(" + state_projection("service_state") + ")"
-        with self._connect() as db:
-            row = db.execute(
-                f"select value from {projection} where key=?",
-                (key,),
-            ).fetchone()
-            return None if row is None else row["value"]
 
     def upsert_setup_wizard_step(
         self,

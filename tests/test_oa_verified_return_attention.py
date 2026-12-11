@@ -32,7 +32,7 @@ def _failed_oa_attempt(store, *, process_id, suffix):
     return attempt_id
 
 
-def _verified_return(store, task, context, monkeypatch):
+def _verified_return(store, task, context, monkeypatch, *, withhold_readback=False):
     from app.dws_client import DINGTALK_MESSAGE_TIME_ZONE
 
     class Clock(datetime):
@@ -45,6 +45,14 @@ def _verified_return(store, task, context, monkeypatch):
     monkeypatch.setattr("app.system_action_handlers.datetime", Clock)
 
     class SourceWithReviewedForm(Source):
+        withhold = withhold_readback
+
+        def read_oa_process_instance_openapi(self, process_id):
+            result = super().read_oa_process_instance_openapi(process_id)
+            if self.withhold:
+                result["process_instance"]["operation_records"] = []
+            return result
+
         def read_oa_approval_detail(self, process_id):
             value = super().read_oa_approval_detail(process_id)
             value["result"]["processInstanceId"] = process_id
@@ -95,7 +103,7 @@ def _verified_return(store, task, context, monkeypatch):
     result = SystemExecutor(store, dws=source).execute(
         task, candidate["id"], review["id"], context=context
     )
-    assert result.outcome == "executed", result.model_dump(mode="json")
+    assert result.outcome == ("failed" if withhold_readback else "executed"), result.model_dump(mode="json")
     attempt_id = store.record_reply_attempt(
         conversation_id=task.conversation_id,
         conversation_title=task.conversation_title,
@@ -114,6 +122,12 @@ def _verified_return(store, task, context, monkeypatch):
     with store._immediate_write_transaction() as db:
         update_action(db, "reply_attempts", attempt_id, {"agent_run_id": audit.id})
 
+    if withhold_readback:
+        store.fail_reply_task(
+            task.id, "external_action_uncertain",
+            expected_execution_generation=task.execution_generation,
+        )
+        return attempt_id, source
     from app.oa_reconciliation import reconcile_oa_return_attempt
 
     reconciliation = reconcile_oa_return_attempt(
@@ -160,3 +174,46 @@ def test_verified_return_for_another_process_does_not_hide_current_failed_task(t
     assert [(row["category"], row["id"]) for row in _queue_attention_rows(store)] == [
         ("Reply task", str(other.id)),
     ]
+
+
+
+def test_recovery_options_keep_oa_readback_bound_to_one_prior_action(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.web_api.recovery import register_reply_attempt_recovery_routes
+
+    store, task, context = setup(tmp_path)
+    attempt_id, source = _verified_return(store, task, context, monkeypatch, withhold_readback=True)
+    assert len(source.calls) == 1
+    reads_before_preview = source.read_calls
+    app = FastAPI()
+    register_reply_attempt_recovery_routes(app, lambda: store, dws_factory=lambda: source)
+    client = TestClient(app)
+    url = f"/api/console/recovery/reply-attempt/{attempt_id}"
+
+    current = client.get(url).json()["item"]
+    assert current["status"] == "failed"
+    choice, = current["operations"]
+    binding = {key: choice[key] for key in ("operation", "candidate_id", "review_id", "action_attempt_id")}
+    binding["execution_generation"] = current["execution_generation"]
+    assert source.read_calls == reads_before_preview
+
+    stale = client.post(url, json={**binding, "action_attempt_id": binding["action_attempt_id"] + 1})
+    assert stale.status_code == 409
+    assert source.read_calls == reads_before_preview
+    unknown = client.post(url, json=binding)
+    assert unknown.status_code == 409, unknown.text
+    assert store.get_reply_task(task.id).status == "failed"
+    assert source.read_calls > reads_before_preview
+    assert len(source.calls) == 1
+
+    source.withhold = False
+    verified = client.post(url, json=binding)
+    assert verified.status_code == 200, verified.text
+    assert verified.json()["item"]["current"]["status"] == "done"
+    assert store.get_reply_attempt(attempt_id).send_status == "uncertain"
+
+    duplicate = client.post(url, json=binding)
+    assert duplicate.status_code == 409
+    assert duplicate.json()["details"]["current"]["operations"] == []
+    assert len(source.calls) == 1

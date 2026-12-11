@@ -1,9 +1,11 @@
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const getResource = vi.hoisted(() => vi.fn());
+const { command, getResource } = vi.hoisted(() => ({ command: vi.fn(), getResource: vi.fn() }));
 vi.mock("../api/console", () => ({
+  command,
   getResource,
   displayValue: (value: unknown) => typeof value === "string" ? value : JSON.stringify(value),
 }));
@@ -16,6 +18,7 @@ function renderHistoryTask() {
 
 describe("HistoryTaskPage", () => {
   beforeEach(() => {
+    command.mockReset();
     getResource.mockReset();
     getResource.mockResolvedValue({
       item: {
@@ -66,5 +69,38 @@ describe("HistoryTaskPage", () => {
     expect(screen.getByRole("region", { name: "执行过程" })).toHaveTextContent("Consumer");
     expect(screen.getByRole("region", { name: "执行过程" })).toHaveTextContent("Audit");
     expect(screen.getByRole("region", { name: "执行过程" })).toHaveTextContent("当前代");
+  });
+  it.each([
+    ["failed", "retry_current_input", "用当前输入重新处理", "已使用当前输入重新提交。"],
+    ["processing", "resume_stalled", "恢复中断任务", "中断的任务已交回队列。"],
+  ])("applies a displayed recovery operation to a %s task without an Attempt", async (status, operation, label, message) => {
+    const { item, meta } = await getResource();
+    const taskHistory = { ...item, task: { ...item.task, status }, attempts: [] };
+    getResource
+      .mockResolvedValueOnce({ item: taskHistory, meta })
+      .mockResolvedValueOnce({
+        item: {
+          execution_generation: "g2",
+          reason: "原读取失败",
+          operations: [{ operation, label, effect: "现有记录保留。", run_id: 2 }],
+        },
+        meta,
+      })
+      .mockResolvedValueOnce({ item: { ...taskHistory, task: { ...taskHistory.task, status: "pending" } }, meta });
+    command.mockResolvedValue({ ok: true, message });
+    const user = userEvent.setup();
+
+    renderHistoryTask();
+
+    await user.click(await screen.findByRole("button", { name: "查看恢复选项" }));
+    expect(await screen.findByText("现有记录保留。")).toBeVisible();
+    expect(command).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: label }));
+    expect(command).toHaveBeenCalledWith("/api/console/recovery/reply-task/7", {
+      operation,
+      execution_generation: "g2",
+      run_id: 2,
+    });
+    expect(await screen.findByText(message)).toBeVisible();
   });
 });

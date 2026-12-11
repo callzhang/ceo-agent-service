@@ -123,10 +123,12 @@ def test_readme_describes_user_owned_codex_environment() -> None:
 
 
 def test_cron_docs_list_all_default_seeds() -> None:
+    from app.agent_cron.seeds import SCHEDULED_TASK_DEFAULTS
+
     runtime = _read("docs/runtime-mechanism.md")
     readme = _read("README.md")
     required = (
-        "13 个", "邮件", "钉钉消息", "钉钉日历邀请", "会议", "OA",
+        f"{len(SCHEDULED_TASK_DEFAULTS)} 个", "邮件", "钉钉消息", "钉钉日历邀请", "会议", "OA",
         "会议行动项", "每周 OKR", "AI 听记同步", "20:00", "Asia/Shanghai",
         # The hourly recent-message recovery is its own seeded service command
         # now, so both documents have to name it rather than describe an

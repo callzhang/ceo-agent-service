@@ -2,11 +2,16 @@
 
 import re
 import sqlite3
+from datetime import UTC, datetime
 from typing import Any, Iterable
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.action_storage import REPLY_ATTEMPT_COMMON_SQL
+from app.agent_runtime_router import route_unavailable_code
+from app.dispatcher.adapters import ReplyQueueAdapter, ScheduledExecutionQueueAdapter
+from app.service_supervisor import SERVICE_WORKER_COMPONENT
+from app.state_definitions import state_projection
 from app.store import NATIVE_AGENT_RUN_SQL, NATIVE_MEETING_RUN_SQL, NATIVE_REPLY_TASK_CURRENT_SQL
 from app.web_api.common import ApiListMeta, normalize_display_value
 
@@ -28,6 +33,14 @@ class AttentionRecord(BaseModel):
     detail_url: str = ""
 
 
+class AffectedReplyTask(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: int
+    title: str
+    detail_url: str
+
+
 class AttentionGroup(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -43,6 +56,7 @@ class AttentionGroup(BaseModel):
     detail: str = ""
     updated_at: str
     records: list[AttentionRecord] = Field(default_factory=list)
+    affected_tasks: list[AffectedReplyTask] = Field(default_factory=list)
 
 
 class AttentionListEnvelope(BaseModel):
@@ -131,13 +145,101 @@ def _detail(status: str, error: str) -> tuple[str, str]:
     return "状态", f"当前状态：{status or '未提供'}。"
 
 
+DISPATCHER_COMPONENT = "agent-cron-dispatcher"
+
+
+_DISPATCH_COMPONENT_CAUSES = {
+    SERVICE_WORKER_COMPONENT: "任务工作进程不可用",
+    DISPATCHER_COMPONENT: "任务派发组件不可用",
+}
+
+
+def dispatcher_failure_attention_row(store) -> dict[str, Any] | None:
+    """Project the confirmed worker or dispatcher outage and the Reply Tasks it blocks."""
+    components = {item["component"]: item for item in store.list_service_health_components()}
+    component = next(
+        (components[name] for name in _DISPATCH_COMPONENT_CAUSES
+         if name in components and components[name]["state"] == "degraded"
+         and components[name]["status"] == "failed" and components[name]["latest_error_at"]),
+        None,
+    )
+    if component is None:
+        return None
+    name = component["component"]
+    now = datetime.now(UTC)
+    affected = [
+        {"id": task_id, "title": title or f"Task #{task_id}", "detail_url": f"/history/tasks/{task_id}"}
+        for queue in (ReplyQueueAdapter(store), ScheduledExecutionQueueAdapter(store))
+        for task_id, title in queue.unclaimed_due_tasks(now)
+    ]
+    return {
+        "category": "组件故障",
+        "id": f"{name}:{component['latest_error_at']}",
+        "status": "failed",
+        "context": name,
+        "root_cause": _DISPATCH_COMPONENT_CAUSES[name],
+        "summary": f"{len(affected)} 个已到期的回复任务等待派发。",
+        "error": component["latest_error"] or component["detail"],
+        "updated_at": component["latest_error_at"],
+        "detail_url": "/status",
+        "affected_tasks": affected,
+    }
+
+
+def runtime_route_outage_attention_row(
+    store, route_names: tuple[str, ...], *, now: datetime | None = None,
+) -> dict[str, Any] | None:
+    """Summarize one outage proved by the same active pauses used by routing."""
+    if not route_names:
+        return None
+    current_time = (now or datetime.now(UTC)).isoformat()
+    parameters = ", ".join("?" for _ in route_names)
+    with store._connect() as db:
+        rows = db.execute(
+            f"select route_name, failure_code, opened_at from ({state_projection('runtime_route_pauses')}) "
+            f"where route_name in ({parameters}) and julianday(retry_at)>julianday(?)",
+            (*route_names, current_time),
+        ).fetchall()
+        if {row["route_name"] for row in rows} != set(route_names):
+            return None
+        affected = [
+            {"id": int(row["id"]), "title": str(row["conversation_title"] or f"Task #{row['id']}"),
+             "detail_url": f"/history/tasks/{row['id']}"}
+            for row in db.execute(
+                f"select id,conversation_title from ({NATIVE_REPLY_TASK_CURRENT_SQL}) "
+                "where status='pending' and error in ('runtime_provider_unreachable','runtime_provider_auth_failed') "
+                "order by id",
+            )
+        ]
+    opened_at = max(str(row["opened_at"]) for row in rows)
+    code = route_unavailable_code(tuple((row["route_name"], f"paused:{row['failure_code']}") for row in rows))
+    signed_out = code == "runtime_provider_auth_failed"
+    return {
+        "category": "组件故障",
+        "id": f"runtime-routes:{opened_at}",
+        "status": "failed",
+        "context": "模型线路",
+        "root_cause": "所有模型线路均已暂停",
+        "error_code": code,
+        "summary": f"{len(affected)} 个回复任务正在等待模型线路恢复。",
+        "detail_label": "恢复方式",
+        "detail": "请恢复至少一条可用模型线路的登录。" if signed_out else "模型线路恢复后，等待任务按现有队列继续。",
+        "updated_at": opened_at,
+        "detail_url": "/status",
+        "affected_tasks": affected,
+    }
+
+
 def group_attention_rows(rows: Iterable[dict[str, Any]]) -> list[AttentionGroup]:
     grouped: dict[tuple[str, str, str], list[AttentionRecord]] = {}
+    affected_by_group: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
     for row in rows:
         record = _record(row)
         cause_key = record.root_cause or record.error_code or "unknown"
         key = (record.category, cause_key, record.context)
         grouped.setdefault(key, []).append(record)
+        if row.get("affected_tasks"):
+            affected_by_group[key] = row["affected_tasks"]
     result = []
     for (category, root_cause, context), records in grouped.items():
         latest = max(records, key=lambda item: item.updated_at)
@@ -159,6 +261,7 @@ def group_attention_rows(rows: Iterable[dict[str, Any]]) -> list[AttentionGroup]
                 detail=latest.detail,
                 updated_at=latest.updated_at,
                 records=records,
+                affected_tasks=affected_by_group.get((category, root_cause, context), []),
             )
         )
     return sorted(result, key=lambda group: (group.updated_at, group.category), reverse=True)

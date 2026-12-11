@@ -485,7 +485,7 @@ def test_uncertain_dingtalk_send_returns_to_consumer_for_receipt_followup(tmp_pa
                 "capability": "dingtalk-chat",
                 "operation": "send_group_message",
                 "target": {"conversation_id": "conversation"},
-                "payload": {"body": "Approved update"},
+                "payload": {"content": "Approved update"},
             }],
             "sourced_facts": [],
             "authored_judgment": "Supported",
@@ -801,3 +801,25 @@ def test_dependency_read_wait_backoff_increases_without_exhausting_task(
     assert result.error.code == error_code
     assert result.error.source_code == "forbidden.accessDenied"
     assert result.retry_after_seconds == expected_delay
+
+
+def test_unsettled_readback_of_an_earlier_send_goes_to_a_person(tmp_path):
+    store, task, context = task_and_context(tmp_path)
+
+    class UnsettledReadback:
+        def execute(self, task, candidate_id, review_id, *, context=None):
+            return SystemExecutor._failure(
+                "external_action_reconciliation_incomplete", "读回未能确认上次是否已执行：Reply",
+            )
+
+    runtime = AgentOrchestrator(
+        store=store,
+        consumer=ScriptedConsumer(store, candidate()),
+        audit=ScriptedAudit(store, "approve"),
+        system_executor=UnsettledReadback(),
+    )
+
+    result = runtime.process(task, context, refresh_context=lambda: context)
+
+    assert result.status == "needs_human"
+    assert result.error.code == "external_action_reconciliation_incomplete"

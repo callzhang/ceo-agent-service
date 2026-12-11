@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app import failure_recovery
 from app.action_storage import insert_action
 from app.automatic_repair import AutomaticRepairCoordinator, repair_presentation
 from app.automatic_repair_store import enqueue_repair, get_repair, list_repairs
@@ -23,8 +24,17 @@ def store(tmp_path, monkeypatch):
     return wb
 
 
+def service_name_error():
+    code = compile("unbound_component", failure_recovery.__file__, "exec")
+    try:
+        exec(code, {"__name__": "app.failure_recovery"})
+    except NameError as exc:
+        return exc
+    raise AssertionError("fixture must raise NameError")
+
+
 def test_recorded_error_transactionally_enqueues_once(store):
-    store.record_error(None, None, 'test_failure', 'actual diagnostic failure')
+    store.record_error(None, None, 'test_failure', 'actual diagnostic failure', exception=service_name_error())
     error = store.list_errors(limit=1)[0]
     entry = get_repair(store, 'errors', error.id)
     assert entry['status'] == 'queued'
@@ -47,7 +57,7 @@ def finish(store, turn_id, text='I will implement next', status='completed'):
 
 
 def test_restart_resumes_same_conversation_and_uses_idempotent_turn(store, tmp_path):
-    store.record_error(None, None, 'test_failure', 'failed')
+    store.record_error(None, None, 'test_failure', 'failed', exception=service_name_error())
     error = store.list_errors(limit=1)[0]
     first = coordinator(store, tmp_path)
     first.run_once()
@@ -94,7 +104,7 @@ def test_repair_handoff_uses_public_attempt_identity_when_physical_id_collides(s
 
 
 def test_repair_handoff_uses_current_service_error_detail(store, tmp_path):
-    store.record_error(None, None, "test_failure", "failed")
+    store.record_error(None, None, "test_failure", "failed", exception=service_name_error())
     source = store.list_errors(limit=1)[0]
     coordinator(store, tmp_path).run_once()
     entry = get_repair(store, "errors", source.id)
@@ -105,7 +115,7 @@ def test_repair_handoff_uses_current_service_error_detail(store, tmp_path):
 
 
 def test_actual_remote_pr_is_linked_even_if_agent_final_was_interrupted(store, tmp_path):
-    store.record_error(None, None, 'test_failure', 'failed')
+    store.record_error(None, None, 'test_failure', 'failed', exception=service_name_error())
     error = store.list_errors(limit=1)[0]
     coordinator(store, tmp_path).run_once()
     entry = get_repair(store, 'errors', error.id)
@@ -123,7 +133,7 @@ def test_actual_remote_pr_is_linked_even_if_agent_final_was_interrupted(store, t
 
 def test_checkpoint_interruption_reuses_the_already_created_turn(store, tmp_path, monkeypatch):
     import app.automatic_repair as module
-    store.record_error(None, None, 'failure', 'detail')
+    store.record_error(None, None, 'failure', 'detail', exception=service_name_error())
     error = store.list_errors(limit=1)[0]
     real_save = module.save_repair
     calls = 0
@@ -250,6 +260,7 @@ def test_user_feedback_delivery_check_does_not_reenqueue_the_original(store):
     "prior_delivery,delivery", [
         (False, "verified"), (True, "verified"), (True, "missing"), (True, "unreviewed"),
         (False, "concurrent_replacement"),
+        (False, "no_action"), (True, "no_action"), (False, "no_action_unreviewed"),
     ]
 )
 def test_user_feedback_hands_off_one_business_revision(store, tmp_path, monkeypatch, prior_delivery, delivery):
@@ -300,9 +311,7 @@ def test_user_feedback_hands_off_one_business_revision(store, tmp_path, monkeypa
     else:
         store.fail_agent_run(run.id, {"code": "test_failure"}, owner="audit")
         store.fail_reply_task(task.id, "audit_revision_exhausted", expected_execution_generation=task.execution_generation)
-        ordinary_repair = get_repair(store, "reply_attempts", attempt)
-        ordinary_repair["status"] = "no_code_change"
-        save_repair(store, ordinary_repair)
+        assert get_repair(store, "reply_attempts", attempt) is None
     store.set_feedback_iteration_enabled(True)
     store.upsert_feedback_event(key=f"manual:{attempt}", feedback_token="token", comment="Correct the title")
 
@@ -372,7 +381,7 @@ def test_user_feedback_hands_off_one_business_revision(store, tmp_path, monkeypa
     if delivery == "unreviewed":
         fresh = _claim_audit_run(store, revised.id, revised.execution_generation, owner="audit").run
         record_delivered(fresh, "unreviewed delivery")
-    if delivery == "verified":
+    if delivery in {"verified", "no_action", "no_action_unreviewed"}:
         identity = "corrected draft"
         consumer = store.claim_agent_run(
             revised.id, revised.execution_generation, role=AgentRole.CONSUMER,
@@ -383,29 +392,34 @@ def test_user_feedback_hands_off_one_business_revision(store, tmp_path, monkeypa
             "action_identity": identity, "operation": "reply_to_message",
             "target": {"conversation_id": task.conversation_id},
         }]}}
+        if delivery != "verified":
+            body = {"outcome": "no_action", "proposal": None,
+                    "summary": "The responsible person already acknowledged the handoff."}
         store.complete_agent_run(consumer.id, body, owner="consumer")
         candidate = store.persist_review_candidate(revised, consumer, body)
-        fresh = store.claim_agent_run(
-            revised.id, revised.execution_generation, role=AgentRole.AUDIT,
-            proposal_revision=0, turn_attempt=0, parent_agent_run_id=consumer.id,
-            operation_id="approval", owner="audit",
-        ).run
-        approval = {"outcome": "approve", "candidate_digest": candidate["candidate_digest"]}
-        store.complete_agent_run(fresh.id, approval, owner="audit")
-        review = store.record_candidate_review(candidate["id"], fresh.id, approval)
-        execution = store.claim_candidate_execution(candidate["id"], review["id"], "system", 60)
-        store.begin_candidate_action(execution["id"], "system", 0, identity)
-        receipt = store.record_completed_agent_message_delivery(
-            agent_run_id=fresh.id, external_action_key=identity,
-            business_object_key=task.business_object_key, action_identity=identity,
-            operation="reply_to_message", target_identifiers={"conversation_id": task.conversation_id},
-            conversation_id=task.conversation_id, trigger_message_id=task.trigger_message_id,
-            reply_text=identity, provider_result={"message_id": identity},
-        )
-        store.record_candidate_action_outcome(
-            execution["id"], "system", 0, "verified", {"message_id": identity}
-        )
-        store.finish_candidate_execution(execution["id"], "system", "done", {})
+        if delivery != "no_action_unreviewed":
+            fresh = store.claim_agent_run(
+                revised.id, revised.execution_generation, role=AgentRole.AUDIT,
+                proposal_revision=0, turn_attempt=0, parent_agent_run_id=consumer.id,
+                operation_id="approval", owner="audit",
+            ).run
+            approval = {"outcome": "approve", "candidate_digest": candidate["candidate_digest"]}
+            store.complete_agent_run(fresh.id, approval, owner="audit")
+            review = store.record_candidate_review(candidate["id"], fresh.id, approval)
+        if delivery == "verified":
+            execution = store.claim_candidate_execution(candidate["id"], review["id"], "system", 60)
+            store.begin_candidate_action(execution["id"], "system", 0, identity)
+            receipt = store.record_completed_agent_message_delivery(
+                agent_run_id=fresh.id, external_action_key=identity,
+                business_object_key=task.business_object_key, action_identity=identity,
+                operation="reply_to_message", target_identifiers={"conversation_id": task.conversation_id},
+                conversation_id=task.conversation_id, trigger_message_id=task.trigger_message_id,
+                reply_text=identity, provider_result={"message_id": identity},
+            )
+            store.record_candidate_action_outcome(
+                execution["id"], "system", 0, "verified", {"message_id": identity}
+            )
+            store.finish_candidate_execution(execution["id"], "system", "done", {})
     store.complete_reply_task(revised.id, expected_execution_generation=revised.execution_generation)
     coord.user_feedback.advance_business(entry)
     result = get_repair(store, "user_feedback", item.current_round_id)
@@ -421,10 +435,22 @@ def test_user_feedback_hands_off_one_business_revision(store, tmp_path, monkeypa
         assert store.get_sent_reply(
             task.conversation_id, task.trigger_message_id, channel=task.channel
         ).id == receipt.id
+    elif delivery == "no_action":
+        assert result["status"] == "no_code_change"
+        assert store.get_feedback_processing_item(item.feedback_key).status == "resolved"
+        round_record = store.list_feedback_processing_rounds(item.feedback_key)[0]
+        assert round_record.scope_receipt["business_result"] == {
+            "task_id": task.id, "audit_run_id": fresh.id,
+        }
+        assert store.resolve_feedback_processing_batch(
+            item.batch_id, {}, commit_is_ancestor=False
+        )
+        sent = store.get_sent_reply(task.conversation_id, task.trigger_message_id)
+        assert (sent.id if sent else None) == (old_receipt.id if prior_delivery else None)
     else:
         if delivery == "missing":
             assert result["status"] == "blocked"
-            assert "尚无本次修订的发送回执" in result["summary"]
+            assert "尚无可核实的本次修订结果" in result["summary"]
         assert store.get_feedback_processing_item(item.feedback_key).status == "processing"
         with pytest.raises(ValueError, match="verified business result"):
             store.resolve_feedback_processing_batch(item.batch_id, {}, commit_is_ancestor=False)
@@ -572,7 +598,37 @@ def test_current_feedback_accepts_an_audited_replacement_delivery(
             },
         }
     if proof == "verified" and association_mode != "wrong":
-        assert store.resolve_feedback_processing_batch(item.batch_id, evidence, commit_is_ancestor=False)
+        if association_mode == "planned":
+            from fastapi import FastAPI
+            from fastapi.testclient import TestClient
+
+            from app.web_api.registration import register_console_routes
+
+            entry = get_repair(store, "user_feedback", item.current_round_id)
+            entry.update(status="blocked", summary="Old repair status")
+            save_repair(store, entry)
+            app = FastAPI()
+            register_console_routes(
+                app, store_factory=lambda: store,
+                status_payload_factory=lambda: {}, attention_rows_factory=lambda: [],
+                feedback_backlog_factory=lambda: {},
+            )
+            with TestClient(app, client=("127.0.0.1", 50000)) as client:
+                detail_path = f"/api/console/feedback/{feedback_key}"
+                resolve_path = f"/api/console/feedback/batches/{item.batch_id}/resolve"
+                assert client.get(detail_path).json()["item"]["repair"]["status"] == "blocked"
+                assert client.post(resolve_path, json=[]).status_code == 400
+                response = client.post(resolve_path)
+                assert response.status_code == 200, response.text
+                detail = client.get(detail_path).json()["item"]
+                assert detail["status"] == "resolved"
+                assert detail["repair"] is None
+                item_view = client.get("/api/console/feedback").json()["items"][0]
+                assert item_view["id"] == feedback_key
+                assert item_view["repair"] is None
+                assert get_repair(store, "user_feedback", item.current_round_id)["status"] == "blocked"
+        else:
+            assert store.resolve_feedback_processing_batch(item.batch_id, evidence, commit_is_ancestor=False)
         result = store.list_feedback_processing_rounds(feedback_key)[0].scope_receipt["business_result"]
         assert result == {"task_id": task_id, "audit_run_id": audit_run, "provider_receipt_id": receipt_id}
         assert store.get_feedback_processing_item(feedback_key).status == "resolved"

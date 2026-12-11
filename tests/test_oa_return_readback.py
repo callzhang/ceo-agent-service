@@ -26,6 +26,19 @@ class Source:
         self.business_id = "business"
         self.source_status = "CANCELED"
         self.extra_tasks = []
+        self.active_history = [{
+            "type": "EXECUTE_TASK_NORMAL", "activityId": "handover",
+            "result": "AGREE", "userId": "handover-owner",
+        }]
+        earlier = {"emplId": "earlier-owner", "name": "Earlier owner"}
+        previous = {"emplId": "handover-owner", "name": "Handover owner"}
+        self.routes = [
+            {"activityId": "sid-startevent", "revertAction": "REVERT_FOR_RESUBMIT"},
+            {"activityId": "earlier", "approvalIndex": 1, "revertAction": "REVERT_FOR_APPROVAL",
+             "actualActioners": [earlier], "activityActioners": [earlier]},
+            {"activityId": "handover", "approvalIndex": 0, "revertAction": "REVERT_FOR_APPROVAL",
+             "actualActioners": [previous], "activityActioners": [previous]},
+        ]
 
     def get_current_user_id(self):
         return "principal"
@@ -33,9 +46,14 @@ class Source:
     def read_oa_approval_detail(self, process_id):
         self.read_calls += 1
         return {"success": True, "result": {"processInstanceId": process_id,
-            "businessId": "business", "tasks": [{"taskId": "original",
+            "businessId": "business", "operationRecords": self.active_history,
+            "tasks": [{"taskId": "original",
                 "userId": "retired-owner" if self.returned else "principal",
                 "taskStatus": "CANCELED" if self.returned else "RUNNING", "taskResult": "NONE"}]}}
+
+    def read_oa_revert_activities(self, task_id):
+        assert task_id == "original"
+        return {"success": True, "dingOpenErrcode": 0, "result": {"instRevertActivities": self.routes}}
 
     def revert_oa_approval_task(self, **kwargs):
         self.calls.append(kwargs)
@@ -229,3 +247,57 @@ def test_same_remark_in_two_returns_stays_uncertain_even_with_distinct_timestamp
     source.records.append({**source.records[0], "date": "2026-10-13 18:06:40"})
     assert OaRevertHandler(source).reconcile(action(), action_key="key",
         candidate=attempt("uncertain", acceptance())).status == "uncertain"
+
+
+@pytest.mark.parametrize("case", [
+    "start", "earlier", "first_approval", "multiple_members", "different_live_member",
+    "departed", "ambiguous_index", "last_member_differs", "prior_visit", "same_member",
+])
+def test_return_cannot_leave_previous_single_member(case):
+    source = Source()
+    proposal = action()
+    if case == "start":
+        proposal.target["target_activity_id"] = "sid-startevent"
+        proposal.payload["revert_action"] = "REVERT_FOR_RESUBMIT"
+    elif case == "earlier":
+        proposal.target["target_activity_id"] = "earlier"
+    elif case == "first_approval":
+        source.routes = source.routes[:1]
+    elif case == "multiple_members":
+        source.routes[-1]["actualActioners"].append({"emplId": "second"})
+    elif case == "different_live_member":
+        source.routes[-1]["activityActioners"] = [{"emplId": "different"}]
+    elif case == "departed":
+        source.routes[-1]["actualActioners"][0]["name"] = "Handover owner (已离职)"
+    elif case == "ambiguous_index":
+        source.routes[1]["approvalIndex"] = 0
+    elif case == "last_member_differs":
+        source.active_history.append({
+            "type": "EXECUTE_TASK_NORMAL", "activityId": "another", "result": "AGREE", "userId": "someone",
+        })
+    elif case == "prior_visit":
+        source.active_history.append({"type": "REDIRECT_PROCESS"})
+    elif case == "same_member":
+        source.routes[-1]["actualActioners"][0]["emplId"] = "principal"
+        source.active_history[0]["userId"] = "principal"
+
+    result = OaRevertHandler(source).dispatch(proposal, action_key="key", candidate=attempt())
+
+    assert result.status == "business_state_changed"
+    assert result.provider_result["reason"] == "oa_return_to_previous_member_only"
+    assert source.calls == []
+
+
+def test_historical_resubmit_return_can_still_be_verified():
+    proposal = action()
+    proposal.target["target_activity_id"] = "sid-startevent"
+    proposal.payload["revert_action"] = "REVERT_FOR_RESUBMIT"
+    proof = {**acceptance(), "accepted_action_digest": sha256(proposal.model_dump_json().encode()).hexdigest()}
+    source = Source()
+    source.returned = True
+    source.destination["activity_id"] = "sid-startevent"
+
+    result = OaRevertHandler(source).reconcile(proposal, action_key="key", candidate=attempt("uncertain", proof))
+
+    assert result.status == "verified"
+    assert source.calls == []

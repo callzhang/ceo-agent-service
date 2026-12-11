@@ -64,6 +64,7 @@ from app.feedback_spike import (
     build_events_url,
     send_feedback_spike_links,
 )
+from app.failure_recovery import is_runtime_authentication_failure
 from app.external_retry import (
     MAX_AUTOMATIC_ATTEMPTS,
     MAX_AUTOMATIC_RETRIES,
@@ -119,7 +120,6 @@ from app.worker import (
     RECOVERABLE_AGENT_RUNTIME_ERRORS,
     _is_codex_provider_recovery_wait_reason,
     _is_runtime_outage_error,
-    _is_terminal_codex_auth_failure,
     _normalize_codex_stop_error_reason,
 )
 from app.codex_capacity import (
@@ -1193,6 +1193,7 @@ def run_agent_cron_dispatcher_loop(
         build_scheduled_orchestrator,
     )
     from app.agent_runtime_production import build_production_agent_runtime
+    from app.service_supervisor import SERVICE_WORKER_COMPONENT
     from app.dispatcher.adapters import (
         BusinessTaskTodoSyncOutboxQueueAdapter,
         MeetingQueueAdapter,
@@ -1229,9 +1230,7 @@ def run_agent_cron_dispatcher_loop(
     execution_consumer = ScheduledAgentConsumer(
         store=store, option_service=options,
         orchestrator_factory=lambda built: build_scheduled_orchestrator(
-            store=store, built=built, runtime_config=runtime.config,
-            dry_run=settings.dry_run,
-            refresh_runtime_capabilities=runtime.refresh_runtime_capabilities,
+            store=store, built=built, runtime=runtime, dry_run=settings.dry_run,
         ),
     )
     def consume_reply(envelope, guard) -> None:
@@ -1383,6 +1382,15 @@ def run_agent_cron_dispatcher_loop(
     worker_pools = AdapterWorkerPools(
         worker_counts,
     )
+    worker_ready = False
+
+    def record_dispatcher_tick(tick_at: datetime) -> None:
+        nonlocal worker_ready
+        _record_successful_component_tick(store, "agent-cron-dispatcher", tick_at)
+        if not worker_ready:
+            _record_successful_component_tick(store, SERVICE_WORKER_COMPONENT, tick_at)
+            worker_ready = True
+
     try:
         dispatcher = ConsumerDispatcher(
             adapters=adapters,
@@ -1393,18 +1401,14 @@ def run_agent_cron_dispatcher_loop(
             shared_max_in_flight=agent_capacity,
             owner=f"scheduled-dispatcher:{os.getpid()}", lease=timedelta(minutes=5),
             wake_event=wake_event,
-            tick_observer=lambda tick_at: _record_successful_component_tick(
-                store, "agent-cron-dispatcher", tick_at,
-            ),
+            tick_observer=record_dispatcher_tick,
         )
         store.set_service_health_component(
             "agent-cron-dispatcher",
             state="healthy",
             status="running",
-            detail="",
             latest_tick_at=datetime.now(timezone.utc).isoformat(),
-            latest_error="",
-            latest_error_at="",
+            heartbeat_only=True,
         )
         dispatcher.run(stop_event=stop_event or threading.Event())
         dispatcher.drain()
@@ -1962,7 +1966,7 @@ def reconcile_failed_agent_message_command(
 def _should_retry_work_summary_input(error: Exception | str, attempts: int) -> bool:
     error_text = str(error)
     normalized_error = _normalize_codex_stop_error_reason(error_text)
-    if _is_terminal_codex_auth_failure(normalized_error):
+    if is_runtime_authentication_failure(normalized_error):
         return False
     if attempts >= WORK_SUMMARY_TRANSIENT_RETRY_ATTEMPTS:
         return False

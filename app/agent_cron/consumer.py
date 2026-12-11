@@ -23,6 +23,7 @@ from app.agent_cron.options import ScheduledRuntimeTemporarilyUnavailable, sched
 from app.agent_cron.scheduler import EXECUTION_UNAVAILABLE
 from app.agent_orchestrator import OrchestrationResult
 from app.agent_result import AgentError
+from app.agent_runtime_production import ProductionAgentRuntime
 from app.dispatcher.models import ClaimGuard, ClaimLostError, DispatchEnvelope
 from app.dws_client import is_transient_dependency_error
 from app.external_retry import retry_delay_seconds
@@ -179,6 +180,7 @@ class ScheduledTaskTriggerConsumer:
                     SERVICE_COMMAND_FAILED,
                     f"Scheduled task {run.snapshot.task_id} ({run.snapshot.name}) "
                     f"command {command} failed for event {run.event_id}: {exc}",
+                    exception=exc,
                 )
             guard.finish_source(failed_at, status="failed", reason=reason)
             if report_failure:
@@ -390,14 +392,13 @@ class ScheduledAgentConsumer:
 
 
 def build_scheduled_orchestrator(
-    *, store: AutoReplyStore, built: ScheduledAgentContext, runtime_config,
-    codex_bin: str = "codex", dry_run: bool = False,
-    refresh_runtime_capabilities=None,
+    *, store: AutoReplyStore, built: ScheduledAgentContext,
+    runtime: ProductionAgentRuntime, dry_run: bool = False,
 ):
     """Build both roles in the saved workdir, starting on the saved route.
 
     The saved route is tried first; a failure there takes the same fallback as
-    every other Agent turn, through the rest of the configured routes.
+    every other Agent turn, using the service's live route health.
     """
     from app.agent_orchestrator import AgentOrchestrator
     from app.audit_agent import AuditAgentRunner
@@ -405,17 +406,17 @@ def build_scheduled_orchestrator(
     from app.system_executor import SystemExecutor
     from app.dws_client import DwsClient
 
-    scoped_config = runtime_config.model_copy(
-        update={"routes": scheduled_route_order(built.route, runtime_config.routes)}
-    )
+    routes = scheduled_route_order(built.route, runtime.config.routes)
+    scoped_config = runtime.config.model_copy(update={"routes": routes})
     execution_environment = scheduled_execution_environment(dry_run)
     common = {
-        "store": store, "workspace": built.workspace, "codex_bin": codex_bin,
+        "store": store, "workspace": built.workspace,
         "runtime_config": scoped_config,
+        "runtime_router": runtime.router.with_routes(routes),
         "reasoning_effort": built.reasoning_effort,
         "skill_protocol_override": built.skill_protocol,
         "skill_protocol_source": built.skill_protocol_source,
-        "refresh_runtime_capabilities": refresh_runtime_capabilities,
+        "refresh_runtime_capabilities": runtime.refresh_runtime_capabilities,
         "execution_environment": execution_environment,
     }
     return AgentOrchestrator(

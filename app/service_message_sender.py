@@ -3,9 +3,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
+import subprocess
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
+from app.dingtalk_models import DingTalkConversation
+from app.dws_client import DwsError
 from app.outbound_postfix import PreparedOutboundMessage
 
 
@@ -15,6 +18,10 @@ class SendReceipt:
 
     message: PreparedOutboundMessage
     provider_result: Any
+
+
+class MeetingSendAwaitingProof(RuntimeError):
+    """The existing prepared action must be reconciled before any further dispatch."""
 
 
 class ServiceMessageSender:
@@ -68,7 +75,47 @@ class ServiceMessageSender:
         self.store.verify_meeting_alignment_target(
             message.delivery_key, target_kind=kind, target_id=target_id
         )
-        return self.send_dingtalk_prepared(message, conversation_id=conversation_id, **target)
+        self._require_persisted_message(message, channel="dingtalk")
+        existing = self.store.get_outbound_postfix_receipt(message.channel, message.delivery_key)
+        if existing is not None:
+            return SendReceipt(message=message, provider_result=existing)
+        operation = "send_message"
+        dispatch_id = self.store.claim_meeting_message_dispatch(message.delivery_key)
+        if dispatch_id is not None:
+            try:
+                return self.send_dingtalk_prepared(message, conversation_id=conversation_id, **target)
+            except (DwsError, subprocess.TimeoutExpired, TimeoutError) as exc:
+                if isinstance(exc, DwsError) and exc.pre_action_failure:
+                    self.store.record_meeting_message_preflight_rejection(
+                        message.delivery_key, dispatch_id, error=str(exc),
+                    )
+                raise MeetingSendAwaitingProof(str(exc)) from exc
+        dispatched_at = self.store.get_prepared_dispatch_time(
+            message.channel, message.delivery_key, operation=operation,
+        )
+        if dispatched_at is None:
+            raise MeetingSendAwaitingProof("meeting delivery dispatch time is unavailable")
+        reconcile = getattr(self.dingtalk, "reconcile_message_send", None)
+        if reconcile is None:
+            raise MeetingSendAwaitingProof("meeting message readback is unavailable")
+        conversation = DingTalkConversation(
+            open_conversation_id=conversation_id or "",
+            title="",
+            single_chat=kind != "group",
+            unread_point=0,
+            direct_user_id=target_id if kind == "user" else "",
+            direct_open_dingtalk_id=target_id if kind == "open_user" else "",
+        )
+        try:
+            result = reconcile(conversation, message.final_body, not_before=dispatched_at)
+            if not isinstance(result, dict) or self._verify_native_reply_result(result) != "sent":
+                raise MeetingSendAwaitingProof("original meeting message has no verified delivery")
+        except (DwsError, subprocess.TimeoutExpired, TimeoutError) as exc:
+            raise MeetingSendAwaitingProof("original meeting delivery could not be verified") from exc
+        receipt = self.store.record_outbound_postfix_receipt(
+            message.channel, message.delivery_key, result, operation=operation,
+        )
+        return SendReceipt(message=message, provider_result=receipt)
 
     def send_dingtalk(
         self,

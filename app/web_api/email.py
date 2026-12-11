@@ -75,6 +75,7 @@ from app.email_provider_actions import ImapMessageUnavailable, ImapProviderError
 from app.email_store import EmailPersistenceCorruption
 from app.email_task_adapter import EmailClassificationTaskAdapter
 from app.email_training_snapshot import TRAINING_SNAPSHOT_ID_PATTERN
+from app.web_api.recovery import register_email_recovery_routes
 
 
 @dataclass(frozen=True)
@@ -962,6 +963,8 @@ def register_email_routes(
         if availability.store is None:
             raise _EmailStoreUnavailable
         return availability.store
+
+    register_email_recovery_routes(app, require_store)
 
     def secret_environment() -> dict[str, str]:
         return app_config.effective_env_values(email_env_path)

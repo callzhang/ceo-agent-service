@@ -208,7 +208,7 @@ def _append_auxiliary_queues(db, queues, now_text):
         where run.dispatch_status='pending'""",
         )
     )
-    from app.email_store import DIRECT_EMAIL_ACTION_SQL, _failed_action_retriable_sql
+    from app.email_store import DIRECT_EMAIL_ACTION_SQL, direct_action_retriable_sql
 
     classifications = email_classification_projection()
     # This is the current worker's retry predicate, not a second retry policy.
@@ -222,7 +222,7 @@ def _append_auxiliary_queues(db, queues, now_text):
         coalesce(nullif(c.subject,''),mail.action_type) as title,'' as detail_url
         from ({DIRECT_EMAIL_ACTION_SQL}) mail join ({classifications}) c on c.id=mail.classification_id
         where mail.action_plan_id=c.current_action_plan_id and c.status='processed'
-          and (mail.status in ('pending','processing') or (mail.status='failed' and {_failed_action_retriable_sql("mail")}))""",
+          and (mail.status in ('pending','processing') or (mail.status='failed' and {direct_action_retriable_sql("mail")}))""",
         )
     )
     for kind, label, sql in sources:

@@ -5,12 +5,12 @@ const channel = createConnection({path: sessionConfig.socketPath});
 const frames = createInterface({input: channel, crlfDelay: Infinity});
 
 const {openOwnedTab} = await import(sessionConfig.tabModule);
-const sdk = {listTaskSpaces, claimTaskSpace, taskSpace};
+const sdk = {taskSpace};
 let owned;
 let keepPage = false;
 let page;
 async function open() {
-  owned = await openOwnedTab(sessionConfig.spaceId, sdk);
+  owned = await openOwnedTab(sdk);
   page = owned.page;
   await page.cdp("Emulation.setLocaleOverride", {locale: "zh-CN"});
 }

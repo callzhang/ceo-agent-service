@@ -29,6 +29,7 @@ from app.agent_effects import (
 from app.agent_result import ResultParseError
 from app.agent_wire_contracts import claude_consumer_output_schema
 from app.reviewed_sources import ReviewedSourceReadError
+from app.failure_recovery import is_runtime_authentication_failure, runtime_failure_category, runtime_failure_class
 from app.task_artifacts import task_artifact_directory
 from app.agent_runtime_config import AgentRuntimeConfig, load_runtime_config
 from app.agent_runtime_contracts import (
@@ -44,7 +45,6 @@ from app.agent_runtime_router import (
 )
 from app.claude_runtime_adapter import (
     ClaudeEventNormalizer,
-    CLAUDE_MAX_TURNS_PER_INVOCATION,
     ClaudeInputTooLargeError,
     ClaudeRuntimeAdapter,
     claude_input_contract,
@@ -63,7 +63,6 @@ from app.codex_failure import (
     CODEX_PROVIDER_UNAVAILABLE,
     classify_codex_process_failure,
 )
-from app.wechat.codex_safety import disable_automatic_review
 from app.codex_history import (
     count_codex_session_lines,
     extract_codex_assistant_messages_from_session,
@@ -576,7 +575,9 @@ def _agent_process_error_code(exc: Exception) -> str:
     explicit_code = getattr(exc, "code", "")
     if isinstance(explicit_code, str) and explicit_code.startswith("runtime_"):
         return explicit_code
-    if code.startswith((CODEX_PROVIDER_AUTH_FAILED, CODEX_LOGIN_REQUIRED)):
+    if isinstance(explicit_code, str) and is_runtime_authentication_failure(explicit_code):
+        return explicit_code
+    if is_runtime_authentication_failure(code):
         return code
     if code in {
         CODEX_PROVIDER_UNAVAILABLE,
@@ -777,10 +778,6 @@ def _result_parse_error_detail(exc: ResultParseError) -> str:
                 return "; ".join(fields[:8])
         current = current.__cause__ or current.__context__
     return str(exc)[:240]
-
-
-def _is_terminal_codex_auth_failure(code: str) -> bool:
-    return code.startswith((CODEX_PROVIDER_AUTH_FAILED, CODEX_LOGIN_REQUIRED))
 
 
 def _claude_input_contract(*, prompt: str, developer_instructions: str) -> str:
@@ -1165,24 +1162,23 @@ class AgentTurnProcess(Generic[ResultT]):
                 route = self.forced_runtime_route
             elif self.refresh_runtime_capabilities is not None:
                 self.refresh_runtime_capabilities(force=False)
-            attempted_routes = frozenset()
-            configured_route_names = frozenset(
-                candidate.name for candidate in self.runtime_config.routes
-            )
-            excluded_routes = (
-                attempted_routes
-                if attempted_routes and configured_route_names - attempted_routes
-                else frozenset()
-            )
+            # A failed turn is retried on a route that has not failed it. The
+            # same model given the same prompt tends to fail the same way:
+            # on 2026-12-09/10 a route that could not produce a valid Consumer
+            # result took every retry of the same task and ended 26 tasks failed
+            # while a healthy route was free.
+            failed_routes = self._routes_that_failed_turn(run)
+            decision = None
             if self.forced_runtime_route is None:
-                decision = self.runtime_router.first_route_decision(
-                    required_capabilities=required_capabilities,
-                    allow_legacy_oauth_bootstrap=self._allow_legacy_oauth_bootstrap,
-                    excluded_routes=excluded_routes,
-                )
+                for excluded_routes in dict.fromkeys((failed_routes, frozenset())):
+                    decision = self.runtime_router.first_route_decision(
+                        required_capabilities=required_capabilities,
+                        allow_legacy_oauth_bootstrap=self._allow_legacy_oauth_bootstrap,
+                        excluded_routes=excluded_routes,
+                    )
+                    if decision.route is not None:
+                        break
                 route = decision.route
-            else:
-                decision = None
             if route is None and self.forced_runtime_route is None:
                 if self.refresh_runtime_capabilities is not None:
                     self.refresh_runtime_capabilities(force=True)
@@ -1191,7 +1187,6 @@ class AgentTurnProcess(Generic[ResultT]):
                         allow_legacy_oauth_bootstrap=(
                             self._allow_legacy_oauth_bootstrap
                         ),
-                        excluded_routes=excluded_routes,
                     )
                     route = decision.route
             if route is None:
@@ -1255,76 +1250,6 @@ class AgentTurnProcess(Generic[ResultT]):
                     else 0
                 )
                 attempt_is_preclaimed = False
-                if route.runtime_kind is RuntimeKind.CLAUDE_CLI:
-                    claude_adapter = self._claude_adapter()
-                    claude_schema = (
-                        claude_consumer_output_schema(consumer_purpose)
-                        if run.role is AgentRole.CONSUMER else None
-                    )
-                    command = claude_adapter.build_command(
-                        route=route,
-                        session_id=route_session_id,
-                        max_turns=CLAUDE_MAX_TURNS_PER_INVOCATION,
-                        reasoning_effort=self.reasoning_effort or None,
-                        json_schema=claude_schema,
-                        policy=(
-                            ClaudeCommandPolicy.consumer(
-                                task_id=self.task.id,
-                                db_path=str(self.store.path),
-                                execution_generation=run.execution_generation,
-                            )
-                            if run.role is AgentRole.CONSUMER
-                            else ClaudeCommandPolicy.audit(
-                                task_id=self.task.id,
-                                db_path=str(self.store.path),
-                                execution_generation=run.execution_generation,
-                            )
-                        ),
-                    )
-                    claude_normalizer = claude_adapter.new_event_normalizer(
-                        expected_session_id=route_session_id,
-                        json_schema=claude_schema,
-                    )
-                    command_env = claude_adapter.build_env(route)
-                elif route.runtime_kind is RuntimeKind.FRIDAY_RUNTIME:
-                    if self.friday_adapter is None:
-                        self.friday_adapter = FridayRuntimeAdapter(self.runtime_config)
-                    claude_adapter = None
-                    claude_normalizer = None
-                    command = []
-                    command_env = None
-                else:
-                    claude_adapter = None
-                    claude_normalizer = None
-                    native_schema_path = _native_output_schema_for_route(
-                        route.runtime_kind, run.role, purpose=consumer_purpose,
-                    )
-                    command = self.codex_adapter.build_command(
-                        route=route,
-                        prompt=prompt,
-                        session_id=route_session_id,
-                        image_paths=image_paths,
-                        output_schema_path=native_schema_path,
-                        use_output_schema=native_schema_path is not None,
-                        approval_policy="on-failure",
-                        developer_instructions=developer_instructions_for(route.runtime_kind),
-                        use_approval_bypass=True,
-                        reasoning_effort=self.reasoning_effort or None,
-                        tool_approval_modes_by_server=(
-                            service_mcp_tool_approval_modes_for_agent_role(
-                                run.role.value
-                            )
-                            or None
-                        ),
-                    )
-                    configure_command(command)
-                    if not route.automatic_review:
-                        # The route's provider does not serve the automatic
-                        # reviewer model, so a review request would be rejected.
-                        disable_automatic_review(command)
-                    command_env = self.codex_adapter.build_env(route)
-                if command_env is not None:
-                    command_env.update(self.execution_mode_environment)
                 from app.runtime_prompt_context import render_runtime_context, runtime_prompt_snapshot
                 from app.prompt_composition import append_runtime_context
 
@@ -1357,19 +1282,79 @@ class AgentTurnProcess(Generic[ResultT]):
                 }
                 if route_prompt_sections is not None:
                     context_facts["prompt_sections"] = route_prompt_sections
-                runtime_context = render_runtime_context(
-                    role=run.role.value, route=route, command=command, task=self.task,
-                    current_time=rendered_at, invocation_facts=context_facts,
-                )
-                submitted_developer_instructions = append_runtime_context(
-                    developer_instructions_for(route.runtime_kind), runtime_context
-                )
-                if route.runtime_kind is RuntimeKind.CODEX_CLI:
-                    command = [
-                        "developer_instructions=" + json.dumps(submitted_developer_instructions)
-                        if value.startswith("developer_instructions=") else value
-                        for value in command
-                    ]
+                def render_context(command: list[str]) -> str:
+                    return render_runtime_context(
+                        role=run.role.value, route=route, command=command, task=self.task,
+                        current_time=rendered_at, invocation_facts=context_facts,
+                    )
+
+                if route.runtime_kind is RuntimeKind.CLAUDE_CLI:
+                    claude_adapter = self._claude_adapter()
+                    claude_schema = (
+                        claude_consumer_output_schema(consumer_purpose)
+                        if run.role is AgentRole.CONSUMER else None
+                    )
+                    command, command_env, claude_normalizer = claude_adapter.build_invocation(
+                        route=route,
+                        session_id=route_session_id,
+                        reasoning_effort=self.reasoning_effort or None,
+                        json_schema=claude_schema,
+                        policy=(
+                            ClaudeCommandPolicy.consumer(
+                                task_id=self.task.id,
+                                db_path=str(self.store.path),
+                                execution_generation=run.execution_generation,
+                            )
+                            if run.role is AgentRole.CONSUMER
+                            else ClaudeCommandPolicy.audit(
+                                task_id=self.task.id,
+                                db_path=str(self.store.path),
+                                execution_generation=run.execution_generation,
+                            )
+                        ),
+                    )
+                elif route.runtime_kind is RuntimeKind.FRIDAY_RUNTIME:
+                    if self.friday_adapter is None:
+                        self.friday_adapter = FridayRuntimeAdapter(self.runtime_config)
+                    claude_adapter = None
+                    claude_normalizer = None
+                    command = []
+                    command_env = None
+                else:
+                    claude_adapter = None
+                    claude_normalizer = None
+                    native_schema_path = _native_output_schema_for_route(
+                        route.runtime_kind, run.role, purpose=consumer_purpose,
+                    )
+                    command, submitted_developer_instructions, runtime_context = (
+                        self.codex_adapter.build_role_invocation(
+                            route=route,
+                            configure_command=configure_command,
+                            render_context=render_context,
+                            prompt=prompt,
+                            session_id=route_session_id,
+                            image_paths=image_paths,
+                            output_schema_path=native_schema_path,
+                            approval_policy="on-failure",
+                            developer_instructions=developer_instructions_for(route.runtime_kind),
+                            use_approval_bypass=True,
+                            reasoning_effort=self.reasoning_effort or None,
+                            tool_approval_modes_by_server=(
+                                service_mcp_tool_approval_modes_for_agent_role(
+                                    run.role.value
+                                )
+                                or None
+                            ),
+                        )
+                    )
+                    command_env = self.codex_adapter.build_env(route)
+                if command_env is not None:
+                    command_env.update(self.execution_mode_environment)
+                if route.runtime_kind is not RuntimeKind.CODEX_CLI:
+                    runtime_context = render_context(command)
+                    submitted_developer_instructions = append_runtime_context(
+                        developer_instructions_for(route.runtime_kind), runtime_context,
+                    )
                 executor_prompt = (
                     _claude_input_contract(prompt=turn_prompt, developer_instructions=submitted_developer_instructions)
                     if route.runtime_kind is RuntimeKind.CLAUDE_CLI else turn_prompt
@@ -1681,6 +1666,7 @@ class AgentTurnProcess(Generic[ResultT]):
                 stage="result",
                 source="codex",
                 session_continuable=True,
+                failure_class=RuntimeFailureClass.RESULT,
             )
             raise
         except RoutedCodexExecutionError as exc:
@@ -1814,6 +1800,24 @@ class AgentTurnProcess(Generic[ResultT]):
             result=result,
             transcript_start_line=transcript_start,
             transcript_end_line=completed.transcript_end_line,
+        )
+
+    def _routes_that_failed_turn(self, run: AgentRun) -> frozenset[str]:
+        """Routes on which an earlier attempt of this turn ended failed."""
+        earlier = [
+            prior.id
+            for prior in self.store.list_agent_runs_for_task_generation(
+                run.reply_task_id, run.execution_generation, load_events=False,
+            )
+            if prior.id != run.id
+            and prior.role is run.role
+            and prior.proposal_revision == run.proposal_revision
+            and prior.status == "failed"
+        ]
+        return frozenset(
+            attempt.route_name
+            for attempts in self.store.list_agent_runtime_attempts_for_runs(earlier).values()
+            for attempt in attempts
         )
 
     def _session_for_route(
@@ -2035,6 +2039,7 @@ class AgentTurnProcess(Generic[ResultT]):
             source="runtime",
             source_code=exc.failure_code or exc.code,
             session_continuable=True,
+            failure_class=exc.failure_class,
             retryable=(
                 exc.retryable_external_dependency
                 if exc.failure_class is not None
@@ -2053,15 +2058,18 @@ class AgentTurnProcess(Generic[ResultT]):
         source_code: str = "",
         session_continuable: bool = False,
         retryable: bool | None = None,
+        failure_class: RuntimeFailureClass | None = None,
     ) -> None:
         persisted = self.store.get_agent_run(run.id)
         if persisted is not None and persisted.status == "running":
-            terminal_auth_failure = _is_terminal_codex_auth_failure(code)
+            runtime_class = runtime_failure_class(code, failure_class)
+            terminal_auth_failure = is_runtime_authentication_failure(code, runtime_class)
             self.store.fail_agent_run(
                 run.id,
                 {
                     "code": code,
-                    "retryable": not terminal_auth_failure if retryable is None else retryable,
+                    "retryable": not terminal_auth_failure and retryable is not False,
+                    "failure_category": runtime_failure_category(runtime_class).value,
                     "authorization_required": False,
                     **({"detail": detail} if detail else {}),
                     **({"stage": stage} if stage else {}),

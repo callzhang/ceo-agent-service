@@ -68,7 +68,7 @@ def test_exhausted_ambiguous_move_is_not_claimed_for_another_retry(tmp_path):
     from app.email_store import (
         EMAIL_DIRECT_ACTION_LOCATOR_SQL,
         EmailStore,
-        _failed_action_retriable_sql,
+        direct_action_retriable_sql,
     )
     from tests.test_email_store import _classification, _persist_scan
 
@@ -113,7 +113,7 @@ def test_exhausted_ambiguous_move_is_not_claimed_for_another_retry(tmp_path):
     with store._connect() as db:
         retriable_count = db.execute(
             f"select count(*) from ({EMAIL_DIRECT_ACTION_LOCATOR_SQL}) action "
-            f"where action.action_id=? and {_failed_action_retriable_sql('action')}",
+            f"where action.action_id=? and {direct_action_retriable_sql('action')}",
             (action.action_id,),
         ).fetchone()[0]
     assert retriable_count == 0

@@ -57,6 +57,7 @@ from app.config import (
 )
 from app.corpus import MEDIA_OR_LINK_PATTERN, count_information_units
 from app.external_retry import MAX_AUTOMATIC_ATTEMPTS
+from app.failure_recovery import is_runtime_authentication_failure
 from app.outbound_postfix import outbound_body_echo_key
 from app.dispatcher.models import ClaimGuard
 from app.dws_client import (
@@ -404,12 +405,6 @@ def _is_runtime_outage_error(exc: BaseException) -> bool:
             or current.__context__
         )
     return False
-
-
-def _is_terminal_codex_auth_failure(reason: str) -> bool:
-    return reason.startswith(
-        (CODEX_PROVIDER_AUTH_FAILED_PREFIX, CODEX_LOGIN_REQUIRED_PREFIX)
-    )
 
 
 def _extract_text_emotion_id(payload: object) -> str:
@@ -777,7 +772,7 @@ class DingTalkAutoReplyWorker:
                 should_record_error = False
                 should_notify = False
             if should_record_error:
-                self.store.record_error(conversation_id, message_id, kind, str(exc))
+                self.store.record_error(conversation_id, message_id, kind, str(exc), exception=exc)
             if should_notify and notify_title:
                 self._notify(
                     title=notify_title,
@@ -1997,12 +1992,12 @@ class DingTalkAutoReplyWorker:
                 authorization_wait_error = _normalize_codex_stop_error_reason(error)
                 if _continues_codex_capacity_wait(task, authorization_wait_error):
                     authorization_wait_error = CODEX_PROVIDER_CAPACITY_EXHAUSTED
-                terminal_codex_auth_failure = _is_terminal_codex_auth_failure(
+                terminal_runtime_auth_failure = is_runtime_authentication_failure(
                     authorization_wait_error
                 )
-                if terminal_codex_auth_failure:
+                if terminal_runtime_auth_failure:
                     error = authorization_wait_error
-                if not terminal_codex_auth_failure and (
+                if not terminal_runtime_auth_failure and (
                     self._is_authorization_error(exc)
                     or _is_codex_provider_recovery_wait_reason(
                         authorization_wait_error
@@ -2119,7 +2114,7 @@ class DingTalkAutoReplyWorker:
                     task_status, attempt_id = self._record_agent_runtime_failure_attempt(
                         task,
                         error,
-                        retryable=not terminal_codex_auth_failure,
+                        retryable=not terminal_runtime_auth_failure,
                         prior_run_snapshot=run_snapshot,
                         allow_clean_session_retry=False,
                     )
@@ -3275,9 +3270,11 @@ class DingTalkAutoReplyWorker:
                     path = self._resolve_message_image(task_id, message, payload)
                 except Exception as exc:
                     failed_sources.add(source_key)
+                    # Keyed to the task's trigger so the error closes when
+                    # that task completes; the detail names the image message.
                     self.store.record_error(
-                        message.open_conversation_id,
-                        message.open_message_id,
+                        trigger.open_conversation_id,
+                        trigger.open_message_id,
                         "image_download",
                         self._image_download_error_detail(message, payload, str(exc)),
                     )
@@ -3285,8 +3282,8 @@ class DingTalkAutoReplyWorker:
                 if path is None:
                     failed_sources.add(source_key)
                     self.store.record_error(
-                        message.open_conversation_id,
-                        message.open_message_id,
+                        trigger.open_conversation_id,
+                        trigger.open_message_id,
                         "image_download",
                         self._image_download_error_detail(
                             message,
@@ -5788,9 +5785,6 @@ class DingTalkAutoReplyWorker:
     ) -> None:
         if self.dry_run:
             return
-        if send_status == "failed":
-            from app.automatic_repair_store import enqueue_repair
-            enqueue_repair(self.store, "reply_attempts", attempt_id)
         title, notification_message = self._problem_notification_content(
             task,
             send_status=send_status,
