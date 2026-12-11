@@ -14,7 +14,7 @@
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-ceo-email-state-recovery | app/email_provider_actions.py; app/email_dws_actions.py; app/email_store.py; app/email_worker.py; tests/test_email_readback_retry.py; tests/test_email_dws_actions.py; docs/architecture.md; docs/runtime-mechanism.md; docs/recovery-operations.md | Read back exact current-plan flags and archive outcomes after interrupted work | 2026-12-11 |
+| codex-ceo-email-state-recovery | app/email_provider_actions.py; app/email_dws_actions.py; app/email_store.py; app/email_worker.py; tests/test_email_readback_retry.py; tests/test_email_dws_actions.py; tests/deploy_gate_cases.txt; docs/architecture.md; docs/runtime-mechanism.md; docs/recovery-operations.md | Read back exact current-plan flags and archive outcomes after interrupted work | 2026-12-11 |
 
 Several agents (Claude Code sessions and Codex) edit this working tree at the
 same time. This file is the shared claim board: it exists so that two agents
