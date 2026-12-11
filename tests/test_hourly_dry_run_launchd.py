@@ -211,3 +211,17 @@ def test_dws_auth_env_probe_reproduces_file_keychain_boundary_without_native_key
     assert "DWS_KEYCHAIN_DIR=\"${keychain_dir}\"" in content
     assert "CEO_SERVICE_HOME" in content
     assert "--include-native-keychain" in content
+
+
+def test_main_launcher_preserves_configured_okr_source():
+    launcher = (REPO_ROOT / "scripts" / "ceo-agent-service").read_text(encoding="utf-8")
+    configured_source = "python /configured/ego-source.py --user-id {user_id} --period-label {period_label}"
+    probe = subprocess.run(
+        ["zsh", "-fc", launcher.split("\nexec ", 1)[0] + '; print -r -- "$CEO_OKR_LIVE_SOURCE_COMMAND"'],
+        check=False,
+        capture_output=True,
+        text=True,
+        env={"HOME": "/tmp/ceo-test-home", "CEO_SERVICE_ROOT": "/tmp", "CEO_OKR_LIVE_SOURCE_COMMAND": configured_source},
+    )
+    assert probe.returncode == 0, probe.stderr
+    assert probe.stdout.strip() == configured_source
