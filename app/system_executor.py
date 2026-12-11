@@ -490,8 +490,11 @@ class SystemExecutor:
                 from app.leak_check import redact_credentials
 
                 pre_action_failure = isinstance(exc, DwsError) and exc.pre_action_failure
-                outcome = ActionOutcome("confirmed_no_effect" if pre_action_failure else "uncertain", {**prior_result,
-                    "reason": "provider_validation_rejected" if pre_action_failure else "provider_exception",
+                preflight_failure = isinstance(exc, DwsError) and exc.message_preflight_failure
+                no_effect = pre_action_failure or preflight_failure
+                outcome = ActionOutcome("confirmed_no_effect" if no_effect else "uncertain", {**prior_result,
+                    "reason": ("provider_validation_rejected" if pre_action_failure else
+                               "provider_preflight_failed" if preflight_failure else "provider_exception"),
                     "exception_type": type(exc).__name__,
                     "pre_action_failure": pre_action_failure,
                     "provider_error": exc.provider_error if isinstance(exc, DwsError) else {},

@@ -175,6 +175,7 @@ class DwsError(RuntimeError):
         self.server_key = server_key
         self.provider_error = provider_error or {}
         self.pre_action_failure = False
+        self.message_preflight_failure = False
         self.required_scopes = tuple(
             scope.strip()
             for scope in required_scopes
@@ -3467,6 +3468,7 @@ class DwsClient:
         try:
             self.run_json([*command, "--dry-run"], **options)
         except DwsError as exc:
+            exc.message_preflight_failure = True
             exc.pre_action_failure = message_validation_rejected(
                 exc.provider_error, server_key=exc.server_key,
             )
