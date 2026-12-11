@@ -58,6 +58,7 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-ceo-lean-route-assembly | app/agent_runtime_router.py invocation only, Claude and Friday adapters, Codex model-only command assembly, app/agent_turn_runner.py Claude invocation, prompt placement tests and scoped runtime docs | Move native schema/input assembly to each adapter and preserve current route capabilities and output. | 2026-12-11 |
 
 
 
