@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-11 — 退订导航中止后不再把浏览器错误页误记为无效目标
+
+- OPEN_ENTRY 导航被中止（`ERR_ABORTED`）、页面停在 `chrome-error://` 时，旧逻辑校验该错误页 URL，把真实导航故障记成 `navigation_target_invalid`（Attempt 19414）。现在只有页面已提交 http(s) 文档才读回；否则保留原导航失败（`operation_failed`）。新增回归用例；不重放历史退订。
+
 ## 2026-11-13 — Claude 连接被重置归为传输失败
 
 - Claude CLI 重试耗尽后只留下 `API Error: Connection dropped (ECONNRESET)`，旧分类器不认这两个标记，记为 `claude_runtime_unclassified`（错误 #16373）。现在归为 `claude_transport_failed`（传输类，允许换路由）。新增回归用例。
