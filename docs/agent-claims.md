@@ -58,7 +58,7 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-ego-cancelled-fetch-20261211 | `scripts/ego_unsubscribe_guard.mjs`, `tests/browser/ego_unsubscribe_guard.test.mjs`, matching Ego cancellation sentence in `docs/architecture.md` and `docs/runtime-mechanism.md`; this row | Production unsubscribe returned opaque readSignals failures. Installed Ego Lite reproduces guard closure when Chromium cancels a non-document request before its pause can be handled. Handle expired interceptions at the event boundary and preserve existing page restrictions and receipt semantics. | 2026-12-11, codex/ego-cancelled-fetch. |
+| codex-ego-cancelled-fetch-20261211 | `scripts/ego_unsubscribe_guard.mjs`, `tests/browser/ego_unsubscribe_guard.test.mjs`, `.github/workflows/quality.yml` Node browser unit test step, matching Ego cancellation sentence in `docs/architecture.md` and `docs/runtime-mechanism.md`; this row | Production unsubscribe returned opaque readSignals failures. Installed Ego Lite reproduces guard closure when Chromium cancels a non-document request before its pause can be handled. Handle expired interceptions at the event boundary and preserve existing page restrictions and receipt semantics. | 2026-12-11, codex/ego-cancelled-fetch. |
 
 
 
