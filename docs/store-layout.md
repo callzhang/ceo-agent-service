@@ -1,0 +1,24 @@
+# Store 的领域归属
+
+`AutoReplyStore` 是服务与控制台复用的入口。领域方法使用同一个 Store 实例，因此共享连接池、读快照和写事务入口。领域模块直接使用各自登记的 Task、Run、Action、Schedule 和 State 数据。跨领域原子操作仍由其原事务入口负责。
+
+## 第一批拆分前的清点
+
+以 `ccef6bd70` 为基线检查类定义和调用方。清点得到 748 个方法，包含 `AutoReplyStore` 的 701 个方法、专业 Run 的 4 个方法和审核候选的 43 个方法。三类之间没有同名定义。静态调用点用于估计影响范围，测试另验证动态调用和跨事务行为。
+
+| 领域 | 数据归属 | 第一批拆分后的入口 |
+| --- | --- | --- |
+| 工作项与输入 | Task 和 TaskInput | `AutoReplyStore`，沿用配套的 Task、来源和内容存储模块 |
+| 运行与审核 | Run、独立审核与候选选择 | `LogicalRunStoreMixin`、`ReviewedCandidateStoreMixin` 和原 Store 的运行连接及事务 |
+| 动作与回执 | Action 和不可变回执 | `app/action_storage.py` 与共享动作生命周期，Store 保留跨任务和动作的事务 |
+| 会议 | Meeting Task、结果和 Run | `app/meeting_store.py` 负责查询，写入沿用原 Store 事务 |
+| 邮件 | 邮件分类、动作计划、账号和观察记录 | `app/email_store.py` 使用原连接池，调用独立邮件及动作存储 |
+| 调度 | 调度定义、实例、配置快照与执行引用 | `app/scheduled_task_store.py` 负责查询，定义及实例写入沿用原 Store 事务 |
+| 错误与设置 | Error Action、组件健康和配置 | `AutoReplyStore` 使用现有 Action、State 和 Config 存储 |
+
+## 连接和事务
+
+- 查询继续使用调用方已经打开的读快照或显式传入的连接。读取和解释来源在原先的快照边界发生。
+- 会议的领取、回执恢复、日历结果写入与重跑保留各自原写事务。
+- 调度写入继续在同一事务里核对冻结的配置版本、执行绑定和领取条件。调度查询使用相同的行转换。
+- 合并跨领域事务前，先检查失败回滚、重复领取和旧数据库读取。当前版的表结构及索引仍以现有 schema 清单为准。

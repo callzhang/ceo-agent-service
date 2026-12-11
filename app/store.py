@@ -59,6 +59,8 @@ from app.schedules_storage import (
 from app.current_schema_manifest import require_current_pair, schema_is_current, schema_objects
 from app.current_publication_sources import current_email_actions_available
 from app.logical_run_store import LogicalRunStoreMixin
+from app.meeting_store import MeetingStoreMixin
+from app.scheduled_task_store import ScheduledTaskStoreMixin
 
 from app import task_lifecycle_storage as task_claims
 from app.task8_storage import register_task8_functions
@@ -76,10 +78,7 @@ from app.agent_cron.models import (
     ScheduledTaskVersionConflictError,
     canonical_capabilities_json,
     canonical_json_object,
-    decode_capabilities_json,
-    decode_json_object,
     ensure_utc_datetime,
-    parse_utc_datetime,
 )
 from app.business_identity import oa_identifiers_from_url, reply_business_object_key
 from app.state_definitions import state_projection
@@ -157,7 +156,6 @@ from app.meeting_alignment_models import (
     MeetingAlignmentDecision,
     MeetingAlignmentJob,
     MeetingAlignmentQueueStatus,
-    MeetingAlignmentRun,
 )
 from app.outbound_postfix import (
     PreparedOutboundMessage,
@@ -380,26 +378,6 @@ SUPERSEDED_HUMAN_ATTEMPT_SUCCESSOR_STATUSES = frozenset(
         "skipped",
     }
 )
-_SCHEDULED_TASK_RUN_ID_JSON_PATHS = (
-    "$.scheduled_consumer.scheduled_task_run_id",
-    "$.raw_payload.scheduled_consumer.scheduled_task_run_id",
-    "$.context.trigger_raw_payload.scheduled_task_run_id",
-)
-# Trigger producers emit exactly one of these shapes. Fixed precedence keeps a
-# malformed mixed-shape payload from linking one input to multiple Trigger runs.
-_SCHEDULED_TASK_RUN_ID_FROM_INPUT_SQL = (
-    "case when inputs.input_compacted=1 then "
-    "case when json_type(inputs.input_provenance_json, '$.source.scheduled_task_run_id')='integer' "
-    "then json_extract(inputs.input_provenance_json, '$.source.scheduled_task_run_id') end "
-    "when json_valid(inputs.trigger_message_json) then coalesce("
-    + ", ".join(
-        "case when json_type(inputs.trigger_message_json, "
-        f"'{path}')='integer' then json_extract(inputs.trigger_message_json, "
-        f"'{path}') end"
-        for path in _SCHEDULED_TASK_RUN_ID_JSON_PATHS
-    )
-    + ") end"
-)
 SERVICE_HEALTH_STATES = frozenset({"healthy", "degraded"})
 REPLY_ATTEMPT_CLOSED_AFTER_REVIEW = "closed_after_review"
 WORK_SUMMARY_INPUT_SQL = """select t.id, w.source_type, w.source_ref, w.payload_json,
@@ -593,29 +571,8 @@ RUNTIME_OPERATION_WORKLOAD_KINDS = frozenset(
 
 
 
-def _meeting_alignment_job_span(
-    job: "MeetingAlignmentJob",
-) -> tuple[datetime | None, datetime | None]:
-    """A stored job's own start and end, read back from the source it was built from."""
-    end = _parse_optional_datetime(job.ended_at)
-    start = None
-    try:
-        source = json.loads(job.source_json or "{}")
-    except (TypeError, ValueError):
-        source = {}
-    discovery = source.get("discovery")
-    if isinstance(discovery, dict):
-        start = _parse_optional_datetime(discovery.get("started_at"))
-    return start, end
 
 
-def _parse_optional_datetime(value: object) -> datetime | None:
-    if not isinstance(value, str) or not value.strip():
-        return None
-    try:
-        return datetime.fromisoformat(value)
-    except ValueError:
-        return None
 
 
 _INITIALIZED_STORE_PATHS: set[Path] = set()
@@ -1360,7 +1317,9 @@ def _is_sqlite_missing_schema_error(exc: sqlite3.Error) -> bool:
     )
 
 
-class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
+class AutoReplyStore(
+    LogicalRunStoreMixin, ReviewedCandidateStoreMixin, MeetingStoreMixin, ScheduledTaskStoreMixin,
+):
     def __init__(
         self,
         path: Path,
@@ -2410,72 +2369,7 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             for row in rows
         )
 
-    @classmethod
-    def _scheduled_task_from_row(
-        cls,
-        db: sqlite3.Connection,
-        row: sqlite3.Row,
-    ) -> ScheduledTask:
-        deleted_at = row["deleted_at"]
-        task_id = int(row["id"])
-        runtime_options_json = canonical_json_object(
-            decode_json_object(
-                str(row["runtime_options_json"]),
-                field="scheduled task runtime options",
-            ),
-            field="scheduled task runtime options",
-        )
-        required_runtime_capabilities_json = canonical_capabilities_json(
-            decode_capabilities_json(
-                str(row["required_runtime_capabilities_json"]),
-                field="scheduled task required runtime capabilities",
-            ),
-            field="scheduled task required runtime capabilities",
-        )
-        return ScheduledTask(
-            id=task_id,
-            migration_key=(
-                str(row["migration_key"])
-                if row["migration_key"] is not None
-                else None
-            ),
-            name=str(row["name"]),
-            description=str(row["description"] or row["name"]),
-            prompt=str(row["prompt"]),
-            command=str(row["command"]),
-            cron_expression=str(row["cron_expression"]),
-            timezone_name=str(row["timezone"]),
-            runtime_id=str(row["runtime_id"]),
-            runtime_options_json=runtime_options_json,
-            required_runtime_capabilities_json=(
-                required_runtime_capabilities_json
-            ),
-            working_directory=str(row["working_directory"]),
-            enabled=bool(row["enabled"]),
-            notify_on_completion=bool(row["notify_on_completion"]),
-            version=int(row["version"]),
-            skill_refs=cls._scheduled_task_skill_refs_in_connection(db, task_id),
-            created_at=parse_utc_datetime(
-                row["created_at"], field="scheduled task created_at"
-            ),
-            updated_at=parse_utc_datetime(
-                row["updated_at"], field="scheduled task updated_at"
-            ),
-            deleted_at=(
-                parse_utc_datetime(deleted_at, field="scheduled task deleted_at")
-                if deleted_at is not None
-                else None
-            ),
-        )
 
-    @staticmethod
-    def _scheduled_task_columns() -> str:
-        return (
-            "id, migration_key, name, description, prompt, command, cron_expression, timezone, "
-            "runtime_id, runtime_options_json, working_directory, enabled, notify_on_completion, "
-            "required_runtime_capabilities_json, "
-            "version, created_at, updated_at, deleted_at"
-        )
 
     @staticmethod
     def _validate_scheduled_task_execution(
@@ -2642,60 +2536,8 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             assert row is not None
             return self._scheduled_task_from_row(db, row)
 
-    def get_scheduled_task(
-        self,
-        task_id: int,
-        *,
-        include_deleted: bool = False,
-    ) -> ScheduledTask | None:
-        deleted_filter = "" if include_deleted else " and deleted_at is null"
-        with self._connect() as db:
-            row = db.execute(
-                f"select {self._scheduled_task_columns()} "
-                f"from ({schedule_projection()}) where id=?{deleted_filter}",
-                (task_id,),
-            ).fetchone()
-            return self._scheduled_task_from_row(db, row) if row is not None else None
 
-    def list_scheduled_tasks(
-        self,
-        *,
-        include_deleted: bool = False,
-    ) -> tuple[ScheduledTask, ...]:
-        deleted_filter = "" if include_deleted else " where deleted_at is null"
-        with self._connect() as db:
-            rows = db.execute(
-                f"select {self._scheduled_task_columns()} from ({schedule_projection()})"
-                f"{deleted_filter} order by id"
-            ).fetchall()
-            return tuple(self._scheduled_task_from_row(db, row) for row in rows)
 
-    def scheduled_task_ids_for_reply_tasks(
-        self, reply_task_ids: tuple[int, ...]
-    ) -> dict[int, int]:
-        """Map a reply task id to the scheduled task that queued it, if any.
-
-        Derek, 2026-09-27: a queue row for a scheduled task's own reply task
-        had nowhere to link while it was still running (no Attempt exists
-        yet), so History sent it to the generic Status page. It belongs on
-        that scheduled task's own run history instead.
-        """
-        if not reply_task_ids:
-            return {}
-        placeholders = ",".join("?" for _ in reply_task_ids)
-        with self._connect() as db:
-            rows = db.execute(
-                f"""
-                select execution_id, scheduled_task_id
-                from schedule_occurrences as scheduled_task_runs
-                where execution_kind='reply_task' and execution_id in ({placeholders})
-                order by id
-                """,
-                reply_task_ids,
-            ).fetchall()
-        # A reply task is queued by at most one scheduled task run; keep the
-        # latest if a stale row is ever reused.
-        return {int(row["execution_id"]): int(row["scheduled_task_id"]) for row in rows}
 
     @staticmethod
     def _business_task_signal_from_row(row: sqlite3.Row) -> BusinessTaskSignalFact:
@@ -4309,74 +4151,7 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             self._resolve_retired_scheduled_service_command_errors(db)
             return self._scheduled_task_from_row(db, row)
 
-    @staticmethod
-    def _scheduled_task_run_columns(alias: str = "scheduled_task_runs") -> str:
-        from app.scheduled_occurrence_storage import OCCURRENCE_COLUMNS
-        if alias == "scheduled_task_runs":
-            return OCCURRENCE_COLUMNS
-        return (
-            f"{alias}.id, {alias}.event_id, {alias}.scheduled_task_id, "
-            f"{alias}.trigger_kind, {alias}.scheduled_for, "
-            f"{alias}.first_scheduled_for, {alias}.occurrence_count, "
-            f"{alias}.dispatch_status, {alias}.skip_or_error_reason, "
-            f"(select schedule_config_snapshot_json from configs where "
-            f"schedule_snapshot_public_id={alias}.snapshot_id) as snapshot_json, "
-            f"{alias}.execution_kind, {alias}.execution_id, {alias}.lease_owner, "
-            f"{alias}.lease_expires_at, {alias}.created_at, "
-            f"{alias}.dispatched_at, {alias}.result_summary"
-        )
 
-    @classmethod
-    def _scheduled_task_run_from_row(cls, row: sqlite3.Row) -> ScheduledTaskRun:
-        lease_expires_at = row["lease_expires_at"]
-        dispatched_at = row["dispatched_at"]
-        try:
-            snapshot = ScheduledTaskSnapshot.from_json(str(row["snapshot_json"]))
-        except ValueError as exc:
-            raise ValueError("scheduled task run snapshot is invalid") from exc
-        scheduled_task_id = int(row["scheduled_task_id"])
-        if snapshot.task_id != scheduled_task_id:
-            raise ValueError("scheduled task run snapshot task identity is invalid")
-        return ScheduledTaskRun(
-            id=int(row["id"]),
-            event_id=str(row["event_id"]),
-            scheduled_task_id=scheduled_task_id,
-            trigger_kind=str(row["trigger_kind"]),
-            scheduled_for=parse_utc_datetime(
-                row["scheduled_for"], field="scheduled task run scheduled_for"
-            ),
-            first_scheduled_for=parse_utc_datetime(
-                row["first_scheduled_for"],
-                field="scheduled task run first_scheduled_for",
-            ),
-            occurrence_count=int(row["occurrence_count"]),
-            dispatch_status=str(row["dispatch_status"]),
-            skip_or_error_reason=str(row["skip_or_error_reason"]),
-            snapshot=snapshot,
-            execution_kind=str(row["execution_kind"]),
-            execution_id=str(row["execution_id"]),
-            result_summary=str(row["result_summary"]),
-            lease_owner=str(row["lease_owner"]),
-            lease_expires_at=(
-                parse_utc_datetime(
-                    lease_expires_at,
-                    field="scheduled task run lease_expires_at",
-                )
-                if lease_expires_at is not None
-                else None
-            ),
-            created_at=parse_utc_datetime(
-                row["created_at"], field="scheduled task run created_at"
-            ),
-            dispatched_at=(
-                parse_utc_datetime(
-                    dispatched_at,
-                    field="scheduled task run dispatched_at",
-                )
-                if dispatched_at is not None
-                else None
-            ),
-        )
 
     def create_scheduled_task_run(
         self,
@@ -5004,195 +4779,14 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             db.execute("delete from schedule_occurrences where id=?", (int(prior["id"]),))
             return True
 
-    def list_scheduled_task_runs(
-        self,
-        task_id: int,
-    ) -> tuple[ScheduledTaskRun, ...]:
-        with self._connect() as db:
-            rows = db.execute(
-                f"select {self._scheduled_task_run_columns()} "
-                f"from schedule_occurrences as scheduled_task_runs where scheduled_task_id=? order by id",
-                (task_id,),
-            ).fetchall()
-        return tuple(self._scheduled_task_run_from_row(row) for row in rows)
 
-    def get_scheduled_task_run(self, run_id: int) -> ScheduledTaskRun | None:
-        if type(run_id) is not int or run_id <= 0:
-            raise ValueError("scheduled task run id must be positive")
-        with self._connect() as db:
-            row = db.execute(
-                f"select {self._scheduled_task_run_columns()} "
-                f"from schedule_occurrences as scheduled_task_runs where id=?", (run_id,),
-            ).fetchone()
-        return self._scheduled_task_run_from_row(row) if row is not None else None
 
-    def has_later_scheduled_service_success(self, run: ScheduledTaskRun) -> bool:
-        """Require a completed receipt for the same schedule and command."""
-        with self._connect() as db:
-            return db.execute(
-                "select 1 from schedule_occurrences where scheduled_task_id=? "
-                "and (scheduled_for>? or (scheduled_for=? and id>?)) "
-                "and dispatch_status='dispatched' and execution_kind='service_command' "
-                "and execution_id=? and dispatched_at is not null limit 1",
-                (run.scheduled_task_id, run.scheduled_for.isoformat(),
-                 run.scheduled_for.isoformat(), run.id, run.snapshot.command),
-            ).fetchone() is not None
 
-    def get_scheduled_task_run_for_reply_execution(
-        self, reply_task_id: int
-    ) -> ScheduledTaskRun | None:
-        if type(reply_task_id) is not int or reply_task_id <= 0:
-            raise ValueError("scheduled reply execution id must be positive")
-        with self._connect() as db:
-            row = db.execute(
-                f"select {self._scheduled_task_run_columns()} "
-                f"from schedule_occurrences as scheduled_task_runs where execution_kind='reply_task' "
-                "and cast(execution_id as integer)=? order by id desc limit 1",
-                (reply_task_id,),
-            ).fetchone()
-        return self._scheduled_task_run_from_row(row) if row is not None else None
 
-    def latest_scheduled_task_overlap_candidate(
-        self,
-        task_id: int,
-    ) -> ScheduledTaskRun | None:
-        """Return the latest pending trigger or linked execution fact."""
-        with self._connect() as db:
-            row = db.execute(
-                f"select {self._scheduled_task_run_columns()} "
-                f"from schedule_occurrences as scheduled_task_runs where scheduled_task_id=? and ("
-                "dispatch_status='pending' or "
-                "(execution_kind<>'' and execution_id<>'')) "
-                "order by id desc limit 1",
-                (task_id,),
-            ).fetchone()
-        return self._scheduled_task_run_from_row(row) if row is not None else None
 
-    def latest_scheduled_task_runs(
-        self,
-        task_ids: Sequence[int],
-    ) -> dict[int, ScheduledTaskRun]:
-        normalized_ids = tuple(task_ids)
-        if any(type(task_id) is not int or task_id <= 0 for task_id in normalized_ids):
-            raise ValueError("scheduled task ids must be positive integers")
-        if not normalized_ids:
-            return {}
-        placeholders = ",".join("?" for _ in normalized_ids)
-        with self._connect() as db:
-            rows = db.execute(
-                f"""
-                select {self._scheduled_task_run_columns("run")}
-                  from schedule_occurrences as run
-                 where run.scheduled_task_id in ({placeholders})
-                   and run.id = (
-                       select max(latest.id)
-                         from schedule_occurrences as latest
-                        where latest.scheduled_task_id=run.scheduled_task_id
-                   )
-                 order by run.scheduled_task_id
-                """,
-                normalized_ids,
-            ).fetchall()
-        runs = tuple(self._scheduled_task_run_from_row(row) for row in rows)
-        return {run.scheduled_task_id: run for run in runs}
 
-    def list_scheduled_task_runs_page(
-        self,
-        task_id: int,
-        *,
-        before_id: int | None,
-        limit: int,
-    ) -> tuple[ScheduledTaskRun, ...]:
-        if type(task_id) is not int or task_id <= 0:
-            raise ValueError("scheduled task id must be a positive integer")
-        if before_id is not None and (type(before_id) is not int or before_id <= 0):
-            raise ValueError("scheduled task run cursor must be a positive integer")
-        if type(limit) is not int or limit <= 0:
-            raise ValueError("scheduled task run page limit must be positive")
-        cursor_sql = " and id < ?" if before_id is not None else ""
-        parameters: tuple[object, ...] = (
-            (task_id, before_id, limit)
-            if before_id is not None
-            else (task_id, limit)
-        )
-        with self._connect() as db:
-            rows = db.execute(
-                f"select {self._scheduled_task_run_columns()} "
-                f"from schedule_occurrences as scheduled_task_runs where scheduled_task_id=?"
-                f"{cursor_sql} order by id desc limit ?",
-                parameters,
-            ).fetchall()
-        return tuple(self._scheduled_task_run_from_row(row) for row in rows)
 
-    def list_scheduled_task_run_attempts(
-        self,
-        run_ids: Sequence[int],
-    ) -> dict[int, tuple[tuple[int, str], ...]]:
-        """Return reply Attempt ids and states produced from each Trigger run."""
 
-        normalized_ids = tuple(run_ids)
-        if any(type(run_id) is not int or run_id <= 0 for run_id in normalized_ids):
-            raise ValueError("scheduled task run ids must be positive integers")
-        if not normalized_ids:
-            return {}
-        placeholders = ",".join("?" for _ in normalized_ids)
-        with self._connect() as db:
-            rows = db.execute(
-                f"""
-                select distinct
-                       cast({_SCHEDULED_TASK_RUN_ID_FROM_INPUT_SQL} as integer)
-                           as scheduled_task_run_id,
-                       attempts.id as attempt_id,
-                       attempts.send_status as attempt_status
-                  from task_inputs as inputs
-                  join ({REPLY_ATTEMPT_COMMON_SQL}) as attempts
-                    on attempts.channel=inputs.channel
-                   and attempts.conversation_id=inputs.conversation_id
-                   and attempts.trigger_message_id=inputs.trigger_message_id
-                 where {_SCHEDULED_TASK_RUN_ID_FROM_INPUT_SQL}
-                       in ({placeholders})
-                 order by scheduled_task_run_id, attempt_id desc
-                """,
-                normalized_ids,
-            ).fetchall()
-        grouped: dict[int, list[tuple[int, str]]] = {
-            run_id: [] for run_id in normalized_ids
-        }
-        for row in rows:
-            grouped[int(row["scheduled_task_run_id"])].append(
-                (int(row["attempt_id"]), str(row["attempt_status"]))
-            )
-        return {run_id: tuple(attempts) for run_id, attempts in grouped.items()}
-
-    def latest_scheduled_task_run_with_attempt(
-        self,
-        task_id: int,
-    ) -> ScheduledTaskRun | None:
-        """Return the newest Trigger that produced a persisted Agent Attempt."""
-
-        if type(task_id) is not int or task_id <= 0:
-            raise ValueError("scheduled task id must be a positive integer")
-        with self._connect() as db:
-            row = db.execute(
-                f"""
-                select run.*, config.snapshot_json
-                  from task_inputs as inputs
-                  join schedule_occurrences as run
-                    on run.id=cast(
-                        {_SCHEDULED_TASK_RUN_ID_FROM_INPUT_SQL} as integer
-                    )
-                  join ({config_projection('scheduled_task_config_versions')}) as config on config.id=run.snapshot_id
-                  join ({REPLY_ATTEMPT_COMMON_SQL}) as attempts
-                    on attempts.channel=inputs.channel
-                   and attempts.conversation_id=inputs.conversation_id
-                   and attempts.trigger_message_id=inputs.trigger_message_id
-                 where run.scheduled_task_id=?
-                 order by inputs.id desc, attempts.id desc
-                 limit 1
-                """,
-                (task_id,),
-            ).fetchone()
-        return self._scheduled_task_run_from_row(row) if row is not None else None
 
     @staticmethod
     def _runtime_capability_state_key(route_name: str) -> str:
@@ -13386,75 +12980,7 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
             if changed != 1:
                 raise ValueError("only confirmed stale writing candidate can be resolved to unknown")
 
-    @staticmethod
-    def _native_meeting_alignment_job(db: sqlite3.Connection, task_id: int) -> MeetingAlignmentJob | None:
-        from app.task_entity_storage import get_task
 
-        task = get_task(db, task_id)
-        if task is None or task["kind"] != "meeting_alignment":
-            return None
-        parameters = task["parameters"]
-        result = db.execute(
-            "select * from task_results where task_id=? and result_kind='meeting_alignment'",
-            (task_id,),
-        ).fetchone()
-        output = {} if result is None else dict(result)
-        values = {
-            "id": task_id, "meeting_id": parameters["meeting_id"],
-            "title": parameters.get("title", ""), "source_json": parameters.get("source_json", "{}"),
-            "participants_json": parameters.get("participants_json", "[]"),
-            "ended_at": parameters.get("ended_at", ""), "eligible_at": parameters.get("eligible_at", ""),
-            "status": task["status"], "attempts": task["attempts"] or 0,
-            "locked_at": task["locked_at"], "available_at": task["available_at"] or "",
-            "error": task["error"] or "", "created_at": task["created_at"],
-            "updated_at": task["updated_at"],
-            **{name: output.get(name) for name in (
-                "decision_json", "target_kind", "target_id", "target_title", "mentions_json",
-                "final_message", "send_result_json", "calendar_summary_status",
-                "calendar_summary_result_json",
-            )},
-        }
-        defaults = {"decision_json": "{}", "target_kind": "", "target_id": "", "target_title": "",
-                    "mentions_json": "[]", "final_message": "", "send_result_json": "{}",
-                    "calendar_summary_status": "not_started", "calendar_summary_result_json": "{}"}
-        for name, default in defaults.items():
-            if values[name] is None:
-                values[name] = default
-        return MeetingAlignmentJob.model_validate(values)
-
-    @staticmethod
-    def _meeting_alignment_run_from_row(
-        row: sqlite3.Row,
-        ref: object,
-    ) -> MeetingAlignmentRun:
-        from app.native_standalone import NativeStandaloneDecision, meeting_decision
-
-        values = {key: row[key] for key in row.keys() if key in MeetingAlignmentRun.model_fields}
-        if "task_id" in row.keys():
-            values.setdefault("task_id", row["task_id"])
-        if "completed_at" in row.keys():
-            values.setdefault("finished_at", row["completed_at"] or "")
-        if "session_id" in row.keys():
-            values.setdefault("codex_session_id", row["session_id"] or "")
-        if "transcript_start" in row.keys():
-            values.setdefault("codex_transcript_start_line", row["transcript_start"] or 0)
-        if "transcript_end" in row.keys():
-            values.setdefault("codex_transcript_end_line", row["transcript_end"] or 0)
-        native = (meeting_decision(ref) if ref is not None else
-                  NativeStandaloneDecision(
-                      False, "native_reference_unavailable",
-                      tool_events_reason="native_reference_unavailable",
-                  ))
-        values.update(
-            decision_json=native.decision_json,
-            audit_summary=native.audit_summary,
-            audit_tool_events_json=native.audit_tool_events_json,
-            native_available=native.available,
-            native_reason=native.reason,
-            tool_events_available=native.tool_events_available,
-            tool_events_reason=native.tool_events_reason,
-        )
-        return MeetingAlignmentRun.model_validate(values)
 
     @staticmethod
     def _validate_meeting_alignment_status(status: object) -> str:
@@ -13553,95 +13079,12 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
                     parameters=parameters)
             return task_id
 
-    def get_meeting_alignment_job(self, job_id: int) -> MeetingAlignmentJob:
-        with self._connect() as db:
-            job = self._native_meeting_alignment_job(db, job_id)
-            if job is None:
-                raise ValueError(f"meeting alignment job not found: {job_id}")
-            return job
 
-    def get_meeting_delivery_key(self, task_id: int) -> str:
-        from app.task_entity_storage import get_meeting_delivery_key
 
-        with self._connect() as db:
-            return get_meeting_delivery_key(db, task_id)
 
-    def find_meeting_alignment_job_for_segment(
-        self,
-        *,
-        title: str,
-        started_at: str,
-        ended_at: str,
-        max_gap: timedelta,
-    ) -> MeetingAlignmentJob | None:
-        """The job for the meeting this recording belongs to, if one exists.
 
-        One meeting can be recorded in several parts, and each part arrives with
-        its own provider id, so the id alone cannot tell two recordings of one
-        meeting apart from two meetings. Same title within `max_gap` of an
-        existing job's own span is the same meeting.
-        """
-        segment_start = datetime.fromisoformat(started_at)
-        segment_end = datetime.fromisoformat(ended_at)
-        with self._connect() as db:
-            ids = [int(row[0]) for row in db.execute(
-                "select id from tasks where kind='meeting_alignment' and json_extract(parameters_json,'$.title')=? "
-                "order by datetime(json_extract(parameters_json,'$.ended_at')) desc,id desc limit 50", (title,))]
-            jobs = [self._native_meeting_alignment_job(db, task_id) for task_id in ids]
-        for job in jobs:
-            if job is None:
-                continue
-            other_start, other_end = _meeting_alignment_job_span(job)
-            if other_start is None or other_end is None:
-                continue
-            if segment_start - other_end <= max_gap and other_start - segment_end <= max_gap:
-                return job
-        return None
 
-    def get_meeting_alignment_job_by_meeting_id(
-        self,
-        meeting_id: str,
-    ) -> MeetingAlignmentJob | None:
-        with self._connect() as db:
-            row = db.execute("select id from tasks where kind='meeting_alignment' and json_extract(parameters_json,'$.meeting_id')=?", (meeting_id,)).fetchone()
-            return None if row is None else self._native_meeting_alignment_job(db, int(row["id"]))
 
-    def list_sent_meeting_alignment_jobs(self) -> list[MeetingAlignmentJob]:
-        """Return delivered meeting conclusions in stable chronological order."""
-        with self._connect() as db:
-            ids = [int(row[0]) for row in db.execute(
-                "select t.id from tasks t join task_results r on r.task_id=t.id and r.result_kind='meeting_alignment' "
-                "where t.kind='meeting_alignment' and t.status='sent' and trim(r.final_message)<>'' "
-                "order by datetime(json_extract(t.parameters_json,'$.ended_at')),t.id")]
-            return [job for task_id in ids if (job := self._native_meeting_alignment_job(db, task_id)) is not None]
-
-    def list_meeting_alignment_jobs_ended_between(
-        self, start: str, end: str
-    ) -> list[MeetingAlignmentJob]:
-        """Every discovered meeting that ended in [start, end), oldest first."""
-        with self._connect() as db:
-            ids = [int(row[0]) for row in db.execute(
-                "select id from tasks where kind='meeting_alignment' "
-                "and datetime(json_extract(parameters_json,'$.ended_at'))>=datetime(?) "
-                "and datetime(json_extract(parameters_json,'$.ended_at'))<datetime(?) "
-                "order by datetime(json_extract(parameters_json,'$.ended_at')),id", (start, end))]
-            return [job for task_id in ids if (job := self._native_meeting_alignment_job(db, task_id)) is not None]
-
-    def recurring_meeting_group_targets(self, title: str) -> list[tuple[str, str, int]]:
-        with self._connect() as db:
-            rows = db.execute(
-                "select r.target_id,max(r.target_title) as target_title,count(*) as sent_count "
-                "from tasks t join task_results r on r.task_id=t.id and r.result_kind='meeting_alignment' "
-                "where t.kind='meeting_alignment' and json_extract(t.parameters_json,'$.title')=? "
-                "and t.status='sent' and r.target_kind='group' and trim(r.target_id)<>'' and trim(r.final_message)<>'' "
-                "group by r.target_id having count(*)>=2 "
-                "order by sent_count desc,max(t.id) desc limit 5",
-                (title,),
-            ).fetchall()
-        return [
-            (str(row["target_id"]), str(row["target_title"]), int(row["sent_count"]))
-            for row in rows
-        ]
 
 
     def claim_meeting_alignment_jobs(
@@ -14632,77 +14075,12 @@ class AutoReplyStore(LogicalRunStoreMixin, ReviewedCandidateStoreMixin):
 
 
 
-    def list_meeting_alignment_runs(
-        self,
-        job_id: int,
-    ) -> list[MeetingAlignmentRun]:
-        from app.native_standalone import native_run_ref
-
-        with self._connect() as db:
-            rows = db.execute(
-                """
-                select r.*, p.job_id from runs r
-                join run_provenance p on p.run_id=r.id and p.source_type='meeting_alignment_runs'
-                where r.task_id=?
-                order by r.id desc
-                """,
-                (job_id,),
-            ).fetchall()
-            runs = [(row, native_run_ref(db, row["id"], "meeting_alignment_runs")) for row in rows]
-        return [self._meeting_alignment_run_from_row(row, provenance) for row, provenance in runs]
-
-    def get_meeting_alignment_run(self, run_id: int) -> MeetingAlignmentRun | None:
-        from app.native_standalone import native_run_ref
-        with self._connect() as db:
-            row = db.execute(
-                "select r.*, p.job_id from runs r join run_provenance p on p.run_id=r.id "
-                "where r.id=? and p.source_type='meeting_alignment_runs'", (run_id,),
-            ).fetchone()
-            if row is None:
-                return None
-            return self._meeting_alignment_run_from_row(row, native_run_ref(db, run_id, "meeting_alignment_runs"))
 
 
 
-    def recovered_meeting_alignment_run_ids_since(
-        self,
-        created_since: str,
-    ) -> set[int]:
-        """Return retry runs superseded by a completed meeting outcome."""
-        with self._connect() as db:
-            rows = db.execute("select earlier.id from runs earlier "
-                "join run_provenance ep on ep.run_id=earlier.id and ep.source_type='meeting_alignment_runs' "
-                "join tasks jobs on jobs.id=earlier.task_id and jobs.kind='meeting_alignment' "
-                "where earlier.created_at>=? and earlier.status in ('retry','failed') and jobs.status in ('sent','no_action') "
-                "and exists (select 1 from runs later join run_provenance lp on lp.run_id=later.id "
-                "and lp.source_type='meeting_alignment_runs' where later.task_id=earlier.task_id "
-                "and later.id>earlier.id and later.status in ('ready_to_send','sent','no_action'))", (created_since,)).fetchall()
-        return {int(row["id"]) for row in rows}
 
-    def has_later_meeting_alignment_run(self, job_id: int, run_id: int) -> bool:
-        with self._connect() as db:
-            row = db.execute("select 1 from runs r join run_provenance p on p.run_id=r.id "
-                "where p.source_type='meeting_alignment_runs' and r.task_id=? and r.id>? limit 1",
-                (job_id, run_id)).fetchone()
-        return row is not None
 
-    def list_meeting_alignment_runs_for_codex_session(
-        self,
-        codex_session_id: str,
-    ) -> list[MeetingAlignmentRun]:
-        from app.native_standalone import native_run_ref
 
-        with self._connect() as db:
-            rows = db.execute(
-                """
-                select r.*, r.task_id as job_id from runs r
-                join run_provenance p on p.run_id=r.id and p.source_type='meeting_alignment_runs'
-                where r.session_id=? order by r.id desc
-                """,
-                (codex_session_id,),
-            ).fetchall()
-            runs = [(row, native_run_ref(db, row["id"], "meeting_alignment_runs")) for row in rows]
-        return [self._meeting_alignment_run_from_row(row, provenance) for row, provenance in runs]
 
     def create_okr_review_request(
         self,
