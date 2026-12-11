@@ -415,6 +415,18 @@ def test_direct_email_worker_unsubscribes_two_page_flow_and_preserves_evidence(
                 "profile_path": profile.profile_dir,
             }
         )
+        from app.service_browser import EGO_EXECUTABLE
+
+        if not EGO_EXECUTABLE.exists():
+            # Ego Lite is a macOS application; Linux CI drives the preinstalled
+            # Chrome through the same validated dedicated profile instead.
+            return playwright.chromium.launch_persistent_context(
+                user_data_dir=str(profile.prepare()),
+                channel="chrome",
+                headless=True,
+                accept_downloads=False,
+                **kwargs,
+            )
         return launch_persistent_email_context(
             playwright,
             profile,
