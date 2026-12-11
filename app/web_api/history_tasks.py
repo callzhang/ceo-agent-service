@@ -2,19 +2,24 @@
 
 Derek, 2026-10-23: History is organised by task, not by attempt.  A list row
 names the task it belongs to and how many runs it has had, and opens a task
-page that lists those runs and attempts.  Everything here is a read-only
-projection of stored rows.
+page that lists those runs and attempts. Recovery uses the same current Task
+identity as the history projection.
 """
 
 import json
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.action_storage import REPLY_ATTEMPT_COMMON_SQL
-from app.store import AgentRole
+from app.agent_reported_error import (
+    PROVIDER_RISK_REJECTION_RERUN_BLOCK_REASON,
+    is_provider_risk_rejection,
+)
+from app.store import AgentRole, AutoReplyStore, ReplyTask
 from app.web_api.common import json_safe, normalize_display_value, snapshot_at
 from app.wechat.reply_drafts import reply_drafts_for_tasks
 
@@ -196,6 +201,110 @@ def build_task_history(store: Any, task_id: int) -> dict[str, Any] | None:
     }
 
 
+class ReplyTaskRecoveryInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    operation: Literal["retry_current_input"]
+    execution_generation: str = Field(min_length=1)
+    run_id: int = Field(gt=0)
+
+
+@dataclass(frozen=True)
+class ReplyTaskRetry:
+    reason: str
+    run_id: int | None = None
+    failure_code: str = ""
+    error_code: str = "reply_task_retry_not_allowed"
+
+    def operation(self) -> dict[str, Any] | None:
+        if self.run_id is None:
+            return None
+        return {
+            "operation": "retry_current_input",
+            "label": "用当前输入重新处理",
+            "effect": "重新提交任务。新方案按原流程执行和审核，现有记录保留。",
+            "run_id": self.run_id,
+        }
+
+
+def _reply_task_retry(store: AutoReplyStore, task: ReplyTask) -> ReplyTaskRetry:
+    if task.status in {"pending", "processing"}:
+        return ReplyTaskRetry("原任务仍在队列中或处理中。")
+    if task.status != "failed" or task.channel == "email":
+        return ReplyTaskRetry("")
+
+    runs = store.list_agent_runs_for_task_generation(
+        task.id, task.execution_generation, load_events=False
+    )
+    latest = runs[-1] if runs else None
+    # A completed Audit may be followed by a failed System execution.
+    execution_failed = (
+        latest is not None and latest.role is AgentRole.AUDIT and latest.status == "completed"
+    )
+    if latest is None or (latest.status != "failed" and not execution_failed):
+        return ReplyTaskRetry("当前执行代没有可重新处理的失败记录。")
+    try:
+        error = json.loads(latest.structured_error_json or "{}")
+    except (TypeError, json.JSONDecodeError):
+        error = {}
+    code = str(error.get("code") or "").strip() if isinstance(error, dict) else ""
+    if execution_failed:
+        code, error = "system_execution_failed", {"retryable": True}
+    if not code or (error.get("retryable") is not True and code != "dependency_read_unavailable"):
+        return ReplyTaskRetry("原执行未标记为可重试。")
+    if is_provider_risk_rejection(latest.structured_error_json, attempt_error=task.error):
+        return ReplyTaskRetry(
+            PROVIDER_RISK_REJECTION_RERUN_BLOCK_REASON, error_code="provider_risk_rejected"
+        )
+    return ReplyTaskRetry("该任务可以使用当前输入重新处理。", run_id=latest.id, failure_code=code)
+
+
+def _retry_current_reply_input(
+    store: AutoReplyStore, task: ReplyTask, choice: ReplyTaskRetry,
+) -> ReplyTask:
+    assert choice.run_id is not None
+    return store.retry_failed_reply_task(
+        task.id,
+        choice.run_id,
+        reason=f"task_retry:{choice.failure_code}",
+        recovery_code=choice.failure_code,
+        reset_runtime_sessions=choice.failure_code == "dependency_read_unavailable",
+    )
+
+
+def _reply_task_recovery_choice(store: AutoReplyStore, task: ReplyTask) -> ReplyTaskRetry:
+    choice = _reply_task_retry(store, task)
+    if choice.run_id is None:
+        return choice
+    if not task.execution_generation:
+        return ReplyTaskRetry("当前任务没有可绑定的执行代。")
+    if choice.failure_code == "system_execution_failed" or task.error == "external_action_uncertain":
+        return ReplyTaskRetry("请打开原处理结果核对外部动作。")
+    return choice
+
+
+def _reply_task_recovery_state(
+    task: ReplyTask, choice: ReplyTaskRetry,
+) -> dict[str, Any]:
+    operation = choice.operation()
+    return {
+        "object_type": "reply_task",
+        "object_id": task.id,
+        "status": task.status,
+        "execution_generation": task.execution_generation,
+        "reason": choice.reason,
+        "operations": [operation] if operation else [],
+    }
+
+
+def _recovery_error(
+    code: str, message: str, *, status: int = 409, current: dict[str, Any] | None = None,
+) -> JSONResponse:
+    return JSONResponse(
+        {"ok": False, "code": code, "message": message, "details": {"current": current} if current else {}},
+        status_code=status,
+    )
+
+
 def register_history_task_routes(app: FastAPI, store_factory: Any, *, dws_factory: Any = None) -> None:
     @app.get("/api/console/history/tasks/{task_id}")
     def console_history_task(task_id: int):
@@ -206,6 +315,47 @@ def register_history_task_routes(app: FastAPI, store_factory: Any, *, dws_factor
                 status_code=404,
             )
         return {"item": json_safe(payload), "meta": {"snapshot_at": snapshot_at()}}
+
+    @app.get("/api/console/recovery/reply-task/{task_id}")
+    def console_reply_task_recovery(task_id: int):
+        store = store_factory()
+        task = store.get_reply_task(task_id)
+        if task is None:
+            return _recovery_error("not_found", "任务不存在。", status=404)
+        return {
+            "item": _reply_task_recovery_state(task, _reply_task_recovery_choice(store, task)),
+            "meta": {"snapshot_at": snapshot_at()},
+        }
+
+    @app.post("/api/console/recovery/reply-task/{task_id}")
+    def console_recover_reply_task(task_id: int, binding: ReplyTaskRecoveryInput):
+        store = store_factory()
+        task = store.get_reply_task(task_id)
+        if task is None:
+            return _recovery_error("not_found", "任务不存在。", status=404)
+        choice = _reply_task_recovery_choice(store, task)
+        current = _reply_task_recovery_state(task, choice)
+        if binding.execution_generation != task.execution_generation or binding.run_id != choice.run_id:
+            return _recovery_error("recovery_changed", "任务进度已变化。", current=current)
+        try:
+            retried = _retry_current_reply_input(store, task, choice)
+        except ValueError:
+            task = store.get_reply_task(task_id)
+            if task is None:
+                return _recovery_error("not_found", "任务不存在。", status=404)
+            current = _reply_task_recovery_state(task, _reply_task_recovery_choice(store, task))
+            return _recovery_error("recovery_changed", "任务进度已变化。", current=current)
+        return {
+            "ok": True,
+            "message": "已使用当前输入重新提交。",
+            "item": {
+                "operation": binding.operation,
+                "source_run_id": binding.run_id,
+                "previous_execution_generation": binding.execution_generation,
+                "current": _reply_task_recovery_state(retried, _reply_task_recovery_choice(store, retried)),
+            },
+            "meta": {"snapshot_at": snapshot_at()},
+        }
 
     @app.post("/api/console/history/tasks/{task_id}/recover-stalled")
     def console_history_task_recover_stalled(task_id: int, binding: StalledRecoveryInput):
@@ -283,68 +433,11 @@ def register_history_task_routes(app: FastAPI, store_factory: Any, *, dws_factor
                 },
                 "meta": {"snapshot_at": snapshot_at()},
             }
-        runs = store.list_agent_runs_for_task_generation(
-            task.id, task.execution_generation, load_events=False
-        )
-        latest = runs[-1] if runs else None
-        # A task whose latest run is an approved Audit failed in system
-        # execution; it reopens like a failed turn, as an Attempt rerun does.
-        execution_failed = (
-            latest is not None and latest.role is AgentRole.AUDIT and latest.status == "completed"
-        )
-        if latest is None or (latest.status != "failed" and not execution_failed):
-            return JSONResponse(
-                {
-                    "ok": False,
-                    "code": "reply_task_retry_not_allowed",
-                    "message": "The current Task generation has no failed latest Agent run",
-                    "details": {},
-                },
-                status_code=409,
-            )
+        choice = _reply_task_retry(store, task)
+        if choice.run_id is None:
+            return _recovery_error(choice.error_code, choice.reason)
         try:
-            error = json.loads(latest.structured_error_json or "{}")
-        except (TypeError, json.JSONDecodeError):
-            error = {}
-        code = str(error.get("code") or "").strip() if isinstance(error, dict) else ""
-        if execution_failed:
-            code, error = "system_execution_failed", {"retryable": True}
-        fresh_source_retry = code == "dependency_read_unavailable"
-        if not code or (error.get("retryable") is not True and not fresh_source_retry):
-            return JSONResponse(
-                {
-                    "ok": False,
-                    "code": "reply_task_retry_not_allowed",
-                    "message": "The latest Agent failure is not marked retryable",
-                    "details": {},
-                },
-                status_code=409,
-            )
-        from app.agent_reported_error import (
-            PROVIDER_RISK_REJECTION_RERUN_BLOCK_REASON,
-            is_provider_risk_rejection,
-        )
-
-        if is_provider_risk_rejection(
-            latest.structured_error_json, attempt_error=task.error
-        ):
-            return JSONResponse(
-                {
-                    "ok": False,
-                    "code": "provider_risk_rejected",
-                    "message": PROVIDER_RISK_REJECTION_RERUN_BLOCK_REASON,
-                    "details": {},
-                },
-                status_code=409,
-            )
-        try:
-            retried = store.retry_failed_reply_task(
-                task.id,
-                latest.id,
-                reason=f"task_retry:{code}",
-                recovery_code=code,
-                reset_runtime_sessions=fresh_source_retry,
-            )
+            retried = _retry_current_reply_input(store, task, choice)
         except ValueError as exc:
             return JSONResponse(
                 {
@@ -360,8 +453,8 @@ def register_history_task_routes(app: FastAPI, store_factory: Any, *, dws_factor
                 "task_id": retried.id,
                 "status": retried.status,
                 "execution_generation": retried.execution_generation,
-                "retried_run_id": latest.id,
-                "failure_code": code,
+                "retried_run_id": choice.run_id,
+                "failure_code": choice.failure_code,
             },
             "meta": {"snapshot_at": snapshot_at()},
         }

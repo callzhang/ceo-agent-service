@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
-import { displayValue, getResource, type ManualWechatReplyStatus } from "../api/console";
+import { command, displayValue, getResource, type ManualWechatReplyStatus } from "../api/console";
 import { ConsolePageLayout } from "../components/layout/ConsolePageLayout";
 import { SnapshotBadge } from "../components/status/SnapshotBadge";
 import { StatusBadge } from "../components/status/StatusBadge";
@@ -14,6 +14,71 @@ interface TaskHistory {
   task: WechatReplyOutcome & { id: number; title: string; channel: string; sender: string; trigger_text: string; status: string; error: string; execution_generation: string; created_at: string; updated_at: string };
   runs: TaskRun[];
   attempts: TaskAttempt[];
+}
+
+interface TaskRecoveryOperation {
+  operation: "retry_current_input";
+  label: string;
+  effect: string;
+  run_id: number;
+}
+
+interface TaskRecovery {
+  execution_generation: string;
+  reason: string;
+  operations: TaskRecoveryOperation[];
+}
+
+function TaskRecoveryPanel({ taskId, enabled, onChange }: { taskId: number; enabled: boolean; onChange: () => void }) {
+  const [recovery, setRecovery] = useState<TaskRecovery | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const pending = useRef(false);
+  const url = `/api/console/recovery/reply-task/${taskId}`;
+
+  async function handleOperation(operation?: TaskRecoveryOperation) {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setMessage("");
+    setError("");
+    try {
+      if (operation && recovery) {
+        const result = await command(url, {
+          operation: operation.operation,
+          execution_generation: recovery.execution_generation,
+          run_id: operation.run_id,
+        });
+        setRecovery(null);
+        setMessage(result.message);
+        onChange();
+      } else {
+        const response = await getResource(url);
+        setRecovery(response.item as unknown as TaskRecovery);
+      }
+    } catch (reason: unknown) {
+      setRecovery(null);
+      setError(reason instanceof Error ? reason.message : "恢复操作失败");
+      if (operation) onChange();
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+
+  return <div>
+    {enabled && !recovery && <button type="button" className="secondary-button" disabled={busy} onClick={() => void handleOperation()}>查看恢复选项</button>}
+    {enabled && recovery && <div>
+      {recovery.reason && <p>{recovery.reason}</p>}
+      {recovery.operations.map((operation) => <div key={operation.operation}>
+        <p>{operation.effect}</p>
+        <button type="button" className="secondary-button" disabled={busy} onClick={() => void handleOperation(operation)}>{operation.label}</button>
+      </div>)}
+    </div>}
+    {message && <p role="status">{message}</p>}
+    {error && <p role="alert">{error}</p>}
+  </div>;
 }
 
 const roleLabels: Record<string, string> = { consumer: "Consumer", audit: "Audit" };
@@ -34,16 +99,16 @@ function HistoryTaskContent({ taskId }: { taskId: string }) {
   const [history, setHistory] = useState<TaskHistory | null>(null);
   const [snapshot, setSnapshot] = useState("");
   const [error, setError] = useState("");
+  const [refresh, setRefresh] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
-    setHistory(null);
     setError("");
     getResource(`/api/console/history/tasks/${encodeURIComponent(taskId)}`, controller.signal)
       .then((response) => { if (controller.signal.aborted) return; setHistory(response.item as unknown as TaskHistory); setSnapshot(response.meta.snapshot_at); })
       .catch((reason: unknown) => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "加载失败"); });
     return () => controller.abort();
-  }, [taskId]);
+  }, [taskId, refresh]);
 
   const task = history?.task;
   return (
@@ -60,6 +125,7 @@ function HistoryTaskContent({ taskId }: { taskId: string }) {
             <div><dt>创建</dt><dd>{shortTime(task.created_at)}</dd></div>
             <div><dt>最近更新</dt><dd>{shortTime(task.updated_at)}</dd></div>
           </dl>
+          {task.channel !== "email" && <TaskRecoveryPanel taskId={task.id} key={task.id} enabled={task.status === "failed"} onChange={() => setRefresh((value) => value + 1)} />}
         </section>
         <section className="console-card" aria-label="处理结果">
           <h2>处理结果 · {history.attempts.length}</h2>

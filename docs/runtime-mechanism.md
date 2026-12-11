@@ -281,6 +281,8 @@ Reply Task 启动时的 pre-Agent orphan recovery 只接管 Agent 执行通道�
 这不会授权发送、伪造 `needs_human` 或修改历史失败；明确授权后的恢复仍须走正式入口。
 
 回复类 Attention 以当前 Reply Task 的状态为准。当前任务为失败时显示一个任务条目，进入该任务的 History 详情查看执行记录；任务等待重试、正在处理或已结束时，旧的失败 Attempt 留在 History。没有当前 Task 的历史 Attempt 也只在 History 查询。对于同一定时 Agent task，Attention 只统计最新的已派发 run：较早 run 的失败 Reply task、失败 Attempt 及绑定该 run 的读取错误仅保留在 History，不再作为当前 Attention；当 `scheduled-task-run:<id>` 已无法关联到现存 run 时，其读取错误也仅保留在 History。与 occurrence 关联的 `scheduled_task_execution_unavailable` 事件，如果同一 occurrence 已派发的 Reply task 当前为 `done` 或 `skipped`，即由该 task 终态覆盖；按相同 event ID 绑定，不依赖可能因写入顺序差异而倒置的时间戳。其他旧事件需后续已派发 run 的 Reply task 终态覆盖。最新 run 失败时仍显示其失败。未派发触发和其他 scheduled task 的成功均不覆盖当前状态。
+回复类历史任务 `GET /api/console/recovery/reply-task/{id}` 提供当前状态、执行代及允许的恢复操作。`retry_current_input` 在 POST 中绑定显示的执行代和来源 Run，复用原任务重试及事务内 CAS。旧代请求或重复操作返回 409 和当前状态。成功后原 Run 保留，新执行回到原队列。
+
 从失败 Attempt 手动重跑时，Consumer 与 Audit 的上下文必须带入来源代次的结构化 Audit 反馈；
 旧候选被否决的点仍须解决，或用新证据明确说明其不再适用，不得把相同候选当作未审核的新建议。
 微信 worker 构建及刷新重跑上下文时复用同一手动重跑构建器，从任务绑定的来源 Attempt 载入已保存的人工反馈、建议正文和原 Audit 退回意见。上下文还读取同一任务旧执行代的发送动作账本，保留状态、失败原因、派发时间和投递／回执引用。即使中间一次重跑没有进入系统执行，仍可看见此前的创建投递失败。Consumer 和独立 Audit 使用同一份上下文评估是否还需要回复。
