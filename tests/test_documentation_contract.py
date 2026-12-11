@@ -126,7 +126,7 @@ def test_cron_docs_list_all_default_seeds() -> None:
     runtime = _read("docs/runtime-mechanism.md")
     readme = _read("README.md")
     required = (
-        "13 个", "邮件", "钉钉消息", "钉钉日历邀请", "会议", "OA",
+        "12 个", "邮件", "钉钉消息", "钉钉日历邀请", "会议", "OA",
         "会议行动项", "每周 OKR", "AI 听记同步", "20:00", "Asia/Shanghai",
         # The hourly recent-message recovery is its own seeded service command
         # now, so both documents have to name it rather than describe an
@@ -136,6 +136,9 @@ def test_cron_docs_list_all_default_seeds() -> None:
     for document in (runtime, readme):
         for value in required:
             assert value in document
+    from app.agent_cron.seeds import SCHEDULED_TASK_DEFAULT_COPY
+
+    assert required[0] == f"{len(SCHEDULED_TASK_DEFAULT_COPY)} 个"
 
 
 def test_current_docs_describe_content_first_meeting_audience_boundary() -> None:
