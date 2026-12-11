@@ -58,6 +58,7 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-ceo-lean-invocation | app/codex_runtime_adapter.py, app/agent_turn_runner.py Codex command assembly, tests/test_codex_runtime_adapter.py, scoped architecture/runtime docs | Put final Codex role command and submitted instructions in its adapter, preserving provider format instructions and current policies. | 2026-12-11 |
 
 
 
