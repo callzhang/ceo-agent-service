@@ -56,6 +56,8 @@ reverts committed work they did not author.
 
 ## Current claims
 
+| codex-calendar-organizer-response-20261211 | ci/shared-skills/ceo-calendar-invite/SKILL.md; its release manifest entry; tests/test_calendar_skill.py; scoped runtime and architecture docs | Document the native organizer RSVP restriction at proposal time, verified against the original calendar action. | 2026-12-11 |
+
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
 
