@@ -26,6 +26,7 @@ from app.email_category_config import VerifiedEmailFolderBinding
 from app.email_provider_folders import FolderRole, ProviderFolder
 from app.email_unsubscribe import TRANSIENT_BROWSER_UNSUBSCRIBE_RETRIES
 from app.external_retry import MAX_AUTOMATIC_ATTEMPTS, is_transient_external_error
+from app.failure_recovery import RecoveryAction, source_read_recovery
 
 
 SCAN_INTERVAL_SECONDS = 60
@@ -2128,6 +2129,7 @@ def run_email_agent_task_loop(
                     failures += 1
                     last_error_type = type(exc).__name__[:MAX_HEALTH_TEXT_LENGTH]
                 continue
+            reading_source = False
             try:
                 if (
                     _is_direct_email_unsubscribe_task(task)
@@ -2137,7 +2139,9 @@ def run_email_agent_task_loop(
                     direct_result = direct_unsubscribe_runner(task.id)
                     finalize_direct_unsubscribe_task(task, direct_result)
                     continue
+                reading_source = True
                 context = load_task_context(task)
+                reading_source = False
                 from app.task_lifecycle import validate_audited_email_task
 
                 if not validate_audited_email_task(task, context):
@@ -2182,23 +2186,26 @@ def run_email_agent_task_loop(
                     exc_info=True,
                 )
                 try:
-                    if _is_transient_email_provider_error(exc) and (
-                        task.attempts < EMAIL_TASK_TRANSIENT_RETRY_ATTEMPTS
-                    ):
-                        # Mailbox/network hiccups (IMAP handshake timeouts,
-                        # connection resets) are retried with backoff, like a
-                        # deferred orchestration, not recorded as a terminal
-                        # task failure.
+                    transient = _is_transient_email_provider_error(exc)
+                    decision = source_read_recovery(
+                        attempts=task.attempts, max_attempts=EMAIL_TASK_TRANSIENT_RETRY_ATTEMPTS,
+                    ) if transient else None
+                    if decision is not None and decision.action is RecoveryAction.RETRY:
                         task_store.defer_reply_task(
                             task.id,
                             f"email_provider_transient:{last_error_type}",
                             expected_execution_generation=task.execution_generation,
                             available_at=_email_task_retry_available_at(task.attempts),
+                            refund_attempt=not reading_source,
                         )
                     else:
+                        code = (
+                            "email_provider_transient" if transient and reading_source
+                            else "email_consumer_runtime_error"
+                        )
                         task_store.fail_reply_task(
                             task.id,
-                            f"email_consumer_runtime_error:{last_error_type}",
+                            f"{code}:{last_error_type}",
                             expected_execution_generation=task.execution_generation,
                         )
                 except Exception:  # noqa: BLE001 - heartbeat still reports failure

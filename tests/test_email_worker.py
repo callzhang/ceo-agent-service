@@ -9998,8 +9998,10 @@ def test_email_agent_consumer_defers_transient_provider_failures_with_backoff():
         def claim_reply_tasks(self, limit, *, channel):
             return [task]
 
-        def defer_reply_task(self, task_id, error, *, expected_execution_generation, available_at):
-            calls.append(("defer", task_id, error, expected_execution_generation, bool(available_at)))
+        def defer_reply_task(
+            self, task_id, error, *, expected_execution_generation, available_at, refund_attempt=True,
+        ):
+            calls.append(("defer", task_id, error, expected_execution_generation, bool(available_at), refund_attempt))
 
         def fail_reply_task(self, *args, **kwargs):
             calls.append(("fail", args))
@@ -10016,7 +10018,7 @@ def test_email_agent_consumer_defers_transient_provider_failures_with_backoff():
         max_cycles=1,
     )
 
-    assert calls == [("defer", 51, "email_provider_transient:TimeoutError", "generation-51", True)]
+    assert calls == [("defer", 51, "email_provider_transient:TimeoutError", "generation-51", True, False)]
 
 
 def test_email_agent_consumer_fails_transient_provider_error_after_retry_budget():
@@ -10050,7 +10052,7 @@ def test_email_agent_consumer_fails_transient_provider_error_after_retry_budget(
         max_cycles=1,
     )
 
-    assert calls == [("fail", 52, "email_consumer_runtime_error:ConnectionResetError", "generation-52")]
+    assert calls == [("fail", 52, "email_provider_transient:ConnectionResetError", "generation-52")]
 
 
 def test_email_agent_consumer_leaves_superseded_task_to_its_new_generation():
