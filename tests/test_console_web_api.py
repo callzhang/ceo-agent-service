@@ -1185,7 +1185,17 @@ def test_meeting_history_page_uses_adopted_message_without_reading_native_run(
     assert unavailable["detail_url"] == f"/meeting-attempts/{run_ids[0]}"
 
 
-def test_console_meeting_detail_uses_meeting_run_id(tmp_path: Path):
+@pytest.mark.parametrize(
+    ("job_status", "calendar_status", "receipt", "delivery_progress"),
+    [
+        ("sent", "updated", '{"status":"sent","send_result":{"messageId":"confirmed"}}', "消息已发送，日历已更新"),
+        ("ready_to_send", "failed", '{"status":"sent","send_result":{"messageId":"confirmed"}}', "消息已发送，日历待更新"),
+        ("ready_to_send", "not_started", '{}', "已审核，待发送会议对齐消息"),
+    ],
+)
+def test_console_meeting_detail_uses_meeting_run_id(
+    tmp_path: Path, job_status, calendar_status, receipt, delivery_progress
+):
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     job_id = store.upsert_meeting_alignment_job(
         meeting_id="meeting-console-1",
@@ -1198,12 +1208,14 @@ def test_console_meeting_detail_uses_meeting_run_id(tmp_path: Path):
     )
     store.update_meeting_alignment_job(
         job_id,
-        status="sent",
+        status=job_status,
+        calendar_summary_status=calendar_status,
+        send_result_json=receipt,
         target_kind="group",
         target_id="cid-meeting-console",
         final_message="会后对齐：请确认上线范围。",
     )
-    run_id = store.create_professional_run(job_id, session_id="internal-session-must-not-leak", status="sent", error="")
+    run_id = store.create_professional_run(job_id, session_id="internal-session-must-not-leak", status=job_status, error="")
 
     with _client(tmp_path) as client:
         response = client.get(f"/api/console/meeting-attempts/{run_id}")
@@ -1212,6 +1224,7 @@ def test_console_meeting_detail_uses_meeting_run_id(tmp_path: Path):
     item = response.json()["item"]
     assert item["id"] == run_id
     assert item["title"] == "项目评审会"
+    assert {"label": "当前任务投递进度", "value": delivery_progress} in item["metadata"]
     assert item["decision"] == {}
     assert item["native_available"] is False
     assert item["tool_events_available"] is False

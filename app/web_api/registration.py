@@ -1097,6 +1097,10 @@ def register_console_routes(
             {"label": "ended at", "value": job.ended_at if job is not None else ""},
             {"label": "participants", "value": participant_preview},
         ]
+        if job is not None:
+            from app.history_actions import meeting_delivery_summary
+
+            fields.append({"label": "当前任务投递进度", "value": meeting_delivery_summary(job)})
         principal_notification = None
         notification_reason = str(decision.get("principal_notification_reason") or "").strip()
         if notification_reason and (

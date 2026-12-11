@@ -58,7 +58,6 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-ceo-lean-meeting-progress | app/history_actions.py meeting-only projection, app/web_api/registration.py meeting details only, tests/test_history_actions.py meeting cases, tests/test_console_web_api.py meeting details, scoped runtime docs | Show sent message evidence and remaining calendar work independently. | 2026-12-11 |
 
 
 
