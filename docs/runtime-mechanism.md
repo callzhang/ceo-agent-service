@@ -2038,6 +2038,8 @@ updater 不会因为 fast-forward 而获得新 callback。后续更新后的独�
 
 ## Email current plan deduplication
 
+邮件动作的详情、进度统计、失败筛选、控制台队列和 Attention 共用重试资格判断。系统仍会重试时，控制台将该项计入可重试，不计入需人工查看的最终失败。
+
 邮件 Agent 任务首次读取来源失败时，确认为暂时性提供方故障才安排延迟重试。延迟期间保留该次领取的尝试次数。预算耗尽后保留 `email_provider_transient` 和原异常类型。
 
 邮件动作在常规尝试次数用尽后，执行领取、列表筛选、详情和进度计数复用同一判断。提供方读取返回 `ImapMessageUnavailable` 时，移动和移入垃圾箱都保留延迟重试资格。执行队列仍检查到期时间。

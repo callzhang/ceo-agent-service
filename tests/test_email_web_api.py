@@ -291,6 +291,16 @@ def test_processing_progress_counts_a_failed_action_the_way_the_list_filter_does
     assert state["retriable"] is will_retry
     assert progress["provider_actions"]["failed_retriable"] == retriable["meta"]["total"] == int(will_retry)
     assert progress["provider_actions"]["failed_not_retriable"] == not_retriable["meta"]["total"] == int(not will_retry)
+    from app.audit_web import _email_action_queue_snapshot, _queue_attention_rows
+    from app.store import AutoReplyStore
+
+    with store._connect() as db:
+        queue = _email_action_queue_snapshot(db)
+    assert queue["retryable"] == int(will_retry)
+    assert queue["failed"] == int(not will_retry)
+    attention = _queue_attention_rows(AutoReplyStore(store.path))
+    assert sum(row["category"] == "Email action" for row in attention) == int(not will_retry)
+
     retry = store.claim_next_direct_action(claimed_at="2026-09-22T07:00:00+00:00")
     assert (retry is not None) is will_retry
 

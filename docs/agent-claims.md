@@ -58,7 +58,6 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-ceo-lean-email-attention | app/audit_web.py direct email queue and Attention SQL, app/email_store.py public retry predicate, tests/test_email_web_api.py, scoped architecture/runtime docs | Use the same current-plan retry decision in mail detail, counts, and Attention. | 2026-12-11 |
 
 
 

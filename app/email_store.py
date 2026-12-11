@@ -786,7 +786,7 @@ def _retry_after_exhaustion_sql(alias: str) -> str:
     )
 
 
-def _failed_action_retriable_sql(alias: str) -> str:
+def direct_action_retriable_sql(alias: str) -> str:
     """The boolean SQL twin of `_direct_action_retry_outlook`'s verdict.
 
     Both read the same four columns of a failed `email_actions` row and must
@@ -7856,7 +7856,7 @@ class EmailStore:
             elif wanted in ("failed_retriable", "failed_not_retriable"):
                 # Same failed rows the plain "failed" filter lists, split by
                 # whether the worker will try this action again.
-                retriable_sql = _failed_action_retriable_sql("filter_action")
+                retriable_sql = direct_action_retriable_sql("filter_action")
                 if wanted == "failed_not_retriable":
                     retriable_sql = f"not {retriable_sql}"
                 clauses.append(
@@ -9555,7 +9555,7 @@ class EmailStore:
                     "and failed_action.action_plan_id="
                     "classifications.current_action_plan_id "
                     "and failed_action.status='failed' and "
-                    + _failed_action_retriable_sql("failed_action")
+                    + direct_action_retriable_sql("failed_action")
                     + ")"
                 ).fetchone()[0]
             )

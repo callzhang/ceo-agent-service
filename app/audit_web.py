@@ -143,7 +143,7 @@ from app.feedback_events import (
     sync_feedback_events_for_sent_replies as sync_feedback_events_for_sent_replies_impl,
 )
 from app.feedback_processing import project_feedback_status
-from app.email_store import DIRECT_ACTION_MAX_ATTEMPTS, EmailStore
+from app.email_store import EmailStore, direct_action_retriable_sql
 from app.email_canonical_storage import email_classification_projection
 from app.current_publication_sources import current_email_actions_available
 from app.repository_updater import ExistingSchemaUpgradeStateStore
@@ -2769,15 +2769,13 @@ def _email_action_queue_snapshot(db: sqlite3.Connection) -> dict[str, object]:
     rows = db.execute(
         f"""
         with current as materialized (
-            select lower(coalesce(a.status, '')) as status, a.attempt_count,
-                   a.next_attempt_at, a.updated_at, a.error, a.action_id
+            select lower(coalesce(a.status, '')) as status, a.updated_at, a.error, a.action_id,
+                   case when a.status='failed' and {direct_action_retriable_sql("a")}
+                        then 1 else 0 end as retryable
             {current_plan}
         ), counts as (
             select status, count(*) as count,
-                   sum(case when status='failed' and attempt_count < ?
-                        and trim(next_attempt_at) != ''
-                        and datetime(next_attempt_at) is not null
-                       then 1 else 0 end) as retryable
+                   sum(retryable) as retryable
             from current group by status
         ), latest as (
             select updated_at, error from current
@@ -2786,7 +2784,6 @@ def _email_action_queue_snapshot(db: sqlite3.Connection) -> dict[str, object]:
         select counts.status, counts.count, counts.retryable, latest.updated_at, latest.error
         from counts cross join latest order by counts.status
         """,
-        (DIRECT_ACTION_MAX_ATTEMPTS,),
     ).fetchall()
     counts = {str(row["status"] or "-"): int(row["count"] or 0) for row in rows}
     retryable = sum(int(row["retryable"] or 0) for row in rows)
@@ -3651,14 +3648,10 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                       select failed.action_id from ({DIRECT_EMAIL_ACTION_SQL}) as failed
                       where lower(failed.status)='failed'
                   )
-                  and not (
-                        a.attempt_count < ?
-                        and trim(a.next_attempt_at) != ''
-                        and datetime(a.next_attempt_at) is not null
-                  )
+                  and not {direct_action_retriable_sql("a")}
                 order by a.updated_at desc, a.action_id desc
             """
-            email_action_params: tuple[object, ...] = (DIRECT_ACTION_MAX_ATTEMPTS,)
+            email_action_params: tuple[object, ...] = ()
             if limit is not None:
                 email_action_sql += " limit ?"
                 email_action_params += (limit,)
