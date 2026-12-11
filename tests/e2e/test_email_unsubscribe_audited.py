@@ -382,6 +382,11 @@ def _install_external_io_fences(
     return forbidden_calls, allowed_socket_calls, blocked_socket_calls
 
 
+@pytest.mark.browser
+@pytest.mark.skipif(
+    os.environ.get("WORKBENCH_BROWSER_TESTS") != "1",
+    reason="needs a real Chromium; set WORKBENCH_BROWSER_TESTS=1 to run it",
+)
 def test_direct_email_worker_unsubscribes_two_page_flow_and_preserves_evidence(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
