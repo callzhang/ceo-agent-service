@@ -10,6 +10,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.dws_client import DwsError
 from app.email_store import EmailActionPlanConflict, EmailStore
+from app.native_reply_recovery import (
+    NativeReplyRecoveryBinding, preview_native_reply_preflight, reconcile_native_reply_preflight,
+)
 from app.oa_reconciliation import OAReturnBinding, preview_oa_return_binding, reconcile_oa_return_attempt
 from app.store import AutoReplyStore, ReplyAttempt
 from app.web_api.common import snapshot_at
@@ -51,13 +54,26 @@ class WechatDeliveryRecoveryInput(BaseModel):
         return WechatDeliveryRecoveryBinding(self.delivery_id, self.version)
 
 
+class NativeReplyRecoveryInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    operation: Literal["check_dingtalk_reply"]
+    execution_generation: str = Field(min_length=1)
+    action_attempt_id: int = Field(gt=0)
+
+    def action_binding(self) -> NativeReplyRecoveryBinding:
+        return NativeReplyRecoveryBinding(self.execution_generation, self.action_attempt_id)
+
+
+ReplyAttemptBinding = OAReturnBinding | WechatDeliveryRecoveryBinding | NativeReplyRecoveryBinding
+
 ReplyAttemptRecoveryInput = Annotated[
-    OAReturnRecoveryInput | WechatDeliveryRecoveryInput, Body(discriminator="operation")
+    OAReturnRecoveryInput | WechatDeliveryRecoveryInput | NativeReplyRecoveryInput,
+    Body(discriminator="operation"),
 ]
 
 
 def _reply_attempt_recovery_state(
-    store: AutoReplyStore, attempt: ReplyAttempt, binding: OAReturnBinding | WechatDeliveryRecoveryBinding | None,
+    store: AutoReplyStore, attempt: ReplyAttempt, binding: ReplyAttemptBinding | None,
 ) -> dict[str, Any]:
     run = store.get_agent_run(attempt.agent_run_id, load_events=False) if attempt.agent_run_id else None
     task = store.get_reply_task(run.reply_task_id) if run and run.reply_task_id else None
@@ -69,6 +85,13 @@ def _reply_attempt_recovery_state(
             "label": "核对原微信投递",
             "effect": "读取原会话，按已审核的投递和实际读回记录补记处理结果。",
             "delivery_id": binding.delivery_id,
+        })
+    elif isinstance(binding, NativeReplyRecoveryBinding):
+        operations.append({
+            "operation": "check_dingtalk_reply",
+            "label": "核对原钉钉回复",
+            "effect": "读取原会话，核对原回复是否发出并补记可证实的结果。",
+            "action_attempt_id": binding.action_attempt_id,
         })
     elif binding is not None:
         action = asdict(binding)
@@ -83,19 +106,22 @@ def _reply_attempt_recovery_state(
         "object_type": "reply_attempt",
         "object_id": attempt.id,
         "status": current_task.status if current_task else attempt.send_status,
-        "execution_generation": current_task.execution_generation if current_task else "",
+        "execution_generation": (
+            binding.execution_generation if isinstance(binding, (OAReturnBinding, NativeReplyRecoveryBinding))
+            else current_task.execution_generation if current_task else ""
+        ),
         "reason": "" if operations else (
-            "当前没有可核对的微信投递。" if attempt.channel == "wechat" else "当前没有可核对的审批退回。"
+            "当前没有可核对的微信投递。" if attempt.channel == "wechat" else "当前没有可核对的原操作。"
         ),
         "operations": operations,
         **({"version": binding.version} if isinstance(binding, WechatDeliveryRecoveryBinding) else {}),
     }
 
 
-def _reply_attempt_binding(store: AutoReplyStore, attempt: ReplyAttempt):
+def _reply_attempt_binding(store: AutoReplyStore, attempt: ReplyAttempt) -> ReplyAttemptBinding | None:
     if attempt.channel == "wechat":
         return preview_wechat_delivery_recovery(store, attempt.id)
-    return preview_oa_return_binding(store, attempt.id)
+    return preview_oa_return_binding(store, attempt.id) or preview_native_reply_preflight(store, attempt)
 
 
 def register_reply_attempt_recovery_routes(app: FastAPI, store_factory: Any, *, dws_factory: Any) -> None:
@@ -137,6 +163,24 @@ def register_reply_attempt_recovery_routes(app: FastAPI, store_factory: Any, *, 
                 "ok": True,
                 "message": "已核对原微信投递并补记结果。",
                 "item": {"operation": request.operation, "delivery_id": binding.delivery_id, "current": current},
+                "meta": {"snapshot_at": snapshot_at()},
+            }
+        if isinstance(binding, NativeReplyRecoveryBinding):
+            try:
+                result = reconcile_native_reply_preflight(
+                    store, attempt, action_attempt_id=binding.action_attempt_id,
+                    execution_generation=binding.execution_generation,
+                )
+            except (ValueError, DwsError):
+                result = {}
+            with store.read_snapshot():
+                current = _reply_attempt_recovery_state(store, attempt, _reply_attempt_binding(store, attempt))
+            if result.get("outcome") != "reconciled":
+                return recovery_error("retry_unresolved", "原钉钉回复仍待核实。", current=current)
+            return {
+                "ok": True,
+                "message": "已确认原钉钉回复未发出并补记结果。",
+                "item": {"operation": request.operation, "action_attempt_id": binding.action_attempt_id, "current": current},
                 "meta": {"snapshot_at": snapshot_at()},
             }
         if dws_factory is None:
