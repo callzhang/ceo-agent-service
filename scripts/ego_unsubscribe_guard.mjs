@@ -108,7 +108,14 @@ export async function installEgoUnsubscribeGuard(page, entry) {
             }
             const sameOrigin = target === origin;
             if (resourceType === "Document" && !sameOrigin) blockedNavigation = true;
-            await releaseRequest(page, params, origin);
+            try {
+              await releaseRequest(page, params, origin);
+            } catch (error) {
+              // Chromium can cancel a background request before we process its pause.
+              // An expired interception has no request to release and yields no receipt.
+              if (resourceType !== "Document" && error?.message === "Invalid InterceptionId.") continue;
+              throw error;
+            }
             if (sameOrigin && responseStatusCode === 204 && receipts.length < 32) {
               receipts.push({ url: request.url, method: request.method, status: responseStatusCode });
             }

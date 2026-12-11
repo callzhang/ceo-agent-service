@@ -202,3 +202,52 @@ test("the boundary follows the top-level page to another site, and only that pag
     await following.close();
   }
 });
+
+test("keeps the page open after a cancelled background interception without recording a receipt", async () => {
+  const page = fakePage();
+  const cdp = page.cdp;
+  page.cdp = async (method, params) => {
+    const result = await cdp(method, params);
+    if (method === "Fetch.continueRequest" && params?.requestId === "cancelled") {
+      throw new Error("Invalid InterceptionId.");
+    }
+    return result;
+  };
+  const guard = await installEgoUnsubscribeGuard(page, entry);
+  try {
+    const response = { request: { url: entry, method: "POST" }, responseStatusCode: 204 };
+    page.queue.push(
+      paused("cancelled", entry, "XHR", response),
+      paused("received", entry, "Fetch", response),
+    );
+    await waitForCall(page, ([method, params]) =>
+      method === "Fetch.continueRequest" && params?.requestId === "received");
+    assert.deepEqual(guard.readSignals().receipts, [{ url: entry, method: "POST", status: 204 }]);
+    assert.ok(!page.calls.some(([method]) => method === "close"));
+  } finally {
+    await guard.close();
+  }
+});
+
+test("still closes the page when interception of a document or a live background request fails", async () => {
+  for (const [resourceType, message] of [
+    ["Document", "Invalid InterceptionId."],
+    ["XHR", "Browser transport closed"],
+  ]) {
+    const page = fakePage();
+    const cdp = page.cdp;
+    page.cdp = async (method, params) => {
+      const result = await cdp(method, params);
+      if (method === "Fetch.continueRequest") throw new Error(message);
+      return result;
+    };
+    const guard = await installEgoUnsubscribeGuard(page, entry);
+    try {
+      page.queue.push(paused("failed", entry, resourceType));
+      await waitForCall(page, ([method]) => method === "close");
+      assert.throws(() => guard.readSignals(), /guard stopped/);
+    } finally {
+      await guard.close();
+    }
+  }
+});
