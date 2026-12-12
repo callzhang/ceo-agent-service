@@ -162,6 +162,7 @@ class AttentionRow(StrictStatusModel):
 
 
 class HumanDecisionRow(AttentionRow):
+    reminder_id: str = ""
     detail_label: str
     detail: str
 

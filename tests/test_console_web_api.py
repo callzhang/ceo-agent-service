@@ -1500,6 +1500,7 @@ def test_console_status_accepts_human_decision_evidence(monkeypatch, tmp_path: P
         lambda _store, *, represented_oa: [{
             "category": "本次事项选择",
             "id": "42",
+            "reminder_id": "reminder-42",
             "status": "needs_human",
             "context": "Approval",
             "summary": "A rule choice is required",
@@ -1517,6 +1518,7 @@ def test_console_status_accepts_human_decision_evidence(monkeypatch, tmp_path: P
         attention = client.get("/api/console/attention")
 
     assert response.status_code == 200
+    assert response.json()["item"]["human_decision_rows"][0]["reminder_id"] == "reminder-42"
     assert response.json()["item"]["human_decision_rows"][0]["detail"] == (
         "The current policy does not cover this case."
     )
