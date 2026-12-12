@@ -347,6 +347,19 @@ export interface StatusEmailHealth {
   accounts: StatusEmailHealthEntry[];
   checks: StatusEmailHealthEntry[];
 }
+interface StatusAttentionRow {
+  category: string;
+  id: string;
+  status: string;
+  context: string;
+  summary: string;
+  updated_at: string;
+  error: string;
+  error_code?: string | null;
+  root_cause?: string | null;
+  detail_url?: string | null;
+  affected_tasks?: Array<{ id: number; title: string; detail_url: string }>;
+}
 export interface WorkerStatus {
   service: StatusService;
   system_health: StatusSystemHealth;
@@ -356,8 +369,8 @@ export interface WorkerStatus {
   wechat: { reader: { enabled: boolean; status: string; error: string }; sender: { enabled: boolean; status: string; error: string }; preflight: { status: string; error: string }; account: { ready: boolean; account_id: string } };
   queues: Array<{ name: string; table: string; counts: Record<string, number>; pending: number; processing: number; failed: number; retryable: number; latest_updated_at: string; latest_error: string }>;
   dispatcher_queues: StatusDispatcherQueue[];
-  attention_rows: Array<{ category: string; id: string; status: string; context: string; summary: string; updated_at: string; error: string; error_code?: string | null; root_cause?: string | null; detail_url?: string | null }>;
-  human_decision_rows?: Array<{ category: string; id: string; status: string; context: string; summary: string; updated_at: string; error: string; error_code?: string | null; root_cause?: string | null; detail_url?: string | null; detail_label: string; detail: string }>;
+  attention_rows: StatusAttentionRow[];
+  human_decision_rows?: Array<StatusAttentionRow & { detail_label: string; detail: string }>;
   database: { path: string };
   summary: { queue_count: number; pending: number; processing: number; failed: number; retryable: number; attention: number };
 }
@@ -1294,9 +1307,14 @@ function dispatcherQueueStatus(value: unknown): value is StatusDispatcherQueue {
 
 function attentionRow(value: unknown, detailFields: string[]): boolean {
   const fields = ["category", "id", "status", "context", "summary", "updated_at", "error", ...detailFields];
-  const row = exactRecord(value, fields, ["error_code", "root_cause", "detail_url"]);
+  const diagnostics = ["error_code", "root_cause", "detail_url"];
+  const row = exactRecord(value, fields, [...diagnostics, "affected_tasks"]);
   return row !== null && strings(row, fields)
-    && ["error_code", "root_cause", "detail_url"].every((key) => !(key in row) || row[key] === null || typeof row[key] === "string");
+    && diagnostics.every((key) => !(key in row) || row[key] === null || typeof row[key] === "string")
+    && (!("affected_tasks" in row) || (Array.isArray(row.affected_tasks) && row.affected_tasks.every((value) => {
+      const task = exactRecord(value, ["id", "title", "detail_url"]);
+      return task !== null && Number.isInteger(task.id) && strings(task, ["title", "detail_url"]);
+    })));
 }
 
 function workerStatus(value: unknown): value is WorkerStatus {

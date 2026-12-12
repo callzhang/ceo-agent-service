@@ -58,7 +58,6 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-status-affected-task-contract-20261211 | `frontend/src/api/console.ts` Status Attention row types and validation, `frontend/src/api/console.test.ts` Status cases, matching line in `docs/runtime-mechanism.md`; this row | Production serves affected_tasks on Status Attention and Human Decision records; the browser rejects the payload. Align the frontend boundary with the backend contract and cover both record types. | 2026-12-11, codex/status-affected-task-contract. |
 
 
 
