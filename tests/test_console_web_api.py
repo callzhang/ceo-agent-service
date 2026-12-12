@@ -1497,7 +1497,7 @@ def test_console_status_accepts_human_decision_evidence(monkeypatch, tmp_path: P
     monkeypatch.setattr(
         audit_web_module,
         "_human_decision_attention_rows",
-        lambda _store: [{
+        lambda _store, *, represented_oa: [{
             "category": "本次事项选择",
             "id": "42",
             "status": "needs_human",

@@ -58,7 +58,6 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-attention-release-ci-20261211 | `ci/consumer-system-contract-release.json` ceo-message-triage digest, `tests/test_console_web_api.py` Status decision fixture, gate case entry and this row | Correct two release-triggered Quality CI failures for the OA Attention rollout. | codex/attention-release-ci |
 
 
 
