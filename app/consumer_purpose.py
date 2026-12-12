@@ -6,7 +6,7 @@ from hashlib import sha256
 import json
 from typing import ClassVar, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationInfo, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, RootModel, ValidationInfo, field_validator, model_validator
 
 
 class _Strict(BaseModel):
@@ -63,6 +63,30 @@ class MessageTarget(_Strict):
     message_id: str = Field(min_length=1)
 
 
+class OAApprovalHandoff(_Strict):
+    oa_process_instance_id: str = Field(
+        min_length=1,
+        description=(
+            "Use only when the principal must act on the original OA approval itself. "
+            "Provide the exact DingTalk process ID and its oa: or dingtalk-oa: evidence reference. "
+            "Omit for advice, follow-up or other actions merely related to an approval."
+        ),
+    )
+
+
+class PrincipalHandoff(RootModel[Empty | OAApprovalHandoff]):
+    pass
+
+
+def oa_handoff_evidence_ids(references: list[str]) -> set[str]:
+    return {
+        process_id
+        for prefix, _, process_id in (reference.partition(":") for reference in references)
+        if prefix in {"oa", "dingtalk-oa"}
+        and process_id and process_id == process_id.strip() and ":" not in process_id
+    }
+
+
 class Emoji(_Strict):
     emoji: str = Field(min_length=1)
 
@@ -96,7 +120,9 @@ def action_contracts(purpose: str):
         return {**common,
             'reply': (MessageTarget, Content, 'dingtalk-chat', 'reply_to_message'),
             'react': (MessageTarget, Emoji, 'dingtalk-chat', 'add_message_emoji'),
-            **dict.fromkeys(OPERATOR_HANDOFF_ACTIONS, (MessageTarget, Empty, '', '')),
+            AUTHENTICATION_HANDOFF: (MessageTarget, Empty, '', ''),
+            EMAIL_APPROVAL_HANDOFF: (MessageTarget, Empty, '', ''),
+            PRINCIPAL_HANDOFF: (MessageTarget, PrincipalHandoff, '', ''),
             'request_access': (MessageTarget, Content, 'dingtalk-chat', 'reply_to_message'),
             'request_oa_review': (OAProcess, ReviewReason, 'dingtalk-oa', 'request_review'),
         }
@@ -167,6 +193,10 @@ class ConsumerPurposeOutput(_Strict):
             raise ValueError('retry requires verified request evidence')
         if self.action in OPERATOR_HANDOFF_ACTIONS and not self.evidence_refs:
             raise ValueError('operator handoff requires the original message as evidence')
+        if self.action == PRINCIPAL_HANDOFF:
+            process_id = self.payload.get('oa_process_instance_id')
+            if process_id is not None and oa_handoff_evidence_ids(self.evidence_refs) != {process_id}:
+                raise ValueError('OA handoff requires one exact OA evidence reference')
         return self
 
     def to_proposal(self):

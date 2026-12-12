@@ -212,6 +212,24 @@ def test_installed_native_schema_accepts_principal_handoff_without_outbound_effe
     )
 
 
+def test_installed_native_schema_binds_exact_oa_principal_handoff_without_outbound_effect():
+    native = _consumer(
+        "handoff_principal",
+        target={"conversation_id": "group", "message_id": "original"},
+    )
+    native["decision"]["payload"] = {"oa_process_instance_id": "oa-1"}
+    native["evidence_refs"] = ["message:original", "dingtalk-oa:oa-1"]
+    schema = json.loads(native_output_schema_path().read_text())
+    assert Draft202012Validator(schema).is_valid(native)
+    result = parse_native_result(_event(native), "consumer", parser=_parse_consumer_result)
+    assert result.outcome.value == "no_action"
+    assert result.proposal is None
+    assert result.purpose_output["payload"] == {"oa_process_instance_id": "oa-1"}
+    native["evidence_refs"][1] = "dingtalk-oa:wrong"
+    with pytest.raises(ResultParseError):
+        parse_native_result(_event(native), "consumer", parser=_parse_consumer_result)
+
+
 @pytest.mark.parametrize("purpose", ["general", "oa"])
 def test_native_non_human_schema_rejects_decision_basis(purpose):
     from tests.test_agent_contracts import _decision_basis

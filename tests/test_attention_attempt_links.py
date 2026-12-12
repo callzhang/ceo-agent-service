@@ -476,3 +476,135 @@ def test_email_approval_handoffs_count_each_exact_original_message_once(tmp_path
 
     rows = _human_decision_attention_rows(store)
     assert [row["id"] for row in rows] == expected_ids[::-1]
+
+
+def _approved_principal_handoff(tmp_path, message_id, process_id, *, typed_binding=False, original_message=None):
+    from app.agent_orchestrator import AgentOrchestrator
+    from app.agent_wire_contracts import consumer_wire_model
+    from app.consumer_agent import _prepare_reviewable_candidate
+    from app.system_executor import SystemExecutor
+    from test_agent_orchestrator import ScriptedAudit, ScriptedConsumer, task_and_context
+
+    store, task, context = task_and_context(tmp_path, message_id=message_id)
+    wire = {
+        "action": "handoff_principal",
+        "reason": "The principal needs to handle the original OA approval.",
+        "summary": "OA approval awaiting decision.",
+        "target": {"conversation_id": task.conversation_id, "message_id": task.trigger_message_id},
+        "payload": {"oa_process_instance_id": process_id} if typed_binding else {},
+        "evidence_refs": [f"message:{task.trigger_message_id}", f"dingtalk-oa:{process_id}"]
+        + ([f"message:{original_message}"] if original_message else []),
+        "risk": "high", "confidence": 1.0, "rule_coverage": 1.0, "information_completeness": 1.0,
+    }
+    result = consumer_wire_model("general").model_validate(wire).to_result()
+    result = _prepare_reviewable_candidate(
+        result, store=store, task=task, context=context, proposal_revision=0, source_client=None,
+    )
+    audit = ScriptedAudit(store, "approve")
+    workflow = AgentOrchestrator(
+        store=store, consumer=ScriptedConsumer(store, result), audit=audit,
+        system_executor=SystemExecutor(store, {}),
+    )
+    assert workflow.process(task, context, refresh_context=lambda: context).status == "no_action"
+    attempt_id = store.finalize_orchestrated_reply_task(
+        task_id=task.id, expected_execution_generation=task.execution_generation,
+        run_id=audit.calls[0][0], task_status="done", task_error="", available_at="",
+        conversation_id=task.conversation_id, conversation_title=task.conversation_title,
+        trigger_message_id=task.trigger_message_id, trigger_sender=task.trigger_sender,
+        trigger_text=context.trigger_text, audit_tool_events_json="[]", audit_summary="Reviewed",
+        send_status="skipped", send_error="", channel="dingtalk",
+    )
+    return store, task, attempt_id
+
+
+def test_attention_counts_one_reminder_for_a_bound_oa_process(tmp_path):
+    from app.audit_web import _human_decision_attention_rows
+
+    store, _, first = _approved_principal_handoff(tmp_path, "first-reminder", "oa-one")
+    _, _, newest = _approved_principal_handoff(tmp_path, "second-reminder", "oa-one")
+    _, _, unbound = _approved_principal_handoff(tmp_path, "another-request", "oa-one")
+    for attempt in (first, newest):
+        store.update_reply_attempt(attempt, oa_process_instance_id="oa-one")
+
+    rows = _human_decision_attention_rows(store)
+    assert {row["detail_url"] for row in rows} == {f"/attempts/{newest}", f"/attempts/{unbound}"}
+    assert store.get_reply_attempt(first).action == "handoff_principal"
+
+
+def test_exact_terminal_oa_readback_only_resolves_bound_current_handoffs(tmp_path):
+    from app.task_scanners import reconcile_bound_oa_handoffs
+
+    class OA:
+        def __init__(self):
+            self.calls = []
+
+        def read_oa_process_instance_openapi(self, process_id):
+            self.calls.append(process_id)
+            if process_id == "inaccessible":
+                raise TimeoutError("DingTalk timeout")
+            status = "RUNNING" if process_id == "running" else "COMPLETED"
+            identity = "wrong-process" if process_id == "mismatched" else process_id
+            return {"errcode": 0, "process_instance": {"process_instance_id": identity, "status": status}}
+
+    store, _, old = _approved_principal_handoff(tmp_path, "finished-old", "finished")
+    _, _, new = _approved_principal_handoff(tmp_path, "finished-new", "finished", typed_binding=True)
+    _, _, running = _approved_principal_handoff(tmp_path, "running", "running", typed_binding=True)
+    _, _, unavailable = _approved_principal_handoff(
+        tmp_path, "inaccessible", "inaccessible", typed_binding=True,
+    )
+    _, _, mismatch = _approved_principal_handoff(
+        tmp_path, "mismatched", "mismatched", typed_binding=True,
+    )
+    assert store.get_reply_attempt(new).oa_process_instance_id == "finished"
+    with pytest.raises(ValueError, match="引用"):
+        store.bind_legacy_oa_handoff(old, "different-process")
+    assert store.bind_legacy_oa_handoff(old, "finished")
+    dws = OA()
+    resolved, failed = reconcile_bound_oa_handoffs(store, dws)
+    assert set(resolved) == {old, new}
+    assert set(failed) == {"inaccessible", "mismatched"}
+    assert dws.calls.count("finished") == 1
+    for attempt in (old, new):
+        persisted = store.get_reply_attempt(attempt)
+        assert persisted.resolved_at and "COMPLETED" in persisted.resolution
+        assert persisted.action == "handoff_principal" and persisted.send_status == "skipped"
+    for attempt in (running, unavailable, mismatch):
+        assert not store.get_reply_attempt(attempt).resolved_at
+    assert reconcile_bound_oa_handoffs(store, dws)[0] == []
+
+
+def test_attention_prefers_the_current_oa_queue_record_over_its_chat_reminder(tmp_path, monkeypatch):
+    from app import audit_web
+
+    store, _, bound = _approved_principal_handoff(
+        tmp_path, "oa-reminder", "oa-one", typed_binding=True,
+    )
+    _, _, unrelated = _approved_principal_handoff(
+        tmp_path, "other-reminder", "oa-other", typed_binding=True,
+    )
+    approval, _ = reply(store, "approval", business_key="oa:oa-one:node-1")
+    queue = [{"category": "OA approval", "id": str(approval.id)}]
+    monkeypatch.setattr(audit_web, "_queue_attention_rows", lambda _: queue)
+    actual_queue, handoffs = audit_web._attention_sections(store)
+    assert actual_queue == queue
+    assert [row["detail_url"] for row in handoffs] == [f"/attempts/{unrelated}"]
+    assert not store.get_reply_attempt(bound).resolved_at
+
+
+def test_reviewed_chat_reminder_supersession_preserves_history_and_requires_shared_source(tmp_path):
+    from app.audit_web import _human_decision_attention_rows
+
+    store, _, old = _approved_principal_handoff(tmp_path, "old-context", "ao-ignored")
+    _, _, successor = _approved_principal_handoff(
+        tmp_path, "new-context", "ao-ignored", original_message="old-context",
+    )
+    _, _, unrelated = _approved_principal_handoff(tmp_path, "other-context", "ao-ignored")
+    with pytest.raises(ValueError, match="原消息"):
+        store.supersede_current_operator_handoff(old, unrelated)
+    assert store.supersede_current_operator_handoff(old, successor)
+    assert not store.supersede_current_operator_handoff(old, successor)
+    routes = {row["detail_url"] for row in _human_decision_attention_rows(store)}
+    assert routes == {f"/attempts/{successor}", f"/attempts/{unrelated}"}
+    record = store.get_reply_attempt(old)
+    assert record.action == "handoff_principal" and record.send_status == "skipped"
+    assert record.resolved_at and str(successor) in record.resolution

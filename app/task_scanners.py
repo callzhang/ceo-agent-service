@@ -1020,6 +1020,10 @@ def scan_pending_oa_approvals(
             continue
         pending_business_object_keys.add(key)
 
+    reconciled_handoff_ids, handoff_read_failures = reconcile_bound_oa_handoffs(
+        store, dws, detail_cache=detail_cache,
+    )
+    reconciliation_read_failures.extend(handoff_read_failures)
     reconciled_reply_task_ids = reconcile_failed_oa_reply_tasks(store, dws)
     reconciled_unbound_attempt_ids = reconcile_unbound_failed_oa_attempts(
         store, dws, current_user_id=current_user_id
@@ -1090,6 +1094,7 @@ def scan_pending_oa_approvals(
                 "reconciled_completed_attempt_ids": (
                     reconciled_completed_attempt_ids
                 ),
+                "reconciled_oa_handoff_attempt_ids": reconciled_handoff_ids,
                 "reconciled_reply_task_ids": reconciled_reply_task_ids,
                 "reconciled_unbound_oa_attempt_ids": reconciled_unbound_attempt_ids,
                 "reconciled_legacy_oa_attempt_ids": sorted(
@@ -1104,6 +1109,53 @@ def scan_pending_oa_approvals(
         last_error="",
     )
     return queued
+
+
+def oa_handoff_process_detail(payload: Any, process_id: str) -> dict[str, Any]:
+    """Accept one successful process-instance response for the exact request."""
+    value = payload
+    while isinstance(value, dict):
+        if value.get("success") is False or value.get("errcode") not in (None, 0, "0"):
+            break
+        observed_ids = {
+            str(value[key]) for key in ("process_instance_id", "processInstanceId")
+            if value.get(key)
+        }
+        if observed_ids and observed_ids != {process_id}:
+            raise ValueError("DingTalk OA returned a different process instance")
+        if any(value.get(key) for key in ("status", "processInstanceStatus", "process_instance_status")):
+            return value
+        value = next((
+            value[key] for key in ("process_instance", "processInstance", "result", "data")
+            if isinstance(value.get(key), dict)
+        ), None)
+    raise ValueError("DingTalk OA detail did not contain an explicit process status")
+
+
+def reconcile_bound_oa_handoffs(
+    store: AutoReplyStore, dws: Any, *, detail_cache: dict[str, Any] | None = None,
+) -> tuple[list[int], list[str]]:
+    from app.consumer_purpose import PRINCIPAL_HANDOFF
+
+    by_process: dict[str, dict[int, int]] = {}
+    for row in store.list_current_operator_handoffs():
+        if row["action"] == PRINCIPAL_HANDOFF and row["oa_process_instance_id"]:
+            by_process.setdefault(row["oa_process_instance_id"], {})[row["id"]] = row["agent_run_id"]
+    cache = detail_cache if detail_cache is not None else {}
+    resolved: list[int] = []
+    unreadable: list[str] = []
+    for process_id, attempts in by_process.items():
+        try:
+            if process_id not in cache:
+                cache[process_id] = dws.read_oa_process_instance_openapi(process_id)
+            detail = oa_handoff_process_detail(cache[process_id], process_id)
+        except Exception:
+            unreadable.append(process_id)
+            continue
+        terminal = _oa_terminal_process_state(detail)
+        if terminal:
+            resolved.extend(store.resolve_terminal_oa_handoffs(process_id, terminal[0], attempts))
+    return resolved, unreadable
 
 
 def reconcile_failed_oa_reply_tasks(store: AutoReplyStore, dws: Any) -> list[int]:

@@ -365,6 +365,8 @@ def build_parser() -> argparse.ArgumentParser:
         "scan-meetings-once",
         "scan-oa-approvals",
         "read-oa-approval-detail",
+        "reconcile-oa-handoffs",
+        "reconcile-duplicate-handoffs",
         "read-dingteam-okr",
         "scheduled-context",
         "service-activity",
@@ -518,6 +520,13 @@ def build_parser() -> argparse.ArgumentParser:
                     + ", ".join(sorted(SUPPORTED_RUNTIME_ROUTES))
                     + ") or added; repeat to select several"
                 ),
+            )
+        if command == "reconcile-duplicate-handoffs":
+            subparser.add_argument("--replace", action="append", required=True, metavar="OLD=NEW")
+        if command == "reconcile-oa-handoffs":
+            subparser.add_argument(
+                "--bind", action="append", default=[], metavar="ATTEMPT=OA_PROCESS",
+                help="Bind an explicitly reviewed legacy reminder to its exact cited OA process.",
             )
         if command == "read-oa-approval-detail":
             subparser.add_argument("--instance-id", required=True)
@@ -2458,6 +2467,57 @@ def scan_oa_approvals_command(
         raise RuntimeError(f"scan-oa-approvals incomplete: {scan_error}")
     print(f"scan-oa-approvals queued={queued}", flush=True)
     return queued
+
+
+def reconcile_duplicate_handoffs_command(settings: WorkerSettings, replacements: list[str]) -> int:
+    store = AutoReplyStore(settings.db_path)
+    pairs: list[tuple[int, int]] = []
+    for replacement in replacements:
+        old, _, new = replacement.partition("=")
+        if not old.isdecimal() or not new.isdecimal() or int(old) >= int(new):
+            raise ValueError("--replace must be OLD=NEW and identify a newer Attempt")
+        pairs.append((int(old), int(new)))
+    resolved, not_current = [], []
+    for old, new in pairs:
+        if store.supersede_current_operator_handoff(old, new):
+            resolved.append(old)
+        else:
+            not_current.append(old)
+    print(json.dumps({"resolved": resolved, "not_current": not_current}), flush=True)
+    return 0
+
+
+def reconcile_oa_handoffs_command(settings: WorkerSettings, bindings: list[str]) -> int:
+    from app.task_scanners import oa_handoff_process_detail, reconcile_bound_oa_handoffs
+
+    store = AutoReplyStore(settings.db_path)
+    dws = DwsClient(
+        ding_robot_code=settings.ding_robot_code,
+        ding_robot_name=settings.ding_robot_name,
+        ding_receiver_user_id=settings.ding_receiver_user_id,
+    )
+    pairs: list[tuple[int, str]] = []
+    for binding in bindings:
+        attempt_id, _, process_id = binding.partition("=")
+        if not attempt_id.isdecimal() or not process_id or process_id != process_id.strip():
+            raise ValueError("--bind must be ATTEMPT=OA_PROCESS")
+        pairs.append((int(attempt_id), process_id))
+    detail_cache = {}
+    for process_id in dict.fromkeys(process_id for _, process_id in pairs):
+        payload = dws.read_oa_process_instance_openapi(process_id)
+        oa_handoff_process_detail(payload, process_id)
+        detail_cache[process_id] = payload
+    bound, not_current = [], []
+    for attempt_id, process_id in pairs:
+        if store.bind_legacy_oa_handoff(attempt_id, process_id):
+            bound.append(attempt_id)
+        else:
+            not_current.append(attempt_id)
+    resolved, unreadable = reconcile_bound_oa_handoffs(store, dws, detail_cache=detail_cache)
+    print(json.dumps({
+        "bound": bound, "not_current": not_current, "resolved": resolved, "unreadable": unreadable,
+    }, ensure_ascii=False), flush=True)
+    return 1 if unreadable else 0
 
 
 def read_oa_approval_detail_command(
@@ -4915,6 +4975,10 @@ def main() -> None:
         scan_meetings_once_command(settings)
     elif args.command == "scan-oa-approvals":
         scan_oa_approvals_command(settings, max_new_items=settings.max_batches)
+    elif args.command == "reconcile-duplicate-handoffs":
+        return reconcile_duplicate_handoffs_command(settings, args.replace)
+    elif args.command == "reconcile-oa-handoffs":
+        return reconcile_oa_handoffs_command(settings, args.bind)
     elif args.command == "read-oa-approval-detail":
         read_oa_approval_detail_command(settings, process_instance_id=args.instance_id)
     elif args.command == "read-dingteam-okr":

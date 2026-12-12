@@ -12521,6 +12521,113 @@ class AutoReplyStore(
                     self._compact_settled_reply_task_input(db, task_id)
             return len(compact_ids)
 
+    @staticmethod
+    def _current_operator_handoffs(db: sqlite3.Connection) -> list[sqlite3.Row]:
+        from app.consumer_purpose import OPERATOR_HANDOFF_ACTIONS
+
+        placeholders = ",".join("?" for _ in OPERATOR_HANDOFF_ACTIONS)
+        return db.execute(
+            f"""
+            with handoffs as materialized (
+                select * from ({REPLY_ATTEMPT_COMMON_SQL})
+                where action in ({placeholders}) and channel='dingtalk' and send_status='skipped'
+                  and reviewed_at is null and trim(coalesce(resolved_at,''))=''
+            )
+            select h.id,t.id as task_id,h.action,h.conversation_id,h.trigger_message_id,
+                   h.conversation_title,h.updated_at,h.audit_summary,h.oa_process_instance_id,
+                   h.agent_run_id,t.execution_generation,
+                   json_extract(candidate.candidate_json, '$.purpose_output.evidence_refs') as evidence_refs
+            from handoffs h join runs r on r.id=h.agent_run_id
+            join tasks t on t.id=r.task_id and t.kind='reply' and t.status='done'
+              and t.execution_generation=r.execution_generation
+            join task_inputs i on i.id=t.current_input_id
+              and i.conversation_id=h.conversation_id and i.trigger_message_id=h.trigger_message_id
+            left join run_adopted_reviews review on review.audit_run_id=r.id and review.decision='approve'
+            left join run_adopted_results candidate on candidate.consumer_run_id=review.consumer_run_id
+              and candidate.candidate_digest=review.candidate_digest and candidate.invalidated_at=''
+            where h.id=(select max(latest.id) from ({REPLY_ATTEMPT_COMMON_SQL}) latest
+                         where latest.channel=h.channel and latest.conversation_id=h.conversation_id
+                           and latest.trigger_message_id=h.trigger_message_id)
+            order by h.updated_at desc,h.id desc
+            """,
+            OPERATOR_HANDOFF_ACTIONS,
+        ).fetchall()
+
+    def list_current_operator_handoffs(self) -> list[sqlite3.Row]:
+        with self._connect() as db:
+            return self._current_operator_handoffs(db)
+
+    def bind_legacy_oa_handoff(self, attempt_id: int, process_instance_id: str) -> bool:
+        from app.consumer_purpose import PRINCIPAL_HANDOFF, oa_handoff_evidence_ids
+
+        with self._immediate_write_transaction() as db:
+            row = next((row for row in self._current_operator_handoffs(db)
+                        if row["id"] == attempt_id and row["action"] == PRINCIPAL_HANDOFF), None)
+            if row is None:
+                return False
+            if oa_handoff_evidence_ids(json.loads(row["evidence_refs"] or "[]")) != {process_instance_id}:
+                raise ValueError("原审核结果没有唯一匹配的 OA 引用")
+            if row["oa_process_instance_id"]:
+                if row["oa_process_instance_id"] != process_instance_id:
+                    raise ValueError("原提醒已绑定另一个 OA 流程")
+                return True
+            update_action(db, "reply_attempts", attempt_id, {
+                "oa_process_instance_id": process_instance_id,
+            })
+            return True
+
+    def supersede_current_operator_handoff(self, attempt_id: int, successor_id: int) -> bool:
+        """Record an explicitly reviewed continuation of the same original request."""
+        from app.consumer_purpose import PRINCIPAL_HANDOFF
+
+        with self._immediate_write_transaction() as db:
+            current = {
+                row["id"]: row for row in self._current_operator_handoffs(db)
+                if row["action"] == PRINCIPAL_HANDOFF
+            }
+            previous, successor = current.get(attempt_id), current.get(successor_id)
+            if previous is None:
+                return False
+            if successor is None or successor_id <= attempt_id:
+                raise ValueError("后续提醒必须是仍待处理的更新记录")
+            if previous["conversation_id"] != successor["conversation_id"]:
+                raise ValueError("两条提醒必须属于同一原消息会话")
+            previous_oa = previous["oa_process_instance_id"]
+            successor_oa = successor["oa_process_instance_id"]
+            if previous_oa or successor_oa:
+                raise ValueError("已绑定 OA 的提醒应通过原流程对账")
+            previous_refs = set(json.loads(previous["evidence_refs"] or "[]"))
+            successor_refs = set(json.loads(successor["evidence_refs"] or "[]"))
+            if not any(ref.startswith("message:") for ref in previous_refs & successor_refs):
+                raise ValueError("两条已审核的提醒没有共同的原消息引用")
+            update_action(db, "reply_attempts", attempt_id, {
+                "resolved_at": db.execute("select current_timestamp").fetchone()[0],
+                "resolution": f"Same request retained in current reminder Attempt #{successor_id}.",
+            })
+            return True
+
+    def resolve_terminal_oa_handoffs(
+        self, process_instance_id: str, observed_status: str, observed_attempts: Mapping[int, int],
+    ) -> list[int]:
+        """Settle only the exact handoff versions observed before the provider read."""
+        from app.consumer_purpose import PRINCIPAL_HANDOFF
+
+        with self._immediate_write_transaction() as db:
+            resolved = []
+            for row in self._current_operator_handoffs(db):
+                if (
+                    row["action"] != PRINCIPAL_HANDOFF
+                    or row["oa_process_instance_id"] != process_instance_id
+                    or observed_attempts.get(row["id"]) != row["agent_run_id"]
+                ):
+                    continue
+                update_action(db, "reply_attempts", row["id"], {
+                    "resolved_at": db.execute("select current_timestamp").fetchone()[0],
+                    "resolution": f"DingTalk OA {process_instance_id} reached terminal state {observed_status}.",
+                })
+                resolved.append(row["id"])
+            return resolved
+
     def resolve_failed_reply_attempt_already_settled(
         self,
         attempt_id: int,
@@ -16275,7 +16382,9 @@ class AutoReplyStore(
 
                 placeholders = ",".join("?" for _ in OPERATOR_HANDOFF_ACTIONS)
                 handoff = db.execute(
-                    f"""select json_extract(candidate.candidate_json,'$.purpose_output.action') as action
+                    f"""select json_extract(candidate.candidate_json,'$.purpose_output.action') as action,
+                                 json_extract(candidate.candidate_json,
+                                    '$.purpose_output.payload.oa_process_instance_id') as oa_handoff_process
                     from run_adopted_reviews review
                     join run_adopted_results candidate on candidate.consumer_run_id=review.consumer_run_id
                       and candidate.candidate_digest=review.candidate_digest and candidate.invalidated_at=''
@@ -16288,6 +16397,8 @@ class AutoReplyStore(
                 ).fetchone()
                 if handoff is not None:
                     action = handoff["action"]
+                    if handoff["oa_handoff_process"]:
+                        persisted_process_id = handoff["oa_handoff_process"]
             projection_values = {
                 "conversation_id": conversation_id,
                 "conversation_title": conversation_title,

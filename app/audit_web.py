@@ -2214,8 +2214,7 @@ def build_worker_status_payload(
     with store.read_snapshot():
         queues = _queue_status_snapshots(store)
         dispatcher_queues = _dispatcher_queue_snapshots(store)
-        attention_rows = _queue_attention_rows(store)
-        human_decision_rows = _human_decision_attention_rows(store)
+        attention_rows, human_decision_rows = _attention_sections(store)
         email_health = _email_worker_health_snapshot(store)
     summary_queues = [
         queue for queue in queues if not queue.get("_summary_projection", False)
@@ -3843,8 +3842,27 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
     return rows if limit is None else rows[:limit]
 
 
+def _attention_sections(store: AutoReplyStore) -> tuple[list[dict[str, object]], list[dict[str, str]]]:
+    queue = _queue_attention_rows(store)
+    approval_task_ids = [int(row["id"]) for row in queue if row["category"] == "OA approval"]
+    represented_oa: set[str] = set()
+    if approval_task_ids:
+        placeholders = ",".join("?" for _ in approval_task_ids)
+        with store._connect() as db:
+            for (business_key,) in db.execute(
+                f"select business_object_key from ({NATIVE_REPLY_TASK_CURRENT_SQL}) "
+                f"where id in ({placeholders})",
+                approval_task_ids,
+            ):
+                kind, _, source = str(business_key or "").partition(":")
+                process_id, _, task_id = source.partition(":")
+                if kind == "oa" and process_id and task_id:
+                    represented_oa.add(process_id)
+    return queue, _human_decision_attention_rows(store, represented_oa=represented_oa)
+
+
 def _human_decision_attention_rows(
-    store: AutoReplyStore, *, limit: int | None = None
+    store: AutoReplyStore, *, limit: int | None = None, represented_oa: set[str] | None = None,
 ) -> list[dict[str, str]]:
     """Show only current, unselected Audit-approved persisted questions."""
     sql = f"""
@@ -3894,7 +3912,7 @@ def _human_decision_attention_rows(
             "error": "", "root_cause": "需要你选择本次事项的处理方案", "detail_label": "判断依据",
             "detail": reason, "detail_url": f"/attempts/{int(row['id'])}",
         })
-    handoffs = _operator_handoff_attention_rows(store)
+    handoffs = _operator_handoff_attention_rows(store, represented_oa=represented_oa)
     if handoffs:
         decisions.extend(handoffs)
         decisions.sort(key=lambda row: (row["updated_at"], int(row["id"])), reverse=True)
@@ -3902,40 +3920,14 @@ def _human_decision_attention_rows(
 
 
 def _operator_handoff_attention_rows(
-    store: AutoReplyStore,
+    store: AutoReplyStore, *, represented_oa: set[str] | None = None,
 ) -> list[dict[str, str]]:
     from app.consumer_purpose import (
-        AUTHENTICATION_HANDOFF, EMAIL_APPROVAL_HANDOFF, OPERATOR_HANDOFF_ACTIONS,
+        AUTHENTICATION_HANDOFF, EMAIL_APPROVAL_HANDOFF,
         PRINCIPAL_HANDOFF,
     )
 
-    # The marker is written atomically with the current, approved result. Scan
-    # the indexed attempt statuses before joining or opening any send receipt.
-    placeholders = ",".join("?" for _ in OPERATOR_HANDOFF_ACTIONS)
-    sql = f"""
-        with handoffs as materialized (
-            select * from ({REPLY_ATTEMPT_COMMON_SQL})
-            where action in ({placeholders}) and channel='dingtalk' and send_status='skipped'
-              and reviewed_at is null and trim(coalesce(resolved_at,''))=''
-        )
-        select h.id,t.id as task_id,h.action,h.conversation_id,h.trigger_message_id,
-               h.conversation_title,h.updated_at,h.audit_summary,
-               json_extract(candidate.candidate_json, '$.purpose_output.evidence_refs') as evidence_refs
-        from handoffs h join runs r on r.id=h.agent_run_id
-        join tasks t on t.id=r.task_id and t.kind='reply' and t.status='done'
-          and t.execution_generation=r.execution_generation
-        join task_inputs i on i.id=t.current_input_id
-          and i.conversation_id=h.conversation_id and i.trigger_message_id=h.trigger_message_id
-        left join run_adopted_reviews review on review.audit_run_id=r.id and review.decision='approve'
-        left join run_adopted_results candidate on candidate.consumer_run_id=review.consumer_run_id
-          and candidate.candidate_digest=review.candidate_digest and candidate.invalidated_at=''
-        where h.id=(select max(latest.id) from ({REPLY_ATTEMPT_COMMON_SQL}) latest
-                     where latest.channel=h.channel and latest.conversation_id=h.conversation_id
-                       and latest.trigger_message_id=h.trigger_message_id)
-        order by h.updated_at desc,h.id desc
-    """
-    with store._connect() as db:
-        rows = db.execute(sql, OPERATOR_HANDOFF_ACTIONS).fetchall()
+    rows = store.list_current_operator_handoffs()
     messages = {
         AUTHENTICATION_HANDOFF: ("账户认证由本人处理", "请账户本人通过正常登录流程完成认证。"),
         EMAIL_APPROVAL_HANDOFF: ("邮件审批待本人处理", "请在原邮件中审阅并回复审批意见。"),
@@ -3943,6 +3935,7 @@ def _operator_handoff_attention_rows(
     }
     attention_rows = []
     seen_mail: set[tuple[str, str]] = set()
+    seen_oa = set(represented_oa or ())
     for row in rows:
         if store.get_sent_reply(
             row["conversation_id"], row["trigger_message_id"], channel="dingtalk",
@@ -3966,6 +3959,11 @@ def _operator_handoff_attention_rows(
                 if mail_key in seen_mail:
                     continue
                 seen_mail.add(mail_key)
+        process_id = row["oa_process_instance_id"]
+        if row["action"] == PRINCIPAL_HANDOFF and process_id:
+            if process_id in seen_oa:
+                continue
+            seen_oa.add(process_id)
         title, reason = messages[row["action"]]
         if row["action"] == PRINCIPAL_HANDOFF and str(row["audit_summary"] or "").strip():
             reason = str(row["audit_summary"])
@@ -4321,11 +4319,12 @@ def render_settings_page(
         )
     else:
         with store.read_snapshot():
+            queue_attention, decisions = _attention_sections(store)
             attention_count = sum(
                 max(0, int(row.get("count") or 1))
-                for row in _queue_attention_rows(store)
+                for row in queue_attention
                 if isinstance(row, Mapping)
-            ) + len(_human_decision_attention_rows(store))
+            ) + len(decisions)
     body = (
         '<div class="settings-layout">'
         f"{_settings_tabs(active_tab, attention_count=attention_count)}"
@@ -9952,10 +9951,8 @@ def create_audit_app(
         """Read queue failures and current actionable decisions in one snapshot."""
 
         with audit_store.read_snapshot():
-            return [
-                *_queue_attention_rows(audit_store),
-                *_human_decision_attention_rows(audit_store),
-            ]
+            queue_attention, decisions = _attention_sections(audit_store)
+            return [*queue_attention, *decisions]
 
     def read_fresh_feedback_backlog() -> dict[str, object]:
         """Read authoritative queue counts straight from SQLite.
@@ -10462,8 +10459,7 @@ def create_audit_app(
     def attention_status() -> JSONResponse:
         store = AutoReplyStore(db_path)
         with store.read_snapshot():
-            rows = _queue_attention_rows(store)
-            decisions = _human_decision_attention_rows(store)
+            rows, decisions = _attention_sections(store)
         return JSONResponse({
             "count": sum(
                 max(0, int(row.get("count") or 1))

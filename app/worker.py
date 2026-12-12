@@ -2751,7 +2751,14 @@ class DingTalkAutoReplyWorker:
                     task.conversation_id, task.trigger_message_id, channel=task.channel,
                 ) is None
             ):
-                if prior_attempt is None or prior_attempt.action != PRINCIPAL_HANDOFF:
+                needs_notice = prior_attempt is None or prior_attempt.action != PRINCIPAL_HANDOFF
+                if needs_notice and handoff.oa_process_instance_id:
+                    needs_notice = not any(
+                        row["id"] < attempt_id and row["action"] == PRINCIPAL_HANDOFF
+                        and row["oa_process_instance_id"] == handoff.oa_process_instance_id
+                        for row in self.store.list_current_operator_handoffs()
+                    )
+                if needs_notice:
                     self._notify_problem_attempt(
                         task, attempt_id=attempt_id, send_status=PRINCIPAL_HANDOFF, message="",
                     )

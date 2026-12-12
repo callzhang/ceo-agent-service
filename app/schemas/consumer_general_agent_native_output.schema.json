@@ -630,10 +630,14 @@
               "type": "object"
             },
             "payload": {
-              "additionalProperties": false,
-              "properties": {},
-              "type": "object",
-              "required": []
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Empty"
+                },
+                {
+                  "$ref": "#/$defs/OAApprovalHandoff"
+                }
+              ]
             },
             "decision_options": {
               "items": {
@@ -1344,6 +1348,26 @@
         "stage_index",
         "predecessor_review_id",
         "continue_after_execution"
+      ],
+      "type": "object"
+    },
+    "Empty": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object",
+      "required": []
+    },
+    "OAApprovalHandoff": {
+      "additionalProperties": false,
+      "properties": {
+        "oa_process_instance_id": {
+          "description": "Use only when the principal must act on the original OA approval itself. Provide the exact DingTalk process ID and its oa: or dingtalk-oa: evidence reference. Omit for advice, follow-up or other actions merely related to an approval.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "oa_process_instance_id"
       ],
       "type": "object"
     }
