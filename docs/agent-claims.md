@@ -58,7 +58,6 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-retired-failure-cleanup | app/quality_gate.py; app/system_action_handlers.py (calendar only); tests/test_quality_gate.py; tests/test_wechat_terminal_reconciliation.py; tests/test_system_executor.py; docs/architecture.md; docs/runtime-mechanism.md | Remove retired WeChat queue monitoring and handle the native organizer RSVP capability at existing provider readback. | 2026-12-12 |
 
 
 

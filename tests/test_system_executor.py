@@ -962,6 +962,7 @@ def test_reply_reconciliation_recovers_only_exact_compacted_trigger_readback():
 
 
 def test_calendar_response_requires_matching_provider_readback():
+    from app.dws_client import DwsCalendarEvent
     from app.system_action_handlers import native_dws_handlers
 
     class Dws:
@@ -977,7 +978,7 @@ def test_calendar_response_requires_matching_provider_readback():
             return {"success": True}
 
         def get_calendar_event(self, event_id):
-            return type("Event", (), {"event_id": event_id, "self_response_status": self.status})()
+            return DwsCalendarEvent(event_id=event_id, self_response_status=self.status)
 
     dws = Dws()
     from types import SimpleNamespace
@@ -998,6 +999,40 @@ def test_calendar_response_requires_matching_provider_readback():
     assert result.provider_result["verification_method"] == "already_in_effect"
     assert handler.reconcile(action, action_key="key", candidate=context).status == "verified"
     assert dws.calls == [("e1", "accepted")]
+
+
+def test_calendar_organizer_cannot_change_their_own_rsvp():
+    from types import SimpleNamespace
+
+    from app.dws_client import DwsCalendarEvent
+    from app.system_action_handlers import CalendarResponseHandler
+
+    event = DwsCalendarEvent(
+        event_id="e1", self_response_status="accepted", organizer_details={"self": True},
+    )
+    writes = []
+    dws = SimpleNamespace(
+        get_current_user_id=lambda: "account",
+        get_calendar_event=lambda event_id: event,
+        respond_calendar_event=lambda event_id, response: writes.append((event_id, response)),
+    )
+    handler = CalendarResponseHandler(dws, SimpleNamespace(reserve_calendar_response=lambda *args: True))
+    action = _candidate(actions=[{
+        "description": "Tentative", "action_identity": "calendar", "capability": "dingtalk-calendar",
+        "operation": "respond_calendar_event", "target": {"event_id": "e1"},
+        "payload": {"response_status": "tentative"},
+    }]).proposal.actions[0]
+    context = {"action_attempt": {"execution_id": 1, "action_index": 0}, "execution_owner": "worker"}
+
+    outcome = handler.dispatch(action, action_key="key", candidate=context)
+
+    assert outcome.status == "confirmed_no_effect"
+    assert outcome.provider_result == {
+        "reason": "calendar_organizer_rsvp_unsupported",
+        "pre_action_failure": True,
+    }
+    assert not writes
+    assert handler.reconcile(action, action_key="key", candidate=context).status == "uncertain"
 
 
 def test_oa_action_requires_exact_completed_task_and_result_readback():

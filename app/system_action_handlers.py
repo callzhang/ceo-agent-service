@@ -6,7 +6,7 @@ from hashlib import sha256
 
 from app.agent_contracts import ProposedAction, static_action_field_error
 from app.dingtalk_models import DINGTALK_CALENDAR_RESPONSE_STATUSES, DingTalkConversation, DingTalkMessage
-from app.dws_client import DwsError
+from app.dws_client import DwsCalendarEvent, DwsError
 from app.oa_return_target import OA_REVERT_FOR_APPROVAL, previous_approval_activity
 from app.service_message_sender import ServiceMessageSender, agent_message_delivery_key
 from app.system_executor import ActionOutcome
@@ -271,11 +271,9 @@ class CalendarResponseHandler:
         self.dws = dws
         self.store = store
 
-    def _current_response(self, event_id: str) -> str | None:
+    def _current_event(self, event_id: str) -> DwsCalendarEvent | None:
         event = self.dws.get_calendar_event(event_id)
-        if event is None or event.event_id != event_id:
-            return None
-        return event.self_response_status
+        return event if event is not None and event.event_id == event_id else None
 
     @staticmethod
     def _verified(event_id: str, principal_id: str, response: str, method: str) -> ActionOutcome:
@@ -298,19 +296,25 @@ class CalendarResponseHandler:
                 attempt["execution_id"], candidate["execution_owner"], attempt["action_index"], principal_id, event_id,
             ):
                 return ActionOutcome("confirmed_no_effect", {"reason": "calendar_response_in_progress"})
-            current = self._current_response(event_id)
+            event = self._current_event(event_id)
         except DwsError as exc:
             return ActionOutcome("confirmed_no_effect", {
                 "reason": "calendar_preflight_unavailable", "source_code": exc.code, "source": exc.server_key,
             })
-        if current not in DINGTALK_CALENDAR_RESPONSE_STATUSES:
+        if event is None or event.self_response_status not in DINGTALK_CALENDAR_RESPONSE_STATUSES:
             return ActionOutcome("confirmed_no_effect", {"reason": "calendar_response_state_unavailable"})
-        if current == response:
+        if event.self_response_status == response:
             return self._verified(event_id, principal_id, response, "already_in_effect")
+        if event.organizer_details.get("self") is True:
+            return ActionOutcome("confirmed_no_effect", {
+                "reason": "calendar_organizer_rsvp_unsupported",
+                "pre_action_failure": True,
+            })
         receipt = self.dws.respond_calendar_event(event_id, response)
         if isinstance(receipt, dict) and receipt.get("success") is False:
             return ActionOutcome("failed", {"reason": "calendar_response_provider_rejected"})
-        if self._current_response(event_id) == response:
+        readback = self._current_event(event_id)
+        if readback is not None and readback.self_response_status == response:
             return self._verified(event_id, principal_id, response, "post_response_readback")
         return ActionOutcome("uncertain", {"event_id": event_id, "expected_response": response})
 
@@ -323,7 +327,8 @@ class CalendarResponseHandler:
         attempt = candidate.get("action_attempt", {})
         expected_principal = json.loads(attempt.get("result_json", "{}")).get("calendar_response_principal")
         if principal_id and (expected_principal is None or principal_id == expected_principal):
-            if self._current_response(event_id) == response:
+            readback = self._current_event(event_id)
+            if readback is not None and readback.self_response_status == response:
                 return self._verified(event_id, principal_id, response, "reconciled_readback")
         return ActionOutcome("uncertain", {"event_id": event_id, "expected_response": response})
 
