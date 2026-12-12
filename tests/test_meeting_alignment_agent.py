@@ -1978,6 +1978,9 @@ def test_date_only_todo_deadline_survives_planning_audit_and_correction():
         assert "把有依据的期限写入待办标题，due 填空字符串" in prompt
         assert "不得编造钟点" in prompt
     assert "不得要求把纯日期填入 due" in routed.calls[0]["prompt"]
+    for prompt in (planner_prompt, routed.calls[0]["prompt"]):
+        assert "同一段逐字稿内的连续原文" in prompt
+        assert "期限出现在其他段落时，从完整逐字稿核对" in prompt
 
     args = DwsClient().build_todo_create_command(
         title=decision.follow_up_todos[0].title, executor_user_id="mina",

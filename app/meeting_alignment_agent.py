@@ -91,6 +91,11 @@ MEETING_SENSITIVE_PRIVATE_SCOPE = (
     "An unresolved recipient is an unresolved delivery, never approval of omission; use the existing "
     "feedback and revision flow without guessing a recipient. "
 )
+MEETING_TODO_SOURCE_EVIDENCE = (
+    "source_excerpt 只引用同一段逐字稿内的连续原文，用来证明这项行动的分工。"
+    "期限出现在其他段落时，从完整逐字稿核对它确实对应同一项行动，可在 audit_summary 引用该段期限。"
+    "不得拼接多个段落填入 source_excerpt。"
+)
 MEETING_ALIGNMENT_AUDIT_EVENT_LIMIT = 200
 MEETING_RUNTIME_CAPABILITIES = frozenset(
     {
@@ -302,7 +307,8 @@ class MeetingAlignmentAgent:
             "逐项审核 follow_up_calendar_references 和 follow_up_todos。根据会议原文、"
             "已有钉钉日程的主题、时间及相关人员识别同一跟进会；已有邀请时应关联，删除重复约会待办。"
             "待办须有明确可执行的结果、唯一身份、来源原话，并保留对应的期限要求。"
-            f"{MEETING_TODO_DEADLINE_RULE}"
+            f"{MEETING_TODO_DEADLINE_RULE}{MEETING_TODO_SOURCE_EVIDENCE}"
+            "分工与期限来自不同段落时，分别核对原文即可。"
             "只给日期且标题已保留期限时，接受 due 留空；若标题遗漏，要求修订标题，不得要求把纯日期填入 due。"
             "约会待办给业务组织者；"
             "仅当原文证明需要本人决策时才把决定待办给本人。独立交付单列，"
@@ -643,7 +649,7 @@ def build_meeting_alignment_prompt(
 - {MEETING_ORDINARY_FOLLOW_UP_SCOPE}
 - 给已有的钉钉评审邀请填 follow_up_calendar_references，核对议题、时间和参会人，再从 follow_up_calendar 逐字复制 event_id、title、start_time。已约的会议由原邀请承接，把应准备的材料写进群纪要的相应行动，勿另建参会或组织待办。
 - 明确约了后续评审但尚无邀请时，若 follow_up_calendar 已成功读取且覆盖该日期，给唯一核实的项目组织者建一条 organize_meeting 待办，请其安排钉钉会议并邀请相关人。follow_up_calendar=null 或日期未覆盖时，纪要记录待核实的安排。当前用户参加评审与组织评审是不同职责。
-- 有明确交付的工作、确需本人处理的决定分别填 follow_up_todos；仅用来源名册中姓名和 user_id 唯一相符的负责人。source_excerpt 必须逐字引自本次逐字稿。{MEETING_TODO_DEADLINE_RULE}标题可直接执行，包含业务对象和交付或决定，勿合并独立事项。跟进只含普通业务信息，人员敏感内容仍走敏感私聊。已有邀请、例行知会及已完成事项无需待办。principal_notification 三项为历史字段，均留空。
+- 有明确交付的工作、确需本人处理的决定分别填 follow_up_todos；仅用来源名册中姓名和 user_id 唯一相符的负责人。{MEETING_TODO_SOURCE_EVIDENCE}{MEETING_TODO_DEADLINE_RULE}标题可直接执行，包含业务对象和交付或决定，勿合并独立事项。跟进只含普通业务信息，人员敏感内容仍走敏感私聊。已有邀请、例行知会及已完成事项无需待办。principal_notification 三项为历史字段，均留空。
 - ordinary_follow_up_messages 只填写有必要单独发送、且会议明确分配的普通行动。参会负责人以来源名册为准。未参会负责人使用通讯录的准确姓名和稳定 user_id，在 assignment_evidence 放入明确指派的逐字稿原句，并在 audit_summary 写清身份核对和为什么总结未覆盖该负责人。普通提醒不得带敏感细节或暗示，无符合项填 []。
 - sensitive_private_messages[].target 必须是 direct，稳定 user_id 必须唯一匹配来源参会人，recipient_evidence 写明具体敏感内容与收件人的参与、决定或后续工作关系。
 {MEETING_SENSITIVE_PRIVATE_SCOPE}
