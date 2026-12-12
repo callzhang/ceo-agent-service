@@ -1001,14 +1001,15 @@ def test_calendar_response_requires_matching_provider_readback():
     assert dws.calls == [("e1", "accepted")]
 
 
-def test_calendar_organizer_cannot_change_their_own_rsvp():
+@pytest.mark.parametrize("current_response", ["accepted", ""])
+def test_calendar_organizer_cannot_change_their_own_rsvp(current_response):
     from types import SimpleNamespace
 
     from app.dws_client import DwsCalendarEvent
     from app.system_action_handlers import CalendarResponseHandler
 
     event = DwsCalendarEvent(
-        event_id="e1", self_response_status="accepted", organizer_details={"self": True},
+        event_id="e1", self_response_status=current_response, organizer_details={"self": True},
     )
     writes = []
     dws = SimpleNamespace(

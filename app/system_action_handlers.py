@@ -301,15 +301,16 @@ class CalendarResponseHandler:
             return ActionOutcome("confirmed_no_effect", {
                 "reason": "calendar_preflight_unavailable", "source_code": exc.code, "source": exc.server_key,
             })
-        if event is None or event.self_response_status not in DINGTALK_CALENDAR_RESPONSE_STATUSES:
-            return ActionOutcome("confirmed_no_effect", {"reason": "calendar_response_state_unavailable"})
-        if event.self_response_status == response:
+        current = event.self_response_status if event is not None else ""
+        if current == response:
             return self._verified(event_id, principal_id, response, "already_in_effect")
-        if event.organizer_details.get("self") is True:
+        if event is not None and event.organizer_details.get("self") is True:
             return ActionOutcome("confirmed_no_effect", {
                 "reason": "calendar_organizer_rsvp_unsupported",
                 "pre_action_failure": True,
             })
+        if current not in DINGTALK_CALENDAR_RESPONSE_STATUSES:
+            return ActionOutcome("confirmed_no_effect", {"reason": "calendar_response_state_unavailable"})
         receipt = self.dws.respond_calendar_event(event_id, response)
         if isinstance(receipt, dict) and receipt.get("success") is False:
             return ActionOutcome("failed", {"reason": "calendar_response_provider_rejected"})

@@ -85,7 +85,11 @@ class RecordingSystemDws:
         return "principal-1"
 
     def get_calendar_event(self, event_id: str):
-        return SimpleNamespace(event_id=event_id, self_response_status=self.calendar_status)
+        from app.dws_client import DwsCalendarEvent
+
+        return DwsCalendarEvent(event_id=event_id, self_response_status=self.calendar_status)
+
+
 SHARED_SKILL = """---
 name: dingtalk-shared
 description: Representative shared DWS operation fixture.
