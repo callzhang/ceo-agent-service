@@ -423,3 +423,56 @@ def test_attention_aggregates_only_current_pauses_of_all_configured_routes(tmp_p
     assert store.close_runtime_route_pause("one")
     assert incidents() == []
     assert any(str(row["id"]) == str(task_ids[1]) for row in _queue_attention_rows(store))
+
+
+def test_email_approval_handoffs_count_each_exact_original_message_once(tmp_path):
+    from app.agent_orchestrator import AgentOrchestrator
+    from app.agent_wire_contracts import consumer_wire_model
+    from app.audit_web import _human_decision_attention_rows
+    from app.consumer_agent import _prepare_reviewable_candidate
+    from app.system_executor import SystemExecutor
+    from test_agent_orchestrator import ScriptedAudit, ScriptedConsumer, task_and_context
+
+    expected_ids = []
+    for number, mail_refs in enumerate([
+        ["mail:owner@example.com:original-1"],
+        ["mail:owner@example.com:original-1"],
+        ["mail:owner@example.com:original-2"],
+        ["mail:other@example.com:original-1"],
+        ["mail:owner@example.com:original-1", "mail:owner@example.com:original-2"],
+        [],
+    ]):
+        store, task, context = task_and_context(tmp_path, message_id=f"reminder-{number}")
+        wire = {
+            "action": "handoff_email_approval",
+            "reason": "Please review and reply to the original email.",
+            "summary": "Original email awaiting review.",
+            "target": {"conversation_id": task.conversation_id, "message_id": task.trigger_message_id},
+            "payload": {},
+            "evidence_refs": [f"message:{task.trigger_message_id}", *mail_refs],
+            "risk": "high", "confidence": 1.0, "rule_coverage": 1.0, "information_completeness": 1.0,
+        }
+        result = consumer_wire_model("general").model_validate(wire).to_result()
+        result = _prepare_reviewable_candidate(
+            result, store=store, task=task, context=context, proposal_revision=0, source_client=None,
+        )
+        audit = ScriptedAudit(store, "approve")
+        runtime = AgentOrchestrator(
+            store=store, consumer=ScriptedConsumer(store, result), audit=audit,
+            system_executor=SystemExecutor(store, {}),
+        )
+        assert runtime.process(task, context, refresh_context=lambda: context).status == "no_action"
+        attempt_id = store.finalize_orchestrated_reply_task(
+            task_id=task.id, expected_execution_generation=task.execution_generation,
+            run_id=audit.calls[0][0], task_status="done", task_error="", available_at="",
+            conversation_id=task.conversation_id, conversation_title=task.conversation_title,
+            trigger_message_id=task.trigger_message_id, trigger_sender=task.trigger_sender,
+            trigger_text=context.trigger_text, audit_tool_events_json="[]", audit_summary="Reviewed",
+            send_status="skipped", send_error="", channel="dingtalk",
+        )
+        assert store.get_reply_attempt(attempt_id).action == "handoff_email_approval"
+        if number:
+            expected_ids.append(str(task.id))
+
+    rows = _human_decision_attention_rows(store)
+    assert [row["id"] for row in rows] == expected_ids[::-1]

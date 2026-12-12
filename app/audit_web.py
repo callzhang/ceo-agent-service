@@ -3919,12 +3919,16 @@ def _operator_handoff_attention_rows(
               and reviewed_at is null and trim(coalesce(resolved_at,''))=''
         )
         select h.id,t.id as task_id,h.action,h.conversation_id,h.trigger_message_id,
-               h.conversation_title,h.updated_at,h.audit_summary
+               h.conversation_title,h.updated_at,h.audit_summary,
+               json_extract(candidate.candidate_json, '$.purpose_output.evidence_refs') as evidence_refs
         from handoffs h join runs r on r.id=h.agent_run_id
         join tasks t on t.id=r.task_id and t.kind='reply' and t.status='done'
           and t.execution_generation=r.execution_generation
         join task_inputs i on i.id=t.current_input_id
           and i.conversation_id=h.conversation_id and i.trigger_message_id=h.trigger_message_id
+        left join run_adopted_reviews review on review.audit_run_id=r.id and review.decision='approve'
+        left join run_adopted_results candidate on candidate.consumer_run_id=review.consumer_run_id
+          and candidate.candidate_digest=review.candidate_digest and candidate.invalidated_at=''
         where h.id=(select max(latest.id) from ({REPLY_ATTEMPT_COMMON_SQL}) latest
                      where latest.channel=h.channel and latest.conversation_id=h.conversation_id
                        and latest.trigger_message_id=h.trigger_message_id)
@@ -3938,11 +3942,30 @@ def _operator_handoff_attention_rows(
         PRINCIPAL_HANDOFF: ("待本人处理", "请打开原消息查看待处理事项。"),
     }
     attention_rows = []
+    seen_mail: set[tuple[str, str]] = set()
     for row in rows:
         if store.get_sent_reply(
             row["conversation_id"], row["trigger_message_id"], channel="dingtalk",
         ) is not None:
             continue
+        if row["action"] == EMAIL_APPROVAL_HANDOFF:
+            references = json.loads(row["evidence_refs"] or "[]")
+            mail_keys = {
+                (mailbox, message_id)
+                for prefix, mailbox, message_id in (
+                    ref.split(":", 2)
+                    for ref in references
+                    if isinstance(ref, str) and ref.startswith("mail:") and ref.count(":") >= 2
+                )
+                if mailbox and message_id
+            }
+            # Candidates can cite several mails. A unique source identity is
+            # required before keeping only the newest still-open handoff.
+            if len(mail_keys) == 1:
+                (mail_key,) = mail_keys
+                if mail_key in seen_mail:
+                    continue
+                seen_mail.add(mail_key)
         title, reason = messages[row["action"]]
         if row["action"] == PRINCIPAL_HANDOFF and str(row["audit_summary"] or "").strip():
             reason = str(row["audit_summary"])
