@@ -58,6 +58,7 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-attention-summary-compatibility-20261211 | `app/audit_web.py::_attention_sections`, Status count deploy gate entry and this row | Preserve count-only Status summaries when deriving OA duplicate bindings. | codex/attention-summary-compatibility |
 
 
 
