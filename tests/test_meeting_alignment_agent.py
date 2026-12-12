@@ -1990,6 +1990,61 @@ def test_date_only_todo_deadline_survives_planning_audit_and_correction():
     assert "--due" not in args
 
 
+@pytest.mark.parametrize("unusable_due", [
+    "周一", "2026-12-14", "2026-12-14（Asia/Shanghai）",
+    "2026-12-14T09:30:00", "2026-12-14T26:00:00+08:00",
+])
+def test_planner_keeps_the_title_and_clears_an_unusable_optional_due(unusable_due):
+    todo = {
+        "kind": "delivery",
+        "title": "争取周一交付测算初稿",
+        "executor_user_id": "mina",
+        "executor_name": "Avery",
+        "source_excerpt": "争取周一交付测算初稿。",
+        "due": unusable_due,
+    }
+    payload = valid_send_decision() | {"follow_up_todos": [todo]}
+
+    decision = parse_meeting_alignment_decision(json.dumps(payload))
+
+    assert decision.follow_up_todos[0].model_dump() == (todo | {"due": ""})
+
+
+@pytest.mark.parametrize("candidate_fields", [
+    {}, {"title": "评审", "start_time": "2026-07-17T02:00:00Z"},
+])
+def test_meeting_calendar_reference_uses_the_provider_title_and_time(candidate_fields):
+    event = {
+        "event_id": "review",
+        "title": "范围评审",
+        "start_time": "2026-07-17T10:00:00+08:00",
+    }
+    meeting = source()
+    meeting.follow_up_calendar = [event]
+    payload = summary_payload() | {
+        "follow_up_calendar_references": [{"event_id": "review", **candidate_fields}],
+    }
+
+    decision = MeetingAlignmentAgent(FakeMeetingCodex(payload)).decide(meeting)
+
+    assert [item.model_dump() for item in decision.follow_up_calendar_references] == [event]
+
+
+def test_meeting_calendar_reference_still_requires_a_known_event_id():
+    meeting = source()
+    meeting.follow_up_calendar = [
+        {"event_id": "review", "title": "范围评审", "start_time": "2026-07-17T10:00:00+08:00"},
+    ]
+    payload = summary_payload() | {
+        "follow_up_calendar_references": [
+            {"event_id": "unknown", "title": "范围评审", "start_time": "2026-07-17T10:00:00+08:00"},
+        ],
+    }
+
+    with pytest.raises(MeetingAlignmentTargetError, match="must match a current DingTalk event"):
+        MeetingAlignmentAgent(FakeMeetingCodex(payload)).decide(meeting)
+
+
 @pytest.mark.parametrize("invalid_due", ["周一", "2026-12-14", "2026-12-14T09:30:00", "2026-12-14T26:00:00+08:00"])
 def test_todo_due_rejects_non_timestamp_values(invalid_due):
     from app.meeting_alignment_models import MeetingFollowUpTodo

@@ -211,8 +211,19 @@ class TranscriptLine(StrictModel):
 
 class MeetingCalendarReference(StrictModel):
     event_id: str = Field(min_length=1)
-    title: str = Field(min_length=1)
-    start_time: str = Field(min_length=1)
+    title: str = Field(default="", description="Filled from the current DingTalk event.")
+    start_time: str = Field(default="", description="Filled from the current DingTalk event.")
+
+
+def meeting_todo_due(value: str) -> str:
+    """Return a supported optional DingTalk due timestamp."""
+    if not value:
+        return ""
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return ""
+    return value if parsed.utcoffset() is not None else ""
 
 
 MEETING_TODO_DEADLINE_RULE = (
@@ -228,20 +239,13 @@ class MeetingFollowUpTodo(StrictModel):
     executor_user_id: str = Field(min_length=1)
     executor_name: str = Field(min_length=1)
     source_excerpt: str = Field(min_length=1)
-    due: str = Field(description=MEETING_TODO_DEADLINE_RULE)
+    due: str = Field(default="", description=MEETING_TODO_DEADLINE_RULE)
 
     @field_validator("due")
     @classmethod
     def validate_due(cls, value: str) -> str:
-        if not value:
-            return value
-        message = "todo due must be an ISO 8601 datetime with timezone or an empty string"
-        try:
-            parsed = datetime.fromisoformat(value)
-        except ValueError as exc:
-            raise ValueError(message) from exc
-        if parsed.utcoffset() is None:
-            raise ValueError(message)
+        if meeting_todo_due(value) != value:
+            raise ValueError("todo due must be an ISO 8601 datetime with timezone or an empty string")
         return value
 
 
@@ -618,11 +622,11 @@ class MeetingAlignmentDecision(StrictModel):
     )
     follow_up_calendar_references: list[MeetingCalendarReference] = Field(
         default_factory=list,
-        description="Matching existing DingTalk invitations from follow_up_calendar. Copy event_id, title and start_time exactly.",
+        description="Select event_id from the existing DingTalk invitations in follow_up_calendar. The service reads the title and start time from that event.",
     )
     follow_up_todos: list[MeetingFollowUpTodo] = Field(
         default_factory=list,
-        description="Separate DingTalk TODOs for verified owners. " + MEETING_TODO_DEADLINE_RULE,
+        description="Separate DingTalk TODOs for verified owners.",
     )
     ordinary_follow_up_messages: list[OrdinaryMeetingFollowUp] = Field(
         default_factory=list,

@@ -28,12 +28,14 @@ from app.meeting_alignment_models import (
     MeetingAlignmentAuditResult,
     MeetingAlignmentDecision,
     MeetingAssigneeDirectory,
+    MeetingCalendarReference,
     MeetingSource,
     meeting_alignment_decision_digest,
     meeting_alignment_rule_for_message,
     meeting_business_direct_recipient,
     meeting_ordinary_followup_recipient,
     meeting_source_direct_recipient,
+    meeting_todo_due,
     render_meeting_alignment_cross_field_rules,
 )
 from app.prompt import work_profile_instruction
@@ -239,6 +241,12 @@ class MeetingAlignmentAgent:
                     ],
                 })
             try:
+                if decision.follow_up_calendar_references:
+                    decision = decision.model_copy(update={
+                        "follow_up_calendar_references": _source_calendar_references(
+                            source, decision.follow_up_calendar_references,
+                        ),
+                    })
                 verified_assignees = _validate_source_aware_target(
                     source, decision, group_candidates=group_candidates or [],
                     assignee_directory=assignee_directory,
@@ -536,7 +544,6 @@ def _meeting_alignment_repair_prompt(raw: str) -> str:
         # the only correction turn, so repeating every rule is what keeps the
         # model from fixing the reported one and breaking the next.
         f"{render_meeting_alignment_cross_field_rules()}\n\n"
-        f"{MEETING_TODO_DEADLINE_RULE}\n\n"
         "MeetingAlignmentDecision Pydantic JSON schema:\n"
         f"{MEETING_ALIGNMENT_DECISION_PROMPT_SCHEMA}"
     )
@@ -647,7 +654,7 @@ def build_meeting_alignment_prompt(
 - personal 只适用于整场会议均为个人事项，必须返回 audience_scope=personal；只有完整日历 1:1（attendee_evidence=calendar、attendee_roster_complete=true、恰好两名参会人）时，才可以使用 target.kind=direct，目标只能是另一位参会人。
 - 裁员、减员、人员优化的存在、进展和安排本身就是敏感信息，没有具体名单或人数也不得作为普通业务内容发到业务群。业务会议中出现这类组织层面信息，或人员评价、绩效、薪酬、晋升、去留、候选人结论、健康或请假等人员敏感内容时，必须从 final_message 和 message_title 中移除全部敏感详情及间接暗示，并放入独立 sensitive_private_messages；即使群是 HR 群或群成员与会人员高度匹配，也不得把敏感详情放入群消息。
 - {MEETING_ORDINARY_FOLLOW_UP_SCOPE}
-- 给已有的钉钉评审邀请填 follow_up_calendar_references，核对议题、时间和参会人，再从 follow_up_calendar 逐字复制 event_id、title、start_time。已约的会议由原邀请承接，把应准备的材料写进群纪要的相应行动，勿另建参会或组织待办。
+- 给已有的钉钉评审邀请填 follow_up_calendar_references，核对议题、时间和参会人，从 follow_up_calendar 选 event_id。标题和时间由服务填入。已约的会议由原邀请承接，把应准备的材料写进群纪要的相应行动，勿另建参会或组织待办。
 - 明确约了后续评审但尚无邀请时，若 follow_up_calendar 已成功读取且覆盖该日期，给唯一核实的项目组织者建一条 organize_meeting 待办，请其安排钉钉会议并邀请相关人。follow_up_calendar=null 或日期未覆盖时，纪要记录待核实的安排。当前用户参加评审与组织评审是不同职责。
 - 有明确交付的工作、确需本人处理的决定分别填 follow_up_todos；仅用来源名册中姓名和 user_id 唯一相符的负责人。{MEETING_TODO_SOURCE_EVIDENCE}{MEETING_TODO_DEADLINE_RULE}标题可直接执行，包含业务对象和交付或决定，勿合并独立事项。跟进只含普通业务信息，人员敏感内容仍走敏感私聊。已有邀请、例行知会及已完成事项无需待办。principal_notification 三项为历史字段，均留空。
 - ordinary_follow_up_messages 只填写有必要单独发送、且会议明确分配的普通行动。参会负责人以来源名册为准。未参会负责人使用通讯录的准确姓名和稳定 user_id，在 assignment_evidence 放入明确指派的逐字稿原句，并在 audit_summary 写清身份核对和为什么总结未覆盖该负责人。普通提醒不得带敏感细节或暗示，无符合项填 []。
@@ -843,6 +850,13 @@ def _normalized_decision(payload: dict[str, object]) -> MeetingAlignmentDecision
 
 def _normalize_decision_shape(payload: dict[str, object]) -> dict[str, object]:
     normalized = dict(payload)
+    todos = normalized.get("follow_up_todos")
+    if isinstance(todos, list):
+        normalized["follow_up_todos"] = [
+            {**todo, "due": meeting_todo_due(todo["due"])}
+            if isinstance(todo, dict) and isinstance(todo.get("due"), str) else todo
+            for todo in todos
+        ]
     trigger_reasons = _normalize_trigger_reasons(
         normalized.get("trigger_reasons"),
         normalized.get("topics"),
@@ -968,6 +982,25 @@ def _source_display_target(source: MeetingSource, target: DeliveryTarget | None)
     return target
 
 
+def _source_calendar_references(
+    source: MeetingSource,
+    references: list[MeetingCalendarReference],
+) -> list[MeetingCalendarReference]:
+    events = {
+        item["event_id"]: item
+        for item in source.follow_up_calendar or [] if "event_id" in item
+    }
+    resolved = []
+    for reference in references:
+        event = events.get(reference.event_id)
+        if event is None:
+            raise MeetingAlignmentTargetError("follow-up calendar reference must match a current DingTalk event")
+        resolved.append(MeetingCalendarReference(
+            event_id=reference.event_id, title=event["title"], start_time=event["start_time"],
+        ))
+    return resolved
+
+
 def _validate_source_aware_target(
     source: MeetingSource,
     decision: MeetingAlignmentDecision,
@@ -978,11 +1011,6 @@ def _validate_source_aware_target(
     if decision.action != "send":
         return []
     calendar = source.follow_up_calendar
-    events = {item["event_id"]: item for item in calendar or [] if "event_id" in item}
-    for reference in decision.follow_up_calendar_references:
-        event = events.get(reference.event_id)
-        if event is None or any(event.get(key) != value for key, value in reference.model_dump().items()):
-            raise MeetingAlignmentTargetError("follow-up calendar reference must match a current DingTalk event")
     for todo in decision.follow_up_todos:
         matches = [person for person in source.participants if person.user_id == todo.executor_user_id]
         if len(matches) != 1 or matches[0].name != todo.executor_name:

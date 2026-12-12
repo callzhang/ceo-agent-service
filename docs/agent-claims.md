@@ -58,6 +58,7 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-meeting-format-checks | app/meeting_alignment_agent.py; app/meeting_alignment_models.py; app/schemas/meeting_alignment_decision.schema.json; tests/test_meeting_alignment_agent.py; docs/architecture.md; docs/runtime-mechanism.md | Canonicalize meeting follow-up time fields using native data before independent review. Audit behavior is a separate scoped change. | 2026-12-12 |
 
 
 
