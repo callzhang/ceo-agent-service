@@ -58,6 +58,7 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-attention-mail-source-20261211 | `app/audit_web.py::_operator_handoff_attention_rows`, `tests/test_attention_attempt_links.py`, email handoff paragraph in `docs/runtime-mechanism.md`; this row | Production has repeated chat handoffs referring to the same exact original email. Show one current email approval reminder per audited original message while preserving every Attempt. | 2026-12-11, codex/attention-mail-source. |
 
 
 
