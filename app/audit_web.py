@@ -3844,7 +3844,7 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
 
 def _attention_sections(store: AutoReplyStore) -> tuple[list[dict[str, object]], list[dict[str, str]]]:
     queue = _queue_attention_rows(store)
-    approval_task_ids = [int(row["id"]) for row in queue if row["category"] == "OA approval"]
+    approval_task_ids = [int(row["id"]) for row in queue if row.get("category") == "OA approval"]
     represented_oa: set[str] = set()
     if approval_task_ids:
         placeholders = ",".join("?" for _ in approval_task_ids)
