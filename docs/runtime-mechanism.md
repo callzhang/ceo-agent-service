@@ -1236,7 +1236,7 @@ Consumer 或 Audit，也不产生 reply task、agent run 或 reply_attempt。
 成功留在运行记录；等待重试、跳过、仍在执行及单纯派发均不弹窗。定时任务配置没有通知开关，旧偏好仅用于保持运行快照的身份。
 终态保存后，通知以尽力投递处理。所有桌面通知后端均不可用时记录错误，Task 或 run 保留其真实终态。
 
-**内置微信渠道已于 2026-12-03 下线。** 启动 seed 软删除 `wechat-message-check-v1`（运行记录保留，不再触发），`wechat-produce-once` 不再被任何种子任务调用；无论 `CEO_WECHAT_SENDER_ENABLED` / `CEO_WECHAT_SEND_MODE` 如何，服务都不启动微信 sender 循环，不会向微信输入或发送。微信将改由外部渠道 skill 接入。本节以下内容描述下线前的行为，对应代码仍在仓库中，迁移完成后删除。
+**内置微信渠道已于 2026-12-03 下线。** 启动 seed 软删除 `wechat-message-check-v1`（运行记录保留，不再触发），`wechat-produce-once` 不再被任何种子任务调用；无论 `CEO_WECHAT_SENDER_ENABLED` / `CEO_WECHAT_SEND_MODE` 如何，服务都不启动微信 sender 循环，不会向微信输入或发送。每小时运行质量扫描随下线移除旧 Reader 和发送队列检查，旧微信投递与核对回执保留原状态供 History 查询。微信将改由外部渠道 skill 接入。本节以下内容描述下线前的行为，对应代码仍在仓库中，迁移完成后删除。
 
 `CEO_WECHAT_READER_SOURCE=skill` 让所有微信读取改走 messenger-connector skill 的 Reader（`app/wechat/skill_reader.py`），默认仍是旧 Reader app。Reader 作为自己的 TCC 责任进程启动（`app/responsible_spawn.py`），完全磁盘访问需授给 Reader.app 本身；未授权时服务调用报 `backend_unavailable`（找不到微信 db_storage），即使在已授权的终端里手动运行能读。该模式下 `wechat-produce-once` 每轮先用 Reader 的 `status` 记录唯一就绪账号（其他就绪账号标为 blocked），再照常运行 producer。Reader 契约第 2、3 版都接受（`status.schema_version` ∈ {2,3}）；第 3 版新增 `list-contacts`（通讯录，`friend`/`group`）与 `list-members`（群成员，带群昵称），第 2 版没有这两条命令，调用报错后调用方回退。目标选择器优先用通讯录全量（会话并入，`friend`→直聊、`group`→群），取不到通讯录时仅用会话；后端未给出发言人名字时，用按需缓存的通讯录/群成员补齐，`mentioned_user_ids` 保留 wxid。skill Reader 只返回会话最新的至多 500 条消息：按时间窗读取时，若这 500 条可能够不到窗口起点，需要窗口最旧消息或更多条数的调用会得到 `window_truncated` 错误，不会拿到看似完整的截断窗口。语音没有转写时正文为 `[语音·未转写，Reader 未提供转写]`，`save_message_audio` 报 `voice_unavailable`。
 
