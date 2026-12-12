@@ -265,7 +265,7 @@ export interface HistoryItem { id: string; occurred_at: string; title: string; t
 /** One History type as the service names it (Derek 2026-09-25: the filter lists every kind of work the service runs). */
 export interface HistoryTypeOption { value: string; label: string; }
 export interface HistoryChart { labels: string[]; series: Array<{ name: string; data: number[] }>; total: number; range: string; }
-export interface AttentionItem { affectedTasks?: Array<{ id: number; title: string; href: string }>; statuses?: string[]; id: string; category: string; root_cause: string; context: string; severity: string; count: number; summary: unknown; error: unknown; detail_label: string; detail: unknown; updated_at: string; links: Array<{ label: string; href: string }>; }
+export interface AttentionItem { affectedTasks?: Array<{ id: number; title: string; href: string }>; statuses?: string[]; id: string; category: string; root_cause: string; context: string; severity: string; count: number; summary: unknown; error: unknown; detail_label: string; detail: unknown; updated_at: string; links: Array<{ label: string; href: string; reminderId?: string }>; }
 export interface FeedbackReference { label: string; route: string; }
 export interface FeedbackProcessingRound {
   id: number;
@@ -1181,6 +1181,24 @@ export function getHistoryChart(range = "24h", signal?: AbortSignal) {
   });
 }
 
+export function closeOperatorReminder(id: string, note = "") {
+  return request<{ token: string }>(`/api/console/attention/reminders/${encodeURIComponent(id)}/close`, {
+    method: "POST", body: JSON.stringify({ note }),
+  });
+}
+
+export function undoOperatorReminder(id: string, token: string) {
+  return request<{ token: string }>(`/api/console/attention/reminders/${encodeURIComponent(id)}/undo`, {
+    method: "POST", body: JSON.stringify({ token }),
+  });
+}
+
+export function checkOperatorReminder(id: string) {
+  return request<{ closed: boolean }>(`/api/console/attention/reminders/${encodeURIComponent(id)}/check`, {
+    method: "POST",
+  });
+}
+
 export function listAttention(signal?: AbortSignal) {
   return request<ConsoleList<Record<string, unknown>>>("/api/console/attention", { signal }).then((page) => ({
     ...page,
@@ -1196,8 +1214,9 @@ export function listAttention(signal?: AbortSignal) {
           : detailUrl.startsWith("/meeting-attempts/")
             ? `查看 Meeting Attempt #${detailUrl.split("/").pop()}`
             : displayValue(item.category) === "Service error" ? "查看错误详情" : "查看详情";
-        return { label, href: detailUrl };
-      }).filter((link): link is { label: string; href: string } => Boolean(link));
+        const reminderId = typeof item.reminder_id === "string" && item.reminder_id ? item.reminder_id : undefined;
+        return { label, href: detailUrl, reminderId };
+      }).filter((link) => link !== null);
       const affectedTasks = (Array.isArray(row.affected_tasks) ? row.affected_tasks : []).map((item) => {
         const task = asRecord(item);
         return { id: Number(task.id), title: displayValue(task.title), href: String(task.detail_url || "") };

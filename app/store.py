@@ -12522,18 +12522,22 @@ class AutoReplyStore(
             return len(compact_ids)
 
     @staticmethod
-    def _current_operator_handoffs(db: sqlite3.Connection) -> list[sqlite3.Row]:
+    def _current_operator_handoffs(
+        db: sqlite3.Connection, *, include_closed: bool = False,
+    ) -> list[sqlite3.Row]:
         from app.consumer_purpose import OPERATOR_HANDOFF_ACTIONS
 
         placeholders = ",".join("?" for _ in OPERATOR_HANDOFF_ACTIONS)
+        open_only = "and trim(coalesce(resolved_at,''))=''" if not include_closed else ""
         return db.execute(
             f"""
             with handoffs as materialized (
                 select * from ({REPLY_ATTEMPT_COMMON_SQL})
                 where action in ({placeholders}) and channel='dingtalk' and send_status='skipped'
-                  and reviewed_at is null and trim(coalesce(resolved_at,''))=''
+                  and reviewed_at is null {open_only}
             )
             select h.id,t.id as task_id,h.action,h.conversation_id,h.trigger_message_id,
+                   h.resolution,h.resolved_at,
                    h.conversation_title,h.updated_at,h.audit_summary,h.oa_process_instance_id,
                    h.agent_run_id,t.execution_generation,i.trigger_create_time,
                    json_extract(candidate.candidate_json, '$.purpose_output.evidence_refs') as evidence_refs
@@ -12556,6 +12560,51 @@ class AutoReplyStore(
     def list_current_operator_handoffs(self) -> list[sqlite3.Row]:
         with self._connect() as db:
             return self._current_operator_handoffs(db)
+
+    def change_operator_reminder(
+        self, attempt_id: int, *, note: str = "", undo_token: str = "",
+    ) -> str:
+        """Close or undo one current local reminder, including already grouped copies."""
+        from app.operator_reminders import reminder_events, reminder_identity, reminder_resolution
+
+        with self._immediate_write_transaction() as db:
+            rows = self._current_operator_handoffs(db, include_closed=True)
+            selected = next((row for row in rows if row["id"] == attempt_id), None)
+            if selected is None:
+                raise ValueError("这条提醒的当前记录已变化，请刷新后再处理。")
+            events = reminder_events(selected["resolution"])
+            last = events[-1] if events else {}
+            key = reminder_identity(selected)
+            if undo_token:
+                if last.get("token") != undo_token or last.get("method") != "manual":
+                    raise ValueError("关闭记录已变化，请刷新后再处理。")
+                if last.get("action") == "reopen":
+                    return undo_token
+                if not selected["resolved_at"] or last.get("action") != "close":
+                    raise ValueError("这条提醒可以从当前的手动关闭记录撤销。")
+            elif selected["resolved_at"]:
+                if last.get("method") == "manual" and last.get("action") == "close":
+                    return last["token"]
+                raise ValueError("这条提醒已经关闭，请刷新查看处理依据。")
+            token = undo_token or uuid4().hex
+            stamp = db.execute("select current_timestamp").fetchone()[0]
+            action = "reopen" if undo_token else "close"
+            for row in rows:
+                if reminder_identity(row) != key:
+                    continue
+                history = reminder_events(row["resolution"])
+                if undo_token:
+                    if not (row["resolved_at"] and history and history[-1].get("token") == token):
+                        continue
+                elif row["resolved_at"] or (row["updated_at"], row["id"]) > (selected["updated_at"], attempt_id):
+                    continue
+                history.append({"action": action, "method": "manual", "actor": "本人",
+                                "token": token, "at": stamp, "message": note})
+                update_action(db, "reply_attempts", row["id"], {
+                    "resolved_at": "" if undo_token else stamp,
+                    "resolution": reminder_resolution(history),
+                })
+            return token
 
     def bind_legacy_oa_handoff(
         self, attempt_id: int, process_instance_id: str, *, source_message: DingTalkMessage | None = None,
@@ -12625,6 +12674,7 @@ class AutoReplyStore(
             process_instance_id,
             f"DingTalk OA {process_instance_id} reached terminal state {observed_status}.",
             observed_attempts,
+            source_url=f"/oa-approvals/{quote(process_instance_id, safe='')}",
         )
 
     def resolve_decided_oa_handoffs(
@@ -12636,26 +12686,37 @@ class AutoReplyStore(
             f"DingTalk OA {process_instance_id} node {task_id}: {result}. "
             "DingTalk returned no current node assigned to the principal.",
             observed_attempts,
+            source_url=f"/oa-approvals/{quote(process_instance_id, safe='')}",
         )
 
     def _resolve_current_oa_handoffs(
         self, process_instance_id: str, resolution: str, observed_attempts: Mapping[int, int],
+        *, source_url: str,
     ) -> list[int]:
-        """Settle only the exact handoff versions observed before the provider read."""
-        from app.consumer_purpose import PRINCIPAL_HANDOFF
+        return self.resolve_operator_reminders_from_source(
+            ("oa", process_instance_id), observed_attempts,
+            evidence={"source": "钉钉 OA", "url": source_url, "message": resolution},
+        )
+
+    def resolve_operator_reminders_from_source(
+        self, identity: tuple[str, ...], observed_attempts: Mapping[int, int], *,
+        evidence: Mapping[str, str],
+    ) -> list[int]:
+        """Settle only the exact current reminder versions observed before provider reads."""
+        from app.operator_reminders import reminder_events, reminder_identity, reminder_resolution
 
         with self._immediate_write_transaction() as db:
             resolved = []
+            stamp = db.execute("select current_timestamp").fetchone()[0]
             for row in self._current_operator_handoffs(db):
-                if (
-                    row["action"] != PRINCIPAL_HANDOFF
-                    or row["oa_process_instance_id"] != process_instance_id
-                    or observed_attempts.get(row["id"]) != row["agent_run_id"]
-                ):
+                if (reminder_identity(row) != identity
+                        or observed_attempts.get(row["id"]) != row["agent_run_id"]):
                     continue
+                events = reminder_events(row["resolution"])
+                events.append({"action": "close", "method": "source", "at": stamp, **evidence})
                 update_action(db, "reply_attempts", row["id"], {
-                    "resolved_at": db.execute("select current_timestamp").fetchone()[0],
-                    "resolution": resolution,
+                    "resolved_at": stamp,
+                    "resolution": reminder_resolution(events),
                 })
                 resolved.append(row["id"])
             return resolved

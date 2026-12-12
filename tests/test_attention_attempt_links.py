@@ -532,6 +532,42 @@ def test_attention_counts_one_reminder_for_a_bound_oa_process(tmp_path):
     assert store.get_reply_attempt(first).action == "handoff_principal"
 
 
+def test_manual_reminder_close_and_undo_preserve_attempts_and_new_work(tmp_path):
+    from app.audit_web import _human_decision_attention_rows
+    from app.operator_reminders import reminder_events
+    from app.web_api.attempts import build_attempt_detail
+
+    store, _, old = _approved_principal_handoff(tmp_path, "old", "shared", typed_binding=True)
+    _, _, newest = _approved_principal_handoff(tmp_path, "newest", "shared", typed_binding=True)
+    _, _, unrelated = _approved_principal_handoff(tmp_path, "different", "unrelated", typed_binding=True)
+    _, failure = reply(store, "failed-delivery")
+
+    token = store.change_operator_reminder(newest, note="Handled in person")
+    assert store.change_operator_reminder(newest) == token
+    assert {row["reminder_id"] for row in _human_decision_attention_rows(store)} == {str(unrelated)}
+    assert any(row["status"] == "failed" for row in _queue_attention_rows(store))
+    for attempt in (old, newest):
+        record = store.get_reply_attempt(attempt)
+        assert record.resolved_at and record.send_status == "skipped"
+        assert reminder_events(record.resolution)[0]["message"] == "Handled in person"
+    status, detail = build_attempt_detail(store, newest)
+    assert status == 200 and detail["operator_reminder"]["can_undo"]
+    with pytest.raises(ValueError):
+        store.change_operator_reminder(failure)
+
+    _, _, later = _approved_principal_handoff(tmp_path, "reassigned", "shared", typed_binding=True)
+    assert {row["reminder_id"] for row in _human_decision_attention_rows(store)} == {
+        str(later), str(unrelated),
+    }
+    store.change_operator_reminder(newest, undo_token=token)
+    store.change_operator_reminder(newest, undo_token=token)
+    for attempt in (old, newest):
+        record = store.get_reply_attempt(attempt)
+        assert not record.resolved_at
+        assert [event["action"] for event in reminder_events(record.resolution)] == ["close", "reopen"]
+    assert not store.get_reply_attempt(later).resolved_at
+
+
 def test_exact_terminal_oa_readback_only_resolves_bound_current_handoffs(tmp_path):
     from app.task_scanners import reconcile_bound_oa_handoffs
 

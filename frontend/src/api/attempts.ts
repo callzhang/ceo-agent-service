@@ -154,8 +154,16 @@ export interface ApprovalReview {
   judgment_reason?: string;
 }
 
+export interface OperatorReminder {
+  open: boolean;
+  checkable: boolean;
+  can_undo: boolean;
+  events: Array<{ action: "close" | "reopen"; method: "manual" | "source"; at: string; token?: string; source?: string; url?: string; message: string }>;
+}
+
 export interface AttemptDetail {
   repair?: AutomaticRepairStatus | null;
+  operator_reminder?: OperatorReminder | null;
   id: number;
   title: string;
   type: string;

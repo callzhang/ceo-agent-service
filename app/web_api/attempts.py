@@ -118,6 +118,13 @@ def _status_message(
         evidence = _stored_json(attempt.resolution, {})
         if isinstance(evidence, dict) and evidence.get("source") == "exact original DingTalk OA process and task readback":
             return "原 OA 流程或节点已结束，此历史处理已跳过；该收口记录未包含具体审批决定。", False
+        from app.operator_reminders import reminder_events
+        events = reminder_events(attempt.resolution)
+        if events:
+            last = events[-1]
+            if last["method"] == "manual":
+                return "提醒已由本人关闭。", False
+            return last["message"], False
         return str(attempt.resolution), False
     if status == "sent":
         return "这条回复已发送，无需你操作。", False
@@ -1572,6 +1579,8 @@ def build_attempt_detail(
         and latest_attempt is not None and latest_attempt.id == attempt.id
         and not (attempt.reviewed_at or attempt.resolved_at or sent_reply or current_generation_changed)
     )
+    from app.operator_reminders import reminder_events
+    operator_reminder_events = reminder_events(historical_attempt.resolution)
     if pending_operator_handoff:
         status_message = {
             AUTHENTICATION_HANDOFF: "待本人处理。请通过正常登录流程完成认证。",
@@ -1665,6 +1674,15 @@ def build_attempt_detail(
         "type": normalize_display_value(attempt.action),
         "channel": attempt.channel,
         "manual_wechat_reply": manual_wechat_reply,
+        "operator_reminder": {
+            "open": pending_operator_handoff,
+            "events": operator_reminder_events,
+            "checkable": pending_operator_handoff and bool(attempt.oa_process_instance_id),
+            "can_undo": bool(historical_attempt.resolved_at and operator_reminder_events
+                             and operator_reminder_events[-1]["method"] == "manual"
+                             and not current_generation_changed
+                             and latest_attempt is not None and latest_attempt.id == attempt.id),
+        } if pending_operator_handoff or operator_reminder_events else None,
         "conversation": {
             "label": _conversation_label(attempt),
             "title": normalize_display_value(attempt.conversation_title),

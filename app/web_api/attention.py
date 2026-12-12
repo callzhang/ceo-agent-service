@@ -31,6 +31,7 @@ class AttentionRecord(BaseModel):
     detail_label: str = ""
     detail: str = ""
     detail_url: str = ""
+    reminder_id: str = ""
 
 
 class AffectedReplyTask(BaseModel):
@@ -129,6 +130,7 @@ def _record(row: dict[str, Any]) -> AttentionRecord:
         detail_label=detail_label,
         detail=detail,
         detail_url=normalize_display_value(row.get("detail_url")),
+        reminder_id=str(row.get("reminder_id") or ""),
     )
 
 

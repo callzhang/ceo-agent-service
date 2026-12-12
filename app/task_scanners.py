@@ -1173,13 +1173,16 @@ def _oa_handoff_principal_decisions(
 def reconcile_bound_oa_handoffs(
     store: AutoReplyStore, dws: Any, *, current_user_id: str | None = None,
     detail_cache: dict[str, Any] | None = None,
+    only_process: str | None = None,
 ) -> tuple[list[int], list[str]]:
     from app.consumer_purpose import PRINCIPAL_HANDOFF
 
     by_process: dict[str, list] = {}
     for row in store.list_current_operator_handoffs():
-        if row["action"] == PRINCIPAL_HANDOFF and row["oa_process_instance_id"]:
-            by_process.setdefault(row["oa_process_instance_id"], []).append(row)
+        process_id = row["oa_process_instance_id"]
+        if (row["action"] == PRINCIPAL_HANDOFF and process_id
+                and (only_process is None or process_id == only_process)):
+            by_process.setdefault(process_id, []).append(row)
     cache = detail_cache if detail_cache is not None else {}
     resolved: list[int] = []
     unreadable: list[str] = []

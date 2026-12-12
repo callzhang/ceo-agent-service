@@ -17,6 +17,7 @@ from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.web_api.attention import AttentionListEnvelope, group_attention_rows
 from app.web_api.attempts import build_attempt_detail, build_attempt_trigger
@@ -99,6 +100,16 @@ def _legacy_settings_error_message(body_text: str) -> str:
     if not match:
         return "保存失败，请检查字段"
     return unescape(re.sub(r"<[^>]+>", "", match.group(1))).strip() or "保存失败，请检查字段"
+
+
+class ReminderCloseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    note: str = Field(default="", max_length=500)
+
+
+class ReminderUndoRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(pattern=r"^[a-f0-9]{32}$")
 
 
 def register_console_routes(
@@ -860,6 +871,39 @@ def register_console_routes(
         if payload is None:
             return JSONResponse({"ok": False, "code": "not_found", "message": "Attempt not found", "details": {}}, status_code=404)
         return JSONResponse(item_envelope(payload), status_code=status)
+
+    @app.post("/api/console/attention/reminders/{attempt_id}/close")
+    def close_operator_reminder(attempt_id: int, payload: ReminderCloseRequest):
+        try:
+            token = store_factory().change_operator_reminder(attempt_id, note=payload.note.strip())
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return {"token": token}
+
+    @app.post("/api/console/attention/reminders/{attempt_id}/undo")
+    def undo_operator_reminder(attempt_id: int, payload: ReminderUndoRequest):
+        try:
+            store_factory().change_operator_reminder(attempt_id, undo_token=payload.token)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return {"token": payload.token}
+
+    @app.post("/api/console/attention/reminders/{attempt_id}/check")
+    def check_operator_reminder(attempt_id: int):
+        from app.task_scanners import reconcile_bound_oa_handoffs
+
+        store = store_factory()
+        row = next((row for row in store.list_current_operator_handoffs() if row["id"] == attempt_id), None)
+        if row is None:
+            raise HTTPException(409, "提醒已变化，请刷新查看结果。")
+        if dws_factory is None or not row["oa_process_instance_id"]:
+            raise HTTPException(409, "这条提醒暂时没有可核对的原系统记录。")
+        resolved, unreadable = reconcile_bound_oa_handoffs(
+            store, dws_factory(), only_process=row["oa_process_instance_id"],
+        )
+        if unreadable:
+            raise HTTPException(503, "暂时无法核对钉钉原审批。")
+        return {"closed": attempt_id in resolved}
 
     @app.get("/api/console/history/{attempt_id}/trigger")
     def console_history_trigger(attempt_id: int):

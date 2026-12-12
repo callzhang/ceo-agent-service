@@ -3927,6 +3927,8 @@ def _operator_handoff_attention_rows(
         PRINCIPAL_HANDOFF,
     )
 
+    from app.operator_reminders import reminder_mail_source
+
     rows = store.list_current_operator_handoffs()
     messages = {
         AUTHENTICATION_HANDOFF: ("账户认证由本人处理", "请账户本人通过正常登录流程完成认证。"),
@@ -3941,24 +3943,10 @@ def _operator_handoff_attention_rows(
             row["conversation_id"], row["trigger_message_id"], channel="dingtalk",
         ) is not None:
             continue
-        if row["action"] == EMAIL_APPROVAL_HANDOFF:
-            references = json.loads(row["evidence_refs"] or "[]")
-            mail_keys = {
-                (mailbox, message_id)
-                for prefix, mailbox, message_id in (
-                    ref.split(":", 2)
-                    for ref in references
-                    if isinstance(ref, str) and ref.startswith("mail:") and ref.count(":") >= 2
-                )
-                if mailbox and message_id
-            }
-            # Candidates can cite several mails. A unique source identity is
-            # required before keeping only the newest still-open handoff.
-            if len(mail_keys) == 1:
-                (mail_key,) = mail_keys
-                if mail_key in seen_mail:
-                    continue
-                seen_mail.add(mail_key)
+        if row["action"] == EMAIL_APPROVAL_HANDOFF and (mail_key := reminder_mail_source(row)):
+            if mail_key in seen_mail:
+                continue
+            seen_mail.add(mail_key)
         process_id = row["oa_process_instance_id"]
         if row["action"] == PRINCIPAL_HANDOFF and process_id:
             if process_id in seen_oa:
@@ -3973,6 +3961,7 @@ def _operator_handoff_attention_rows(
             "updated_at": str(row["updated_at"] or ""), "error": "",
             "root_cause": title, "detail_label": "处理方式",
             "detail": reason, "detail_url": f"/attempts/{int(row['id'])}",
+            "reminder_id": str(row["id"]),
         })
     return attention_rows
 
