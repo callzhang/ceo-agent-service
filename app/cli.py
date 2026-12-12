@@ -2469,6 +2469,10 @@ def scan_oa_approvals_command(
     scan_state = store.get_daily_scan_state(OA_PENDING_SCANNER) or {}
     if scan_error := str(scan_state.get("last_error") or "").strip():
         raise RuntimeError(f"scan-oa-approvals incomplete: {scan_error}")
+    if current_service_command_consumer_context() is not None and not settings.dry_run:
+        from app.operator_reminder_sources import reconcile_linked_operator_reminder
+
+        reconcile_linked_operator_reminder(store, dws)
     print(f"scan-oa-approvals queued={queued}", flush=True)
     return queued
 

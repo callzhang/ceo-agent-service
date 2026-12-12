@@ -1593,6 +1593,7 @@ def build_attempt_detail(
         "label": (
             "审批待处理" if oa_open_after_review
             else "待本人处理" if pending_operator_handoff
+            else "提醒已关闭" if historical_attempt.resolved_at and operator_reminder_events
             else _attempt_action_label_text(attempt)
         ),
         "status": display_status,
@@ -1677,7 +1678,9 @@ def build_attempt_detail(
         "operator_reminder": {
             "open": pending_operator_handoff,
             "events": operator_reminder_events,
-            "checkable": pending_operator_handoff and bool(attempt.oa_process_instance_id),
+            "checkable": pending_operator_handoff and attempt.action != AUTHENTICATION_HANDOFF,
+            "accepts_minutes": (pending_operator_handoff and attempt.action != AUTHENTICATION_HANDOFF
+                                and not attempt.oa_process_instance_id),
             "can_undo": bool(historical_attempt.resolved_at and operator_reminder_events
                              and operator_reminder_events[-1]["method"] == "manual"
                              and not current_generation_changed

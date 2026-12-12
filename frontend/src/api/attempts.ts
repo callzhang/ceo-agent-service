@@ -157,6 +157,7 @@ export interface ApprovalReview {
 export interface OperatorReminder {
   open: boolean;
   checkable: boolean;
+  accepts_minutes?: boolean;
   can_undo: boolean;
   events: Array<{ action: "close" | "reopen"; method: "manual" | "source"; at: string; token?: string; source?: string; url?: string; message: string }>;
 }

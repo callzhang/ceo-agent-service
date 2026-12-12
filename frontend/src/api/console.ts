@@ -1193,9 +1193,9 @@ export function undoOperatorReminder(id: string, token: string) {
   });
 }
 
-export function checkOperatorReminder(id: string) {
+export function checkOperatorReminder(id: string, minutesUrl = "") {
   return request<{ closed: boolean }>(`/api/console/attention/reminders/${encodeURIComponent(id)}/check`, {
-    method: "POST",
+    method: "POST", body: JSON.stringify({ minutes_url: minutesUrl }),
   });
 }
 
