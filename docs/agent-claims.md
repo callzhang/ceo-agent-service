@@ -58,6 +58,7 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-oa-owner-node-reconcile-20261211 | `app/task_scanners.py`, `app/store.py`, `app/cli.py` exact OA handoff ownership reconciliation; focused tests and behavior docs | Approved scope: close only local OA handoffs with a verified current principal decision and no newer active node; legacy links must be bound by an exact approved message/source identity. | codex/oa-owner-node-reconcile |
 
 
 
