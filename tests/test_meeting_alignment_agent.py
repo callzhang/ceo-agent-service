@@ -1974,13 +1974,10 @@ def test_date_only_todo_deadline_survives_planning_audit_and_correction():
     planner_prompt = build_meeting_alignment_prompt(source(), work_profile="", work_profile_source="test")
     invalid = payload | {"follow_up_todos": [todo | {"due": "2026-12-14"}]}
     repair_prompt = _meeting_alignment_repair_prompt(json.dumps(invalid))
-    for prompt in (planner_prompt, routed.calls[0]["prompt"], repair_prompt):
+    for prompt in (planner_prompt, repair_prompt):
         assert "把有依据的期限写入待办标题，due 填空字符串" in prompt
         assert "不得编造钟点" in prompt
-    assert "不得要求把纯日期填入 due" in routed.calls[0]["prompt"]
-    for prompt in (planner_prompt, routed.calls[0]["prompt"]):
-        assert "同一段逐字稿内的连续原文" in prompt
-        assert "期限出现在其他段落时，从完整逐字稿核对" in prompt
+    assert "原文没有明确钟点时，标题保留期限，due 留空即可" in routed.calls[0]["prompt"]
 
     args = DwsClient().build_todo_create_command(
         title=decision.follow_up_todos[0].title, executor_user_id="mina",
@@ -1988,6 +1985,40 @@ def test_date_only_todo_deadline_survives_planning_audit_and_correction():
     )
     assert args[args.index("--title") + 1] == todo["title"]
     assert "--due" not in args
+
+
+@pytest.mark.parametrize("source_excerpt", [None, "Avery 负责测算。……争取周一上班时完成。"])
+def test_meeting_todo_reaches_audit_with_assignment_and_deadline_in_different_paragraphs(source_excerpt):
+    from app.meeting_alignment_models import TranscriptLine
+
+    meeting = source()
+
+    meeting.transcript.extend([
+        TranscriptLine(speaker_name="Derek", text="Avery 负责测算。"),
+        TranscriptLine(speaker_name="Avery", text="争取周一上班时完成。"),
+    ])
+    todo = {
+        "kind": "delivery",
+        "title": "争取周一开始上班时交付测算初稿",
+        "executor_user_id": "mina",
+        "executor_name": "Avery",
+        "due": "",
+    }
+    if source_excerpt is not None:
+        todo["source_excerpt"] = source_excerpt
+    payload = summary_payload() | {"follow_up_todos": [todo]}
+
+    decision = MeetingAlignmentAgent(FakeMeetingCodex(payload)).decide(meeting)
+    routed = FakeRoutedMeetingExecution(_audit_result_json())
+    auditor = MeetingAlignmentAgent(MeetingAlignmentCodexRunner(routed_execution=routed))
+    auditor.audit(meeting, decision, run_id=9)
+
+    assert decision.follow_up_todos[0].title == todo["title"]
+    prompt = routed.calls[0]["prompt"]
+    assert "核对负责人、行动和实际期限" in prompt
+    assert "措辞不同或时区表示等价时无需修订" in prompt
+    assert "实际期限缺失、写错或无原文依据时，要求修订" in prompt
+    assert "同一段逐字稿内的连续原文" not in prompt
 
 
 @pytest.mark.parametrize("unusable_due", [

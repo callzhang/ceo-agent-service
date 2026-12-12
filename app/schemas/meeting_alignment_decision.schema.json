@@ -253,7 +253,8 @@
           "type": "string"
         },
         "source_excerpt": {
-          "minLength": 1,
+          "default": "",
+          "description": "Optional planner note. The auditor reads the original transcript.",
           "title": "Source Excerpt",
           "type": "string"
         },
@@ -268,8 +269,7 @@
         "kind",
         "title",
         "executor_user_id",
-        "executor_name",
-        "source_excerpt"
+        "executor_name"
       ],
       "title": "MeetingFollowUpTodo",
       "type": "object"

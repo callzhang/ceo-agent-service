@@ -238,7 +238,9 @@ class MeetingFollowUpTodo(StrictModel):
     title: str = Field(min_length=1, max_length=80)
     executor_user_id: str = Field(min_length=1)
     executor_name: str = Field(min_length=1)
-    source_excerpt: str = Field(min_length=1)
+    source_excerpt: str = Field(
+        default="", description="Optional planner note. The auditor reads the original transcript."
+    )
     due: str = Field(default="", description=MEETING_TODO_DEADLINE_RULE)
 
     @field_validator("due")
