@@ -58,7 +58,7 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-oa-handoff-reconciliation-20261211 | OA-bound principal handoff contract and guidance, `app/store.py` handoff binding and terminal reconciliation methods, `app/audit_web.py` handoff projection, `app/worker.py` principal handoff notification, `app/task_scanners.py` and `app/cli.py` related read-only-source reconciliation commands, focused tests and behavior docs; this row | Consolidate only verified business bindings, close local reminders after exact terminal OA readback, preserve audit and provider history. | Active in codex/oa-handoff-reconciliation. |
+| codex-oa-handoff-reconciliation-20261211 | OA-bound principal handoff contract and guidance, `app/store.py` handoff binding and terminal reconciliation methods, `app/audit_web.py` handoff projection, `app/worker.py` principal handoff notification, `app/task_scanners.py` and `app/cli.py` related read-only-source reconciliation and verified reminder supersession commands, focused tests and behavior docs; this row | Consolidate only verified business bindings, close local reminders after exact terminal OA readback, preserve audit and provider history. | Active in codex/oa-handoff-reconciliation. |
 
 
 
