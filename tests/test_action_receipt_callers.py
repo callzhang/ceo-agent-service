@@ -125,6 +125,57 @@ def test_independent_delivery_receipt_keeps_first_result_and_recovery_projection
     assert store.get_candidate_external_action("01") == saved
 
 
+@pytest.mark.parametrize("recovery", ["manual", "startup"])
+@pytest.mark.parametrize("stage", ["uncertain", "continues"])
+def test_message_receipt_cannot_settle_unfinished_reviewed_execution(receipt_store, recovery, stage):
+    store = receipt_store
+    target = {"user_id": "recipient"}
+    plan = {"outcome": "proposal", "continue_after_execution": stage == "continues", "proposal": {"actions": [
+        {"action_identity": "notice", "operation": "send", "target": target},
+        {"action_identity": "follow-up", "operation": "update", "target": {"id": "event"}},
+    ]}}
+    task, candidate, review, _ = _reviewed(store, options=False, result=plan)
+    execution = store.claim_candidate_execution(candidate["id"], review["id"], "worker", 60)
+    store.begin_candidate_action(execution["id"], "worker", 0, "message-key")
+    provider_result = {"receipt": "delivered"}
+    store.record_candidate_external_action(
+        execution["id"], "worker", 0, "message-key", "send", target, provider_result,
+    )
+    sent = store.record_completed_agent_message_delivery(
+        agent_run_id=review["audit_run_id"], external_action_key="message-key",
+        business_object_key=task.business_object_key, action_identity="notice", operation="send",
+        target_identifiers=target, conversation_id=task.conversation_id,
+        trigger_message_id=task.trigger_message_id, reply_text="Delivered notice.",
+        provider_result=provider_result,
+    )
+    store.begin_candidate_action(execution["id"], "worker", 1, "event-key")
+    if stage == "uncertain":
+        error = "external_action_uncertain"
+        progress_status = "uncertain"
+        store.finish_candidate_execution(
+            execution["id"], "worker", progress_status, {"outcome": "failed", "error": {"code": error}},
+            action_outcome=(1, "uncertain", {"reason": "unknown"}),
+        )
+    else:
+        error = "next_stage_unavailable"
+        progress_status = "done"
+        store.record_candidate_external_action(
+            execution["id"], "worker", 1, "event-key", "update", {"id": "event"}, {"receipt": "updated"},
+        )
+        store.finish_candidate_execution(execution["id"], "worker", progress_status, {"outcome": "executed"})
+    store.fail_reply_task(task.id, error, expected_execution_generation=task.execution_generation)
+
+    if recovery == "manual":
+        assert not store.resolve_reconciled_failed_reply_task(task.id, external_action_key="message-key")
+    else:
+        assert store.reconcile_failed_reply_tasks_with_recorded_deliveries() == 0
+
+    current = store.get_reply_task(task.id)
+    assert (current.status, current.error) == ("failed", error)
+    assert store.get_candidate_execution(candidate["id"])["status"] == progress_status
+    assert store.get_candidate_external_action(sent.external_action_key)["provider_result_json"] == '{"receipt":"delivered"}'
+
+
 def test_failed_audit_receipt_preserves_the_raw_recorded_provider_body(receipt_store, monkeypatch):
     from app.business_identity import external_action_key
     from app.dingtalk_send_evidence import DingTalkSendEvidenceDriver

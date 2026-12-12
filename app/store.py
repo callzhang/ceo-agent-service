@@ -520,6 +520,20 @@ NATIVE_CANDIDATE_EXECUTION_SQL = """select progress.consumer_run_id as id,
     join run_adopted_reviews review on review.audit_run_id=progress.approved_audit_run_id
     left join run_adopted_selections selection on selection.id=progress.selection_id"""
 
+# Individual message receipts can settle legacy tasks. When the current
+# generation has an approved plan, that plan must have finished execution.
+MESSAGE_DELIVERY_CAN_SETTLE_TASK_SQL = """not exists (
+    select 1 from run_adopted_results candidate
+    left join run_execution_progress progress on progress.consumer_run_id=candidate.consumer_run_id
+    where candidate.consumer_run_id=(
+        select run.id from runs run
+        join run_adopted_reviews review on review.consumer_run_id=run.id and review.decision='approve'
+        where run.task_id=tasks.id and run.execution_generation=tasks.execution_generation
+        order by run.proposal_revision desc, run.turn_attempt desc, run.id desc limit 1
+    ) and (progress.status is not 'done'
+        or json_extract(candidate.candidate_json, '$.continue_after_execution')=1)
+)"""
+
 REPLY_TASK_SQL = NATIVE_REPLY_TASK_CURRENT_SQL
 REPLY_TASK_CURRENT_SQL = NATIVE_REPLY_TASK_CURRENT_SQL
 REPLY_TASK_CLAIMED_SQL = NATIVE_REPLY_TASK_CLAIMED_SQL
@@ -12074,24 +12088,14 @@ class AutoReplyStore(
         *,
         external_action_key: str,
     ) -> bool:
-        """Close a failed task whose delivery has since been recorded.
-
-        A task can fail after its message was already delivered: the effect
-        escaped the ledger, so nothing downstream knew to stop, and the run
-        that produced it ended in an error anyway.  Once that delivery is
-        recorded, rerunning the task would send the message a second time, so
-        ``done`` is the only terminal state that matches what the recipient
-        actually received.  The row only moves when the ledger really holds
-        that delivery for this task's business object, which is what keeps this
-        from becoming a way to close a task nobody ever answered.
-        """
+        """Close a failed task whose recorded delivery proves completion."""
         key = external_action_key.strip()
         if not key:
             raise ValueError("external_action_key must be non-empty")
         with self._immediate_write_transaction() as db:
             task = db.execute(
-                f"select business_object_key from ({NATIVE_REPLY_TASK_CURRENT_SQL}) as reply_tasks "
-                "where id=? and status='failed'",
+                f"select business_object_key, {MESSAGE_DELIVERY_CAN_SETTLE_TASK_SQL} as can_settle "
+                f"from ({NATIVE_REPLY_TASK_CURRENT_SQL}) tasks where id=? and status='failed'",
                 (task_id,),
             ).fetchone()
             if task is None:
@@ -12111,6 +12115,8 @@ class AutoReplyStore(
             ).fetchone()
             if recorded is None or projected is None:
                 raise ValueError("reconciled delivery is not recorded for this task")
+            if not task["can_settle"]:
+                return False
             from app import task_entity_storage
             updated = task_entity_storage.update_task_cas(
                 db, task_id=task_id, expected={"status": "failed"},
@@ -12411,21 +12417,15 @@ class AutoReplyStore(
             return True
 
     def reconcile_failed_reply_tasks_with_recorded_deliveries(self) -> int:
-        """Close failed tasks whose completed provider action is in the ledger.
-
-        A process can fail after a provider has accepted the action.  The
-        external-action result and its History projection are both required to
-        prove that outcome.  Reprocessing such a task would duplicate a real
-        message, so the task's current lifecycle state is ``done`` even when a
-        subsequent Audit run failed to serialize its own result.
-        """
+        """Close tasks when verified delivery and execution state prove completion."""
         with self._immediate_write_transaction() as db:
             from app import task_entity_storage
             from app.action_storage import NATIVE_EXTERNAL_ACTION_RESULT_SQL
             candidates = db.execute(
                 f"""select tasks.id,tasks.status,tasks.execution_generation
                 from ({NATIVE_REPLY_TASK_CURRENT_SQL}) tasks
-                where tasks.status in ('failed','needs_human') and exists(
+                where tasks.status in ('failed','needs_human')
+                  and {MESSAGE_DELIVERY_CAN_SETTLE_TASK_SQL} and exists(
                   select 1 from ({NATIVE_EXTERNAL_ACTION_RESULT_SQL}) actions
                   join ({SENT_REPLY_SQL}) replies
                     on replies.external_action_key=actions.external_action_key

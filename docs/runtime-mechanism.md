@@ -1130,6 +1130,8 @@ Reply Task。它独立于同步业务 worker，因此即使该 worker 卡在单�
 启动恢复 `reconcile_done_reply_tasks_with_failed_current_run` 会校正当前执行代最新 run 为
 `failed`、但 task 投影误为 `done` 的回复任务，并保留成功外部动作和已收口错误的排除条件。
 
+启动和手动回执恢复共用同一个结案条件。若当前执行代已有获批方案，最新获批方案必须已完成系统执行且无需继续下一阶段，才能用消息回执修复任务完成状态。已送达的消息继续显示在 History，未完成的动作或阶段仍以执行结果为准。
+
 ## 进程、租约和恢复
 
 - 生产入口是 launchd 管理的 `com.ceo-agent-service.main`，由 supervisor 管理 worker 和 audit-web。

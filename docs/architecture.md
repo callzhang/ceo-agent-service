@@ -482,6 +482,8 @@ key 是 `manual:<attempt 编号>`；该 attempt 在反馈到达之后又有一�
 服务启动时，`reconcile_done_reply_tasks_with_failed_current_run` 只把当前执行代的最新 run 确为
 `failed`、且没有成功外部动作或已收口错误的 `done` task 改回真实失败投影。
 
+启动和手动回执恢复共用同一个结案条件。若当前执行代已有获批方案，最新获批方案必须已完成系统执行且无需继续下一阶段，才能用消息回执修复任务完成状态。已送达的消息继续显示在 History，未完成的动作或阶段仍以执行结果为准。
+
 Service supervisor 启动主 service 后，等待该进程完成启动期任务恢复并通过一次性管道发出 ready 信号，才启动 Email worker。主 service 在运行中重启时，supervisor 先停止 Email worker，再等待新 service 的恢复信号后重新启动它；Audit web 保持独立。这样恢复流程不会把另一个刚启动消费者领取的 Reply task 误判为上次进程遗留。
 
 只有明确的操作员决定可以关闭失败的 Reply task（任何失败原因，包括 `external_action_uncertain`；Derek 2026-12-10 起不再限于后者）：先读取
