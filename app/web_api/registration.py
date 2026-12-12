@@ -112,6 +112,11 @@ class ReminderUndoRequest(BaseModel):
     token: str = Field(pattern=r"^[a-f0-9]{32}$")
 
 
+class ReminderCheckRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    minutes_url: str = Field(default="", max_length=512)
+
+
 def register_console_routes(
     app: FastAPI,
     store_factory: Callable[[], Any],
@@ -889,21 +894,47 @@ def register_console_routes(
         return {"token": payload.token}
 
     @app.post("/api/console/attention/reminders/{attempt_id}/check")
-    def check_operator_reminder(attempt_id: int):
+    def check_operator_reminder(attempt_id: int, payload: ReminderCheckRequest | None = None):
+        from app.operator_reminder_sources import (
+            ReminderAssessmentUnavailable, check_linked_operator_reminder, minutes_reference,
+        )
         from app.task_scanners import reconcile_bound_oa_handoffs
 
         store = store_factory()
         row = next((row for row in store.list_current_operator_handoffs() if row["id"] == attempt_id), None)
         if row is None:
             raise HTTPException(409, "提醒已变化，请刷新查看结果。")
-        if dws_factory is None or not row["oa_process_instance_id"]:
-            raise HTTPException(409, "这条提醒暂时没有可核对的原系统记录。")
-        resolved, unreadable = reconcile_bound_oa_handoffs(
-            store, dws_factory(), only_process=row["oa_process_instance_id"],
-        )
-        if unreadable:
-            raise HTTPException(503, "暂时无法核对钉钉原审批。")
-        return {"closed": attempt_id in resolved}
+        if dws_factory is None:
+            raise HTTPException(503, "原系统暂时无法核对。")
+        dws = dws_factory()
+        url = payload.minutes_url.strip() if payload else ""
+        if row["oa_process_instance_id"]:
+            if url:
+                raise HTTPException(422, "已有原审批的提醒通过钉钉 OA 核对。")
+            resolved, unreadable = reconcile_bound_oa_handoffs(
+                store, dws, only_process=row["oa_process_instance_id"],
+            )
+            if unreadable:
+                raise HTTPException(503, "暂时无法核对钉钉原审批。")
+            return {"closed": attempt_id in resolved}
+        key = minutes_reference(url) if url.startswith("https://") else ""
+        if url and not key:
+            raise HTTPException(422, "请输入钉钉听记的原始链接。")
+        try:
+            return {"closed": check_linked_operator_reminder(store, dws, row, minutes_id=key)}
+        except (DwsError, ReminderAssessmentUnavailable) as exc:
+            raise HTTPException(503, "原系统证据暂时无法核对，提醒仍保留。") from exc
+
+    @app.get("/api/console/attention/reminders/{attempt_id}/evidence")
+    def operator_reminder_evidence(attempt_id: int):
+        from app.operator_reminders import reminder_events
+
+        attempt = store_factory().get_reply_attempt(attempt_id)
+        events = reminder_events(attempt.resolution) if attempt else []
+        source = next((event for event in reversed(events) if event["method"] == "source"), None)
+        if source is None:
+            raise HTTPException(404, "这条提醒暂无已保存的原系统证据。")
+        return {key: value for key, value in source.items() if key != "url"}
 
     @app.get("/api/console/history/{attempt_id}/trigger")
     def console_history_trigger(attempt_id: int):

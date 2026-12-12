@@ -12713,7 +12713,10 @@ class AutoReplyStore(
                         or observed_attempts.get(row["id"]) != row["agent_run_id"]):
                     continue
                 events = reminder_events(row["resolution"])
-                events.append({"action": "close", "method": "source", "at": stamp, **evidence})
+                event = {"action": "close", "method": "source", "at": stamp, **evidence}
+                if not event.get("url"):
+                    event["url"] = f"/api/console/attention/reminders/{row['id']}/evidence"
+                events.append(event)
                 update_action(db, "reply_attempts", row["id"], {
                     "resolved_at": stamp,
                     "resolution": reminder_resolution(events),

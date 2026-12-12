@@ -212,6 +212,7 @@ function HumanDecisionBasis({ detail }: { detail: AttemptDetail }) {
 
 function OperatorReminderPanel({ detail, refresh }: { detail: AttemptDetail; refresh: () => Promise<void> }) {
   const [note, setNote] = useState("");
+  const [minutesUrl, setMinutesUrl] = useState("");
   const [working, setWorking] = useState(false);
   const [result, setResult] = useState("");
   const [failed, setFailed] = useState(false);
@@ -226,7 +227,7 @@ function OperatorReminderPanel({ detail, refresh }: { detail: AttemptDetail; ref
     setFailed(false);
     try {
       if (action === "check") {
-        const status = await checkOperatorReminder(id);
+        const status = await checkOperatorReminder(id, minutesUrl);
         setResult(status.closed ? "已根据原系统证据关闭提醒。" : "原系统暂未确认办结，提醒继续保留。");
       } else if (action === "close") {
         await closeOperatorReminder(id, note);
@@ -250,6 +251,11 @@ function OperatorReminderPanel({ detail, refresh }: { detail: AttemptDetail; ref
     {reminder.open && <>
       <label htmlFor="operator-reminder-note">关闭备注（可选）</label>
       <textarea id="operator-reminder-note" maxLength={500} value={note} onChange={(event) => setNote(event.target.value)} />
+      {reminder.accepts_minutes && <details>
+        <summary>提供相关会议纪要</summary>
+        <label htmlFor="operator-reminder-minutes">钉钉听记链接</label>
+        <input id="operator-reminder-minutes" type="url" maxLength={512} value={minutesUrl} onChange={(event) => setMinutesUrl(event.target.value)} />
+      </details>}
       <div className="attention-links">
         <button type="button" className="secondary-button" disabled={working} onClick={() => void update("close")}>关闭提醒</button>
         {reminder.checkable && <button type="button" className="secondary-button" disabled={working} onClick={() => void update("check")}>核对处理结果</button>}
