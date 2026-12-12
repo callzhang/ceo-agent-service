@@ -58,6 +58,7 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-partial-execution-settlement-20261211 | app/store.py message-receipt recovery; tests/test_action_receipt_callers.py; docs/architecture.md; docs/runtime-mechanism.md | Keep reviewed task settlement with the reviewed execution and correct current projection for task 423485. | 2026-12-11 |
 
 
 
