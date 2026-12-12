@@ -258,6 +258,7 @@
           "type": "string"
         },
         "due": {
+          "description": "原文给出明确钟点时，due 填有来源依据的带时区 ISO 8601 日期时间。只有日期、星期或‘上班时’等没有明确钟点的表达时，把有依据的期限写入待办标题，due 填空字符串，保留‘争取’等限定词，将期限对应到具体交付，不得编造钟点。没有期限时 due 留空。",
           "title": "Due",
           "type": "string"
         }
@@ -484,7 +485,7 @@
       "type": "array"
     },
     "follow_up_todos": {
-      "description": "Separate DingTalk TODOs for verified owners. Set due only when the meeting supplies a deadline.",
+      "description": "Separate DingTalk TODOs for verified owners. 原文给出明确钟点时，due 填有来源依据的带时区 ISO 8601 日期时间。只有日期、星期或‘上班时’等没有明确钟点的表达时，把有依据的期限写入待办标题，due 填空字符串，保留‘争取’等限定词，将期限对应到具体交付，不得编造钟点。没有期限时 due 留空。",
       "items": {
         "$ref": "#/$defs/MeetingFollowUpTodo"
       },

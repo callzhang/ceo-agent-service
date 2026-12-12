@@ -1954,6 +1954,65 @@ def test_audit_prompt_explains_how_to_review_a_decision_not_to_send():
     assert "候选是“不发送”的决定" in routed.calls[0]["prompt"]
 
 
+def test_date_only_todo_deadline_survives_planning_audit_and_correction():
+    from app.dws_client import DwsClient
+    from app.meeting_alignment_agent import _meeting_alignment_repair_prompt
+
+    todo = {
+        "kind": "delivery",
+        "title": "争取周一上班时交付测算初稿",
+        "executor_user_id": "mina",
+        "executor_name": "Avery",
+        "source_excerpt": "Avery，争取周一上班时交付测算初稿。",
+        "due": "",
+    }
+    payload = valid_send_decision() | {"follow_up_todos": [todo]}
+    decision = parse_meeting_alignment_decision(json.dumps(payload))
+    routed = FakeRoutedMeetingExecution(_audit_result_json())
+    agent = MeetingAlignmentAgent(MeetingAlignmentCodexRunner(routed_execution=routed))
+    agent.audit(source(), decision, run_id=9)
+    planner_prompt = build_meeting_alignment_prompt(source(), work_profile="", work_profile_source="test")
+    invalid = payload | {"follow_up_todos": [todo | {"due": "2026-12-14"}]}
+    repair_prompt = _meeting_alignment_repair_prompt(json.dumps(invalid))
+    for prompt in (planner_prompt, routed.calls[0]["prompt"], repair_prompt):
+        assert "把有依据的期限写入待办标题，due 填空字符串" in prompt
+        assert "不得编造钟点" in prompt
+    assert "不得要求把纯日期填入 due" in routed.calls[0]["prompt"]
+
+    args = DwsClient().build_todo_create_command(
+        title=decision.follow_up_todos[0].title, executor_user_id="mina",
+        due=decision.follow_up_todos[0].due, priority=20,
+    )
+    assert args[args.index("--title") + 1] == todo["title"]
+    assert "--due" not in args
+
+
+@pytest.mark.parametrize("invalid_due", ["周一", "2026-12-14", "2026-12-14T09:30:00", "2026-12-14T26:00:00+08:00"])
+def test_todo_due_rejects_non_timestamp_values(invalid_due):
+    from app.meeting_alignment_models import MeetingFollowUpTodo
+
+    with pytest.raises(ValidationError, match="ISO 8601.*timezone"):
+        MeetingFollowUpTodo(
+            kind="delivery", title="提交测算初稿", executor_user_id="mina",
+            executor_name="Avery", source_excerpt="请提交测算初稿。", due=invalid_due,
+        )
+
+
+def test_todo_due_preserves_the_verified_zoned_timestamp():
+    from app.dws_client import DwsClient
+    from app.meeting_alignment_models import MeetingFollowUpTodo
+
+    due = "2026-12-14T09:30:00+08:00"
+    todo = MeetingFollowUpTodo(
+        kind="delivery", title="提交测算初稿", executor_user_id="mina",
+        executor_name="Avery", source_excerpt="周一上午九点半提交测算初稿。", due=due,
+    )
+    args = DwsClient().build_todo_create_command(
+        title=todo.title, executor_user_id=todo.executor_user_id, due=todo.due, priority=20,
+    )
+    assert args[args.index("--due") + 1] == due
+
+
 def test_planner_and_audit_compare_group_purpose_with_whole_meeting_summary():
     decision = MeetingAlignmentDecision.model_validate(valid_send_decision())
     routed = FakeRoutedMeetingExecution(_audit_result_json())

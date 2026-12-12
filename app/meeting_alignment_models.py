@@ -215,19 +215,33 @@ class MeetingCalendarReference(StrictModel):
     start_time: str = Field(min_length=1)
 
 
+MEETING_TODO_DEADLINE_RULE = (
+    "原文给出明确钟点时，due 填有来源依据的带时区 ISO 8601 日期时间。"
+    "只有日期、星期或‘上班时’等没有明确钟点的表达时，把有依据的期限写入待办标题，due 填空字符串，"
+    "保留‘争取’等限定词，将期限对应到具体交付，不得编造钟点。没有期限时 due 留空。"
+)
+
+
 class MeetingFollowUpTodo(StrictModel):
     kind: Literal["organize_meeting", "delivery", "decision"]
     title: str = Field(min_length=1, max_length=80)
     executor_user_id: str = Field(min_length=1)
     executor_name: str = Field(min_length=1)
     source_excerpt: str = Field(min_length=1)
-    due: str
+    due: str = Field(description=MEETING_TODO_DEADLINE_RULE)
 
     @field_validator("due")
     @classmethod
     def validate_due(cls, value: str) -> str:
-        if value and datetime.fromisoformat(value).utcoffset() is None:
-            raise ValueError("todo due must include the timezone")
+        if not value:
+            return value
+        message = "todo due must be an ISO 8601 datetime with timezone or an empty string"
+        try:
+            parsed = datetime.fromisoformat(value)
+        except ValueError as exc:
+            raise ValueError(message) from exc
+        if parsed.utcoffset() is None:
+            raise ValueError(message)
         return value
 
 
@@ -608,7 +622,7 @@ class MeetingAlignmentDecision(StrictModel):
     )
     follow_up_todos: list[MeetingFollowUpTodo] = Field(
         default_factory=list,
-        description="Separate DingTalk TODOs for verified owners. Set due only when the meeting supplies a deadline.",
+        description="Separate DingTalk TODOs for verified owners. " + MEETING_TODO_DEADLINE_RULE,
     )
     ordinary_follow_up_messages: list[OrdinaryMeetingFollowUp] = Field(
         default_factory=list,
