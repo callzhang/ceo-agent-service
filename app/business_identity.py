@@ -34,6 +34,27 @@ def oa_identifiers_from_text(text: str) -> tuple[str, str]:
     return "", ""
 
 
+def oa_process_ids_from_message(text: str) -> set[str]:
+    """Read DingTalk OA process IDs from official links in an exact source message."""
+    process_ids = set()
+    for link in re.findall(r"(?:dingtalk|https)://[^\s\]\)<>]+", text):
+        parsed = urlsplit(link)
+        links = [link]
+        if (parsed.scheme, parsed.hostname, parsed.path) == (
+            "dingtalk", "dingtalkclient", "/action/open_platform_link",
+        ):
+            query = parse_qs(parsed.query)
+            links = query.get("pcLink", []) + query.get("mobileLink", [])
+        for candidate in links:
+            target = urlsplit(candidate)
+            if (target.scheme, target.hostname) != ("https", "aflow.dingtalk.com"):
+                continue
+            process_id, _ = oa_identifiers_from_url(candidate)
+            if process_id:
+                process_ids.add(process_id)
+    return process_ids
+
+
 def reply_business_object_key(
     *,
     channel: str,

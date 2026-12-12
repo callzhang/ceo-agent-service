@@ -528,6 +528,10 @@ def build_parser() -> argparse.ArgumentParser:
                 "--bind", action="append", default=[], metavar="ATTEMPT=OA_PROCESS",
                 help="Bind an explicitly reviewed legacy reminder to its exact cited OA process.",
             )
+            subparser.add_argument(
+                "--source-message", metavar="MESSAGE_ID",
+                help="Read an original DingTalk message cited by one --bind reminder.",
+            )
         if command == "read-oa-approval-detail":
             subparser.add_argument("--instance-id", required=True)
         if command == "read-dingteam-okr":
@@ -2487,7 +2491,9 @@ def reconcile_duplicate_handoffs_command(settings: WorkerSettings, replacements:
     return 0
 
 
-def reconcile_oa_handoffs_command(settings: WorkerSettings, bindings: list[str]) -> int:
+def reconcile_oa_handoffs_command(
+    settings: WorkerSettings, bindings: list[str], *, source_message_id: str | None = None,
+) -> int:
     from app.task_scanners import oa_handoff_process_detail, reconcile_bound_oa_handoffs
 
     store = AutoReplyStore(settings.db_path)
@@ -2502,6 +2508,13 @@ def reconcile_oa_handoffs_command(settings: WorkerSettings, bindings: list[str])
         if not attempt_id.isdecimal() or not process_id or process_id != process_id.strip():
             raise ValueError("--bind must be ATTEMPT=OA_PROCESS")
         pairs.append((int(attempt_id), process_id))
+    source_message = None
+    if source_message_id is not None:
+        if len(pairs) != 1:
+            raise ValueError("--source-message requires exactly one --bind")
+        source_message = dws.read_exact_message_by_id(source_message_id)
+        if source_message is None:
+            raise ValueError("Could not read the exact original DingTalk message")
     detail_cache = {}
     for process_id in dict.fromkeys(process_id for _, process_id in pairs):
         payload = dws.read_oa_process_instance_openapi(process_id)
@@ -2509,7 +2522,7 @@ def reconcile_oa_handoffs_command(settings: WorkerSettings, bindings: list[str])
         detail_cache[process_id] = payload
     bound, not_current = [], []
     for attempt_id, process_id in pairs:
-        if store.bind_legacy_oa_handoff(attempt_id, process_id):
+        if store.bind_legacy_oa_handoff(attempt_id, process_id, source_message=source_message):
             bound.append(attempt_id)
         else:
             not_current.append(attempt_id)
@@ -4978,7 +4991,7 @@ def main() -> None:
     elif args.command == "reconcile-duplicate-handoffs":
         return reconcile_duplicate_handoffs_command(settings, args.replace)
     elif args.command == "reconcile-oa-handoffs":
-        return reconcile_oa_handoffs_command(settings, args.bind)
+        return reconcile_oa_handoffs_command(settings, args.bind, source_message_id=args.source_message)
     elif args.command == "read-oa-approval-detail":
         read_oa_approval_detail_command(settings, process_instance_id=args.instance_id)
     elif args.command == "read-dingteam-okr":

@@ -99,7 +99,7 @@ from app.agent_cron.models import (
     ScheduledTaskSnapshot,
     ensure_utc_datetime,
 )
-from app.business_identity import oa_identifiers_from_url, reply_business_object_key
+from app.business_identity import oa_identifiers_from_url, oa_process_ids_from_message, reply_business_object_key
 from app.state_definitions import state_projection
 from app.state_storage import insert_state, state_json_field, update_state_rows, upsert_state
 from app.business_definitions import (
@@ -12535,7 +12535,7 @@ class AutoReplyStore(
             )
             select h.id,t.id as task_id,h.action,h.conversation_id,h.trigger_message_id,
                    h.conversation_title,h.updated_at,h.audit_summary,h.oa_process_instance_id,
-                   h.agent_run_id,t.execution_generation,
+                   h.agent_run_id,t.execution_generation,i.trigger_create_time,
                    json_extract(candidate.candidate_json, '$.purpose_output.evidence_refs') as evidence_refs
             from handoffs h join runs r on r.id=h.agent_run_id
             join tasks t on t.id=r.task_id and t.kind='reply' and t.status='done'
@@ -12557,7 +12557,9 @@ class AutoReplyStore(
         with self._connect() as db:
             return self._current_operator_handoffs(db)
 
-    def bind_legacy_oa_handoff(self, attempt_id: int, process_instance_id: str) -> bool:
+    def bind_legacy_oa_handoff(
+        self, attempt_id: int, process_instance_id: str, *, source_message: DingTalkMessage | None = None,
+    ) -> bool:
         from app.consumer_purpose import PRINCIPAL_HANDOFF, oa_handoff_evidence_ids
 
         with self._immediate_write_transaction() as db:
@@ -12565,8 +12567,18 @@ class AutoReplyStore(
                         if row["id"] == attempt_id and row["action"] == PRINCIPAL_HANDOFF), None)
             if row is None:
                 return False
-            if oa_handoff_evidence_ids(json.loads(row["evidence_refs"] or "[]")) != {process_instance_id}:
-                raise ValueError("原审核结果没有唯一匹配的 OA 引用")
+            refs = json.loads(row["evidence_refs"] or "[]")
+            cited_processes = oa_handoff_evidence_ids(refs)
+            if not cited_processes and source_message is not None:
+                message_id = source_message.open_message_id
+                if (
+                    (message_id in refs or f"message:{message_id}" in refs)
+                    and source_message.open_conversation_id == row["conversation_id"]
+                    and not source_message.is_recalled()
+                ):
+                    cited_processes = oa_process_ids_from_message(source_message.content)
+            if cited_processes != {process_instance_id}:
+                raise ValueError("原审核结果或其引用的原消息没有唯一匹配的 OA 引用")
             if row["oa_process_instance_id"]:
                 if row["oa_process_instance_id"] != process_instance_id:
                     raise ValueError("原提醒已绑定另一个 OA 流程")
@@ -12609,6 +12621,26 @@ class AutoReplyStore(
     def resolve_terminal_oa_handoffs(
         self, process_instance_id: str, observed_status: str, observed_attempts: Mapping[int, int],
     ) -> list[int]:
+        return self._resolve_current_oa_handoffs(
+            process_instance_id,
+            f"DingTalk OA {process_instance_id} reached terminal state {observed_status}.",
+            observed_attempts,
+        )
+
+    def resolve_decided_oa_handoffs(
+        self, process_instance_id: str, task_id: str, result: str,
+        observed_attempts: Mapping[int, int],
+    ) -> list[int]:
+        return self._resolve_current_oa_handoffs(
+            process_instance_id,
+            f"DingTalk OA {process_instance_id} node {task_id}: {result}. "
+            "DingTalk returned no current node assigned to the principal.",
+            observed_attempts,
+        )
+
+    def _resolve_current_oa_handoffs(
+        self, process_instance_id: str, resolution: str, observed_attempts: Mapping[int, int],
+    ) -> list[int]:
         """Settle only the exact handoff versions observed before the provider read."""
         from app.consumer_purpose import PRINCIPAL_HANDOFF
 
@@ -12623,7 +12655,7 @@ class AutoReplyStore(
                     continue
                 update_action(db, "reply_attempts", row["id"], {
                     "resolved_at": db.execute("select current_timestamp").fetchone()[0],
-                    "resolution": f"DingTalk OA {process_instance_id} reached terminal state {observed_status}.",
+                    "resolution": resolution,
                 })
                 resolved.append(row["id"])
             return resolved

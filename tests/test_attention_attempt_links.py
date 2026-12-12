@@ -492,7 +492,8 @@ def _approved_principal_handoff(tmp_path, message_id, process_id, *, typed_bindi
         "summary": "OA approval awaiting decision.",
         "target": {"conversation_id": task.conversation_id, "message_id": task.trigger_message_id},
         "payload": {"oa_process_instance_id": process_id} if typed_binding else {},
-        "evidence_refs": [f"message:{task.trigger_message_id}", f"dingtalk-oa:{process_id}"]
+        "evidence_refs": [f"message:{task.trigger_message_id}"]
+        + ([f"dingtalk-oa:{process_id}"] if process_id else [])
         + ([f"message:{original_message}"] if original_message else []),
         "risk": "high", "confidence": 1.0, "rule_coverage": 1.0, "information_completeness": 1.0,
     }
@@ -571,6 +572,75 @@ def test_exact_terminal_oa_readback_only_resolves_bound_current_handoffs(tmp_pat
     for attempt in (running, unavailable, mismatch):
         assert not store.get_reply_attempt(attempt).resolved_at
     assert reconcile_bound_oa_handoffs(store, dws)[0] == []
+
+
+@pytest.mark.parametrize(
+    ("later_owner", "later_status", "finish_time", "resolved"),
+    [
+        ("someone-else", "RUNNING", "2026-10-04T00:01:00+08:00", True),
+        ("principal", "RUNNING", "2026-10-04 00:01:00", False),
+        ("principal", "PAUSED", "2026-10-04 00:01:00", False),
+        ("", "RUNNING", "2026-10-04 00:01:00", False),
+        ("someone-else", "RUNNING", "2026-10-03 23:59:59", False),
+    ],
+)
+def test_oa_handoff_resolves_only_after_principal_decision(
+    tmp_path, later_owner, later_status, finish_time, resolved,
+):
+    from app.task_scanners import reconcile_bound_oa_handoffs
+
+    class OA:
+        def get_current_user_id(self):
+            return "principal"
+
+        def read_oa_process_instance_openapi(self, process_id):
+            return {
+                "process_instance_id": process_id,
+                "status": "RUNNING",
+                "tasks": [
+                    {"task_id": "first", "user_id": "principal", "status": "COMPLETED",
+                     "task_result": "AGREE", "finish_time": finish_time},
+                    {"task_id": "later", "user_id": later_owner, "status": later_status},
+                ],
+            }
+
+    store, _, attempt = _approved_principal_handoff(
+        tmp_path, "reminder", "process", typed_binding=True,
+    )
+    assert reconcile_bound_oa_handoffs(store, OA()) == ([attempt] if resolved else [], [])
+    row = store.get_reply_attempt(attempt)
+    assert bool(row.resolved_at) is resolved
+    if resolved:
+        assert "first" in row.resolution and "OA_NODE_APPROVED" in row.resolution
+        assert row.action == "handoff_principal" and row.send_status == "skipped"
+
+
+def test_legacy_oa_handoff_binds_only_to_the_reviewed_original_message(tmp_path):
+    from urllib.parse import urlencode
+
+    from app.dingtalk_models import DingTalkMessage
+
+    store, task, attempt = _approved_principal_handoff(
+        tmp_path, "reminder", "", original_message="original-card",
+    )
+    link = "https://aflow.dingtalk.com/dingtalk/pc/query/pchomepage.htm?procInstId=exact"
+    card_link = "dingtalk://dingtalkclient/action/open_platform_link?" + urlencode({"pcLink": link})
+    message = DingTalkMessage(
+        open_conversation_id=task.conversation_id, open_message_id="original-card",
+        conversation_title=task.conversation_title, single_chat=True, sender_name="OA",
+        create_time="2026-10-04 00:00:00", content=f"[审批详情]({card_link})",
+    )
+    for source in (
+        message.model_copy(update={"open_message_id": "unreviewed"}),
+        message.model_copy(update={"open_conversation_id": "other-conversation"}),
+        message.model_copy(update={"content": "https://example.test/?procInstId=exact"}),
+        message.model_copy(update={"content": f"{link} {link.replace('exact', 'different')}"}),
+    ):
+        with pytest.raises(ValueError, match="引用"):
+            store.bind_legacy_oa_handoff(attempt, "exact", source_message=source)
+        assert not store.get_reply_attempt(attempt).oa_process_instance_id
+    assert store.bind_legacy_oa_handoff(attempt, "exact", source_message=message)
+    assert store.get_reply_attempt(attempt).oa_process_instance_id == "exact"
 
 
 def test_attention_prefers_the_current_oa_queue_record_over_its_chat_reminder(tmp_path, monkeypatch):
