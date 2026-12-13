@@ -59,6 +59,7 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-architecture-multitarget-receipts | app/meeting_alignment.py; app/meeting_alignment_delivery.py; app/meeting_store.py confirmed restore only; tests/test_meeting_confirmed_recovery.py; scoped architecture/runtime/recovery/spec docs; this row | Separately approved periodic reconciliation of each original sent Meeting message before recording delivery and continuing only the original calendar. | 2026-12-13 |
 
 
 

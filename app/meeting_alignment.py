@@ -52,10 +52,12 @@ from app.meeting_alignment_agent import (
 from app.meeting_alignment_delivery import (
     MeetingDeliveryError,
     MeetingDeliveryResult,
+    MeetingDirectDeliveryResult,
     MeetingPreDispatchTargetError,
     MeetingDeliveryRetry,
     deliver_meeting_alignment,
     meeting_delivery_conversation_id,
+    meeting_followup_delivery_plan,
     prepared_meeting_matches_approved_summary,
     resolve_meeting_creator_identity,
 )
@@ -942,6 +944,8 @@ class MeetingReceiptReadback:
     delivery_key: str
     message: PreparedOutboundMessage
     provider_receipt: dict[str, Any]
+    ordinary_deliveries: tuple[MeetingDirectDeliveryResult, ...] = ()
+    private_deliveries: tuple[MeetingDirectDeliveryResult, ...] = ()
 
     @property
     def version(self) -> str:
@@ -959,7 +963,24 @@ class MeetingReceiptReadback:
         return hashlib.sha256(bound.encode()).hexdigest()
 
     def verified_by(self, dws: Any) -> bool:
-        return dws.verify_message_send_result(self.provider_receipt).get("state") == "sent"
+        followups = self.ordinary_deliveries + self.private_deliveries
+        receipts = [self.provider_receipt, *(delivery.send_result for delivery in followups)]
+        verified_ids = set()
+        for receipt in receipts:
+            verification = dws.verify_message_send_result(receipt)
+            if verification.get("state") != "sent":
+                return False
+            if followups:
+                # A provider task or exact native message can prove only one planned delivery.
+                task_id = verification.get("open_task_id")
+                identity = (
+                    ("task", task_id) if task_id
+                    else ("message", (verification.get("readback") or {}).get("messageId"))
+                )
+                if not identity[1] or identity in verified_ids:
+                    return False
+                verified_ids.add(identity)
+        return True
 
     def original_meeting_evidence(self) -> CalendarMeetingEvidence | None:
         try:
@@ -980,6 +1001,8 @@ class MeetingReceiptReadback:
             target_kind=job.target_kind, target_id=job.target_id, target_title=job.target_title,
             resolved_mentions=[], unresolved_mention_names=[], send_result=self.provider_receipt,
             message_text=self.message.final_body,
+            ordinary_follow_up_deliveries=list(self.ordinary_deliveries),
+            sensitive_private_deliveries=list(self.private_deliveries),
         )
         return store.restore_confirmed_meeting_delivery(
             job, key=self.delivery_key, prepared=self.message, receipt=self.provider_receipt,
@@ -987,12 +1010,22 @@ class MeetingReceiptReadback:
         )
 
 
-def meeting_receipt_for_readback(store: AutoReplyStore, job_id: int) -> MeetingReceiptReadback | None:
+def meeting_receipt_for_readback(
+    store: AutoReplyStore, job_id: int, *, automatic: bool = False,
+) -> MeetingReceiptReadback | None:
     job = store.get_meeting_alignment_job(job_id)
     if job is None or job.status != "failed" or job.locked_at or job.send_result_json != "{}":
         return None
     decision, _ = load_persisted_meeting_alignment_decision(job.decision_json)
-    if decision.ordinary_follow_up_messages or decision.sensitive_private_messages or decision.target is None:
+    if decision.target is None:
+        return None
+    if automatic:
+        if (
+            decision.action != "send" or decision.follow_up_todos
+            or not meeting_decision_audit_is_approved(job.decision_json)
+        ):
+            return None
+    elif decision.ordinary_follow_up_messages or decision.sensitive_private_messages:
         return None
     if decision.target.kind != job.target_kind:
         return None
@@ -1009,12 +1042,36 @@ def meeting_receipt_for_readback(store: AutoReplyStore, job_id: int) -> MeetingR
     )
     prepared = store.get_outbound_postfix("dingtalk", key)
     receipt = store.get_outbound_postfix_receipt("dingtalk", key)
-    if prepared is None or not isinstance(receipt, dict) or store.get_outbound_postfix("dingtalk", f"{key}:sensitive"):
+    if prepared is None or not isinstance(receipt, dict):
         return None
-    store.verify_meeting_alignment_target(
-        key, target_kind=binding_target_kind, target_id=target_id
-    )
-    return MeetingReceiptReadback(job, key, prepared, receipt)
+    ordinary_plan, private_plan = meeting_followup_delivery_plan(decision, legacy_key, key)
+    split_key = f"{key}:sensitive"
+    if not any(private_key == split_key for _, private_key in private_plan):
+        if store.get_outbound_postfix("dingtalk", split_key) is not None:
+            return None
+    store.verify_meeting_alignment_target(key, target_kind=binding_target_kind, target_id=target_id)
+    if automatic and not prepared_meeting_matches_approved_summary(prepared, decision):
+        return None
+    deliveries = []
+    for plan in (ordinary_plan, private_plan):
+        direct_deliveries = []
+        for message, message_key in plan:
+            direct = store.get_outbound_postfix("dingtalk", message_key)
+            direct_receipt = store.get_outbound_postfix_receipt("dingtalk", message_key)
+            if (
+                direct is None or not isinstance(direct_receipt, dict)
+                or not prepared_meeting_matches_approved_summary(direct, decision, approved_body=message.message)
+            ):
+                return None
+            user_id = message.target.direct_user_id.strip()
+            store.verify_meeting_alignment_target(message_key, target_kind="user", target_id=user_id)
+            direct_deliveries.append(MeetingDirectDeliveryResult(
+                target_id=user_id, target_title=message.target.title,
+                send_result=direct_receipt, message_text=direct.final_body,
+            ))
+        deliveries.append(tuple(direct_deliveries))
+    ordinary, private = deliveries
+    return MeetingReceiptReadback(job, key, prepared, receipt, ordinary, private)
 
 
 def reconcile_confirmed_meeting_delivery(
@@ -1034,20 +1091,15 @@ def reconcile_confirmed_meeting_delivery(
 def reconcile_failed_meeting_receipts(
     store: AutoReplyStore, dws: Any, *, after_id: int, limit: int,
 ) -> int:
-    """Recover only the original approved primary action, using provider proof."""
+    """Record the original approved messages only when every delivery is confirmed."""
     job_ids = store.list_failed_meeting_receipt_candidates(after_id=after_id, limit=limit)
     for job_id in job_ids:
         try:
-            snapshot = meeting_receipt_for_readback(store, job_id)
-            if snapshot is None or not meeting_decision_audit_is_approved(snapshot.job.decision_json):
+            snapshot = meeting_receipt_for_readback(store, job_id, automatic=True)
+            if snapshot is None:
                 continue
-            decision, _ = load_persisted_meeting_alignment_decision(snapshot.job.decision_json)
             evidence = snapshot.original_meeting_evidence()
-            if (
-                decision.action != "send" or decision.follow_up_todos
-                or not prepared_meeting_matches_approved_summary(snapshot.message, decision)
-                or evidence is None or (evidence.source == "calendar" and not evidence.event_id.strip())
-            ):
+            if evidence is None or (evidence.source == "calendar" and not evidence.event_id.strip()):
                 continue
             verified = snapshot.verified_by(dws)
         except (DwsError, ValueError):

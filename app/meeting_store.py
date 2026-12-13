@@ -1022,8 +1022,8 @@ class MeetingStoreMixin:
         self, job: MeetingAlignmentJob, *, key: str, prepared: PreparedOutboundMessage,
         receipt: dict[str, object], result_json: str, settle_delivery_only: bool = False,
     ) -> bool:
-        """CAS restore of an already-delivered primary; preserve its exact body."""
-        from app.meeting_alignment_delivery import MeetingDeliveryResult
+        """Restore confirmed deliveries only while every local proof still matches."""
+        from app.meeting_alignment_delivery import MeetingDeliveryResult, meeting_followup_delivery_plan
         from app.meeting_alignment_models import (
             load_persisted_meeting_alignment_decision,
             meeting_decision_audit_is_approved,
@@ -1032,8 +1032,7 @@ class MeetingStoreMixin:
         result = MeetingDeliveryResult.model_validate_json(result_json)
         if (result.message_text != prepared.final_body or result.send_result != receipt
                 or result.target_kind != job.target_kind or result.target_id != job.target_id
-                or result.ordinary_follow_up_deliveries
-                or result.sensitive_private_deliveries or result.sensitive_private_merged):
+                or result.sensitive_private_merged):
             return False
         try:
             stored_decision = json.loads(job.decision_json)
@@ -1046,7 +1045,11 @@ class MeetingStoreMixin:
             decision, _ = load_persisted_meeting_alignment_decision(job.decision_json)
         except (TypeError, ValueError, json.JSONDecodeError):
             return False
-        if decision.target is None or decision.ordinary_follow_up_messages:
+        if decision.target is None:
+            return False
+        if (decision.ordinary_follow_up_messages or decision.sensitive_private_messages) and (
+            not meeting_decision_audit_is_approved(job.decision_json) or decision.follow_up_todos
+        ):
             return False
         binding_target_kind = (
             "group" if decision.target.kind == "group"
@@ -1055,26 +1058,50 @@ class MeetingStoreMixin:
         )
         from app.task_entity_storage import get_meeting_delivery_key, get_task, update_task_cas
         with self._immediate_write_transaction() as db:
+            base_key = get_meeting_delivery_key(db, job.id)
             try:
                 live_key = self.resolve_meeting_alignment_delivery_key(
-                    get_meeting_delivery_key(db, job.id),
-                    target_kind=binding_target_kind, target_id=job.target_id, _db=db,
+                    base_key, target_kind=binding_target_kind, target_id=job.target_id, _db=db,
                 )
             except ValueError:
                 return False
             if live_key != key:
                 return False
-            body = db.execute(f"select final_body from ({OUTBOUND_POSTFIX_SQL}) where channel='dingtalk' and delivery_key=?", (key,)).fetchone()
-            saved = db.execute(f"select provider_result_json from ({OUTBOUND_POSTFIX_RECEIPT_SQL}) where channel='dingtalk' and delivery_key=?", (key,)).fetchone()
-            if body is None or saved is None or body["final_body"] != prepared.final_body or json.loads(saved["provider_result_json"]) != receipt:
+            proofs = [(key, binding_target_kind, job.target_id, prepared.final_body, receipt)]
+            ordinary_plan, private_plan = meeting_followup_delivery_plan(decision, base_key, key)
+            for plan, deliveries in (
+                (ordinary_plan, result.ordinary_follow_up_deliveries),
+                (private_plan, result.sensitive_private_deliveries),
+            ):
+                by_target = {delivery.target_id: delivery for delivery in deliveries}
+                keys = {message.target.direct_user_id.strip(): message_key for message, message_key in plan}
+                if len(by_target) != len(deliveries) or by_target.keys() != keys.keys():
+                    return False
+                proofs.extend(
+                    (keys[target_id], "user", target_id, delivery.message_text, delivery.send_result)
+                    for target_id, delivery in by_target.items()
+                )
+            split_key = f"{key}:sensitive"
+            if not any(message_key == split_key for _, message_key in private_plan) and db.execute(
+                f"select 1 from ({OUTBOUND_POSTFIX_SQL}) where channel='dingtalk' and delivery_key=?",
+                (split_key,),
+            ).fetchone():
                 return False
-            target = db.execute(f"select value from ({state_projection('service_state')}) where key=?",
-                (f"meeting_delivery_target:v1:dingtalk:{key}",)).fetchone()
-            expected_target = {"kind": binding_target_kind, "id": job.target_id}
-            if target is None or json.loads(target["value"]) != expected_target:
-                return False
-            if db.execute(f"select 1 from ({OUTBOUND_POSTFIX_SQL}) where channel='dingtalk' and delivery_key=?", (f"{key}:sensitive",)).fetchone():
-                return False
+            for proof_key, kind, target_id, body, provider_result in proofs:
+                proof = db.execute(f"""
+                    select prepared.final_body, receipt.provider_result_json, target.value as target
+                    from ({OUTBOUND_POSTFIX_SQL}) prepared
+                    join ({OUTBOUND_POSTFIX_RECEIPT_SQL}) receipt using (channel, delivery_key)
+                    join ({state_projection('service_state')}) target on target.key=?
+                    where prepared.channel='dingtalk' and prepared.delivery_key=?
+                    """, (f"meeting_delivery_target:v1:dingtalk:{proof_key}", proof_key),
+                ).fetchone()
+                if (
+                    proof is None or proof["final_body"] != body
+                    or json.loads(proof["provider_result_json"]) != provider_result
+                    or json.loads(proof["target"]) != {"kind": kind, "id": target_id}
+                ):
+                    return False
             task = get_task(db, job.id)
             if task is None or task["kind"] != "meeting_alignment" or task["lease_owner"] and db.execute(
                 "select julianday(?)>julianday('now')", (task["lease_expires_at"],)).fetchone()[0]:

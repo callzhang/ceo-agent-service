@@ -1,4 +1,5 @@
 import subprocess
+from collections.abc import Sequence
 from datetime import datetime
 from hashlib import sha256
 from typing import Any, Literal, Protocol
@@ -387,14 +388,13 @@ def deliver_meeting_alignment(
         )
         if message_sender.store.get_outbound_postfix("dingtalk", split_key) is not None:
             raise MeetingDeliveryError("merged primary conflicts with a prepared sensitive action")
+    ordinary_plan, private_plan = meeting_followup_delivery_plan(decision, base_delivery_key, delivery_key)
     prepared_private = _prepare_direct_deliveries(
-        [(message, _private_delivery_key(decision, message, legacy_key=delivery_key, base_key=base_delivery_key))
-         for message in private_messages if message is not merged_private],
+        [(message, key) for message, key in private_plan if message is not merged_private],
         private_recipients, decision, source, message_sender=message_sender,
     )
     prepared_ordinary = _prepare_direct_deliveries(
-        [(message, _ordinary_followup_delivery_key(base_delivery_key, message)) for message in ordinary_followups],
-        ordinary_recipients, decision, source, message_sender=message_sender,
+        ordinary_plan, ordinary_recipients, decision, source, message_sender=message_sender,
     )
     message_text = prepared.final_body
     message_title = f"会议跟进｜{decision.message_title}"
@@ -450,14 +450,15 @@ def _prepared_content_matches(prepared: PreparedOutboundMessage, body: str) -> b
 
 
 def prepared_meeting_matches_approved_summary(
-    prepared: PreparedOutboundMessage, decision: MeetingAlignmentDecision,
+    prepared: PreparedOutboundMessage, decision: MeetingAlignmentDecision, *, approved_body: str | None = None,
 ) -> bool:
     # The original preparation owns the service-rendered time and recording note.
     header, separator, _ = prepared.final_body.partition("\n\n---\n\n")
     title = " ".join(decision.message_title.split())
     approved_heading = (f"# {title}\n" if title else "") + "*时间："
+    body = decision.final_message if approved_body is None else approved_body
     return bool(separator and header.startswith(approved_heading)
-                and _prepared_content_matches(prepared, header + separator + decision.final_message.strip()))
+                and _prepared_content_matches(prepared, header + separator + body.strip()))
 
 
 def _primary_message_content(
@@ -491,8 +492,23 @@ def _ordinary_followup_delivery_key(base_key: str, message: OrdinaryMeetingFollo
     return f"{base_key}:target:ordinary-follow-up:{recipient}"
 
 
+def meeting_followup_delivery_plan(
+    decision: MeetingAlignmentDecision, base_key: str, primary_key: str,
+) -> tuple[list[tuple[OrdinaryMeetingFollowUp, str]], list[tuple[SensitivePrivateMessage, str]]]:
+    """Use the same delivery keys for dispatch and readback of separate messages."""
+    ordinary = [
+        (message, _ordinary_followup_delivery_key(base_key, message))
+        for message in decision.ordinary_follow_up_messages
+    ]
+    private = [
+        (message, _private_delivery_key(decision, message, legacy_key=primary_key, base_key=base_key))
+        for message in decision.sensitive_private_messages
+    ]
+    return ordinary, private
+
+
 def _prepare_direct_deliveries(
-    messages: list[tuple[SensitivePrivateMessage | OrdinaryMeetingFollowUp, str]],
+    messages: Sequence[tuple[SensitivePrivateMessage | OrdinaryMeetingFollowUp, str]],
     recipients: dict[str, MeetingParticipant],
     decision: MeetingAlignmentDecision,
     source: MeetingSource,

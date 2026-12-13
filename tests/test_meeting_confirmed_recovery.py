@@ -390,3 +390,151 @@ def test_automatic_meeting_recovery_requires_the_current_approved_receipt(
         assert reads == [receipt]
     else:
         assert not reads
+
+
+@pytest.mark.parametrize("case", [
+    "all_sent", "several_private", "calendar_done", "missing", "ambiguous",
+    "body_changed", "wrong_target", "shared_receipt", "receipt_changed",
+])
+def test_automatic_meeting_recovery_requires_each_original_delivery(tmp_path, monkeypatch, case):
+    from datetime import UTC, datetime, timedelta
+    from hashlib import sha256
+    from types import SimpleNamespace
+
+    from app.meeting_alignment import reconcile_failed_meeting_receipts
+    from app.meeting_alignment_models import (
+        MeetingAlignmentAuditResult,
+        MeetingAlignmentDecision,
+        persist_audited_meeting_decision,
+    )
+    from test_meeting_alignment_delivery import _multi_private_decision, _ordinary_followup
+
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    evidence = {"source": "calendar", "event_id": "original-event", "title": "Meeting",
+                "started_at": "2026-10-12T00:00:00Z", "ended_at": "2026-10-12T00:10:00Z",
+                "participants": []}
+    job_id = store.upsert_meeting_alignment_job(
+        meeting_id="multiple-receipts", title="Meeting", source_json=json.dumps({"calendar_evidence": evidence}),
+        participants_json="[]", ended_at=evidence["ended_at"], eligible_at=evidence["ended_at"], status="failed",
+    )
+    payload = _multi_private_decision().model_dump(mode="json")
+    if case != "several_private":
+        payload["sensitive_private_messages"] = payload["sensitive_private_messages"][1:]
+    payload["ordinary_follow_up_messages"] = [_ordinary_followup("A", "u-a")]
+    decision = MeetingAlignmentDecision.model_validate(payload)
+    saved_decision = persist_audited_meeting_decision(
+        decision, MeetingAlignmentAuditResult(outcome="approve", summary="Reviewed", feedback=None),
+        audit_session_id="audit",
+    )
+    calendar_status = "updated" if case == "calendar_done" else "not_started"
+    store.update_meeting_alignment_job(
+        job_id, decision_json=saved_decision, target_kind="group", target_id=decision.target.conversation_id,
+        final_message=decision.final_message, calendar_summary_status=calendar_status,
+    )
+    base_key = store.get_meeting_delivery_key(job_id)
+    primary_key = store.resolve_meeting_alignment_delivery_key(
+        base_key, target_kind="group", target_id=decision.target.conversation_id,
+    )
+    title = " ".join(decision.message_title.split())
+    header = (f"# {title}\n" if title else "") + "*时间：2026-10-12 08:00-08:10*\n\n---\n\n"
+    ordinary_key = f"{base_key}:target:ordinary-follow-up:{sha256(b'u-a').hexdigest()}"
+    messages = [
+        (primary_key, "group", decision.target.conversation_id, decision.final_message),
+        (ordinary_key, "user", "u-a", decision.ordinary_follow_up_messages[0].message),
+    ]
+    for private in decision.sensitive_private_messages:
+        user_id = private.target.direct_user_id
+        private_key = (
+            f"{base_key}:target:sensitive:{sha256(user_id.encode()).hexdigest()}"
+            if case == "several_private" else f"{primary_key}:sensitive"
+        )
+        messages.append((private_key, "user", user_id, private.message))
+    originals = {}
+    for index, (key, kind, target, text) in enumerate(messages):
+        if case == "body_changed" and index == 2:
+            text = "Earlier private content."
+        if case == "wrong_target" and index == 2:
+            target = "another-user"
+        prepared = store.prepare_meeting_alignment_message(
+            delivery_key=key, body=header + text.strip(), original_text="",
+            target_kind=kind, target_id=target, feedback_base_url="",
+        )
+        receipt_id = 1 if case == "shared_receipt" and index == 2 else index
+        receipt = {"result": {"openTaskId": f"sent-{receipt_id}"}, "metadata": index}
+        if case != "missing" or index != 2:
+            store.record_outbound_postfix_receipt("dingtalk", key, receipt, operation="send_message")
+        originals[key] = (prepared.final_body, receipt)
+    before = store.get_meeting_alignment_job(job_id)
+    reads = []
+
+    class Provider:
+        def verify_message_send_result(self, original):
+            reads.append(original)
+            receipt_id = original["result"]["openTaskId"]
+            if case == "receipt_changed" and receipt_id == "sent-2":
+                # Change a different receipt after the worker has read it.
+                with store._immediate_write_transaction() as db:
+                    db.execute("delete from action_receipts where operation='send_message' and target=?", (ordinary_key,))
+                changed = {"result": {"openTaskId": "new-receipt"}}
+                store.record_outbound_postfix_receipt("dingtalk", ordinary_key, changed, operation="send_message")
+            return {
+                "state": "ambiguous" if case == "ambiguous" and receipt_id == "sent-2" else "sent",
+                "open_task_id": receipt_id,
+            }
+
+        def __getattr__(self, name):
+            pytest.fail(f"reconciliation may only verify existing receipts, got {name}")
+
+    assert reconcile_failed_meeting_receipts(store, Provider(), after_id=0, limit=5) == job_id
+    after = store.get_meeting_alignment_job(job_id)
+    if case not in {"all_sent", "several_private", "calendar_done"}:
+        assert after == before
+        return
+    assert after.status == ("sent" if case == "calendar_done" else "ready_to_send")
+    assert after.calendar_summary_status == calendar_status
+    assert after.source_json == before.source_json
+    assert after.decision_json == before.decision_json
+    result = json.loads(after.send_result_json)
+    ordinary, = result["ordinary_follow_up_deliveries"]
+    private = result["sensitive_private_deliveries"]
+    assert [delivery["target_id"] for delivery in private] == [target for _, _, target, _ in messages[2:]]
+    for key, delivery in zip(originals, [result, ordinary, *private], strict=True):
+        assert (delivery["message_text"], delivery["send_result"]) == originals[key]
+    assert reads == [receipt for _, receipt in originals.values()]
+
+    if case == "all_sent":
+        from app.meeting_alignment import _deliver_meeting_job
+
+        class CalendarProvider(Provider):
+            event = SimpleNamespace(event_id="original-event", description="Original agenda")
+            calendar_writes = []
+
+            def get_calendar_event(self, event_id):
+                assert event_id == self.event.event_id
+                return self.event
+
+            def update_calendar_event_description(self, event_id, description):
+                assert event_id == self.event.event_id
+                assert decision.final_message.strip() in description
+                assert all(message.message not in description for message in decision.sensitive_private_messages)
+                assert all(message.message not in description for message in decision.ordinary_follow_up_messages)
+                self.calendar_writes.append(description)
+                self.event.description = description
+                return {"updated": True}
+
+            def resolve_sent_message_reference(self, open_task_id):
+                assert open_task_id in {"sent-0", "sent-1", "sent-2"}
+                return None
+
+        monkeypatch.setattr("app.meeting_alignment.send_macos_notification", lambda **_: None)
+        calendar_provider = CalendarProvider()
+        _deliver_meeting_job(
+            store, calendar_provider, after, now=datetime.now(UTC),
+            retry_delay=timedelta(minutes=1), max_attempts=3,
+        )
+        finished = store.get_meeting_alignment_job(job_id)
+        assert len(calendar_provider.calendar_writes) == 1
+        assert finished.status == "sent"
+        assert finished.calendar_summary_status == "updated"
+        assert json.loads(finished.calendar_summary_result_json)["event_id"] == "original-event"
+        assert json.loads(finished.send_result_json) == result
