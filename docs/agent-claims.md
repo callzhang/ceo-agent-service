@@ -14,6 +14,7 @@
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-lean-runtime-skill-store | app/store.py runtime Skill config/export/load method block; app/runtime_skill_store.py; docs/store-layout.md; docs/architecture.md; docs/runtime-mechanism.md | Move runtime Skill configuration and receipts together while preserving the Store API and transactions. | 2026-12-13 |
 
 Several agents (Claude Code sessions and Codex) edit this working tree at the
 same time. This file is the shared claim board: it exists so that two agents

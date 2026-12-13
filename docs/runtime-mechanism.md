@@ -1,6 +1,6 @@
 # Current Runtime Mechanism
 
-安装向导和组织通讯录缓存分别由各自的存储模块负责。调用沿用原 Store 接口及连接和事务入口。
+安装向导和组织通讯录缓存分别由各自的存储模块负责。运行时 Skill 的配置版本、启用绑定和加载回执由 `app/runtime_skill_store.py` 管理。调用沿用原 Store 接口及连接和事务入口。
 
 恢复选项、现有专用命令和待关注状态见 [任务恢复与 Attention](recovery-operations.md)。
 

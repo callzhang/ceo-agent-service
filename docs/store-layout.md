@@ -17,6 +17,7 @@
 | 错误与设置 | Error Action、组件健康和配置 | `app/service_state_store.py` 负责 Error、组件健康和状态读取。跨任务故障结案与状态写入的通用重试仍从 `AutoReplyStore` 进入 |
 | 安装向导 | 安装步骤状态和动作日志 | `app/setup_wizard_store.py` 按原接口读写步骤和日志。 |
 | 组织缓存 | 人员资料、本人身份和 HR 部门 | `app/org_cache_store.py` 负责通讯录缓存及关联配置。 |
+| 运行时 Skill | 配置版本、加载绑定及回执 | `app/runtime_skill_store.py` 使用原 Store 事务核对配置父版本、Skill 版本和加载结果。 |
 
 ## 连接和事务
 
