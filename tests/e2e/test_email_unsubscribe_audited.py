@@ -382,6 +382,11 @@ def _install_external_io_fences(
     return forbidden_calls, allowed_socket_calls, blocked_socket_calls
 
 
+@pytest.mark.browser
+@pytest.mark.skipif(
+    os.environ.get("WORKBENCH_BROWSER_TESTS") != "1",
+    reason="set WORKBENCH_BROWSER_TESTS=1 to run real browser regressions",
+)
 def test_direct_email_worker_unsubscribes_two_page_flow_and_preserves_evidence(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -409,6 +414,9 @@ def test_direct_email_worker_unsubscribes_two_page_flow_and_preserves_evidence(
 
     def launch_for_fixture(playwright, profile, *, headless=True, **kwargs):
         assert allowed_browser_destination is not None
+        # The CI browser job installs Chromium. Keep the production launcher,
+        # dedicated profile, and real navigation by substituting only the executable.
+        monkeypatch.setattr("app.service_browser.EGO_EXECUTABLE", Path(playwright.chromium.executable_path))
         browser_launches.append(
             {
                 "headless": headless,
