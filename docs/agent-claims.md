@@ -14,7 +14,6 @@
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-lean-plan-docs | docs/superpowers/specs/2026-12-10-failure-review-and-lean-architecture.md; reminder evidence description in docs/architecture.md; tests/test_attention_attempt_links.py component outage acceptance scenario | Record implemented and remaining work against the revised approved plan and remove stale wording. | 2026-12-13 |
 
 Several agents (Claude Code sessions and Codex) edit this working tree at the
 same time. This file is the shared claim board: it exists so that two agents
