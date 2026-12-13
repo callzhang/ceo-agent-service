@@ -7090,6 +7090,14 @@ def test_retrying_meeting_shows_persisted_plan_without_manager_actions(
         assert detail["status"] == "pending"
         assert detail["runtime"]["run_status"] == "retry"
         assert {"label": "下次重试", "value": retry_at} in detail["metadata"]
+        filters = "object_type=meeting&q=Weekly+sync&include_chart=false"
+        pending = client.get(f"/api/console/history?{filters}&status=pending").json()
+        failed = client.get(f"/api/console/history?{filters}&status=failed").json()
+        assert pending["meta"]["total"] == 1
+        assert {row["id"]: row["status"] for row in pending["items"]} == {str(run_id): "pending"}
+        assert failed["meta"]["total"] == 0
+        all_failed = client.get("/api/console/history?status=failed").json()
+        assert all_failed["meta"]["total"] == 0
         response = client.get(f"/meeting-attempts/{run_id}")
         assert ('<div class="attempt-detail-label">status</div>'
                 '<div class="attempt-detail-value">pending</div>') in response.text
@@ -7097,6 +7105,10 @@ def test_retrying_meeting_shows_persisted_plan_without_manager_actions(
         store.update_meeting_alignment_job(job_id, status="failed", available_at=None)
         detail = client.get(f"/api/console/meeting-attempts/{run_id}").json()["item"]
         assert detail["status"] == "failed"
+        failed = client.get(f"/api/console/history?{filters}&status=failed").json()
+        assert failed["meta"]["total"] == 1
+        all_failed = client.get("/api/console/history?status=failed").json()
+        assert all_failed["meta"]["total"] == 1
         assert all(field["label"] != "下次重试" for field in detail["metadata"])
 
 

@@ -473,6 +473,15 @@ NATIVE_MEETING_RUN_SQL = """select runs.id, runs.task_id as job_id,
     from runs join run_provenance provenance on provenance.run_id=runs.id
     where provenance.source_type='meeting_alignment_runs'"""
 
+# The History projections and their fast failed filter use the same active retry test.
+MEETING_CURRENT_RETRY_HISTORY_SQL = f"""(
+    runs.status in ('retry', 'ready_to_send') and jobs.status='retry'
+    and not exists (
+        select 1 from ({NATIVE_MEETING_RUN_SQL}) as later_runs
+        where later_runs.job_id=runs.job_id and later_runs.id>runs.id
+    )
+)"""
+
 NATIVE_MEETING_TASK_SQL = """select tasks.id,tasks.status,tasks.created_at,tasks.updated_at,
     coalesce(json_extract(tasks.parameters_json,'$.meeting_id'),'') as meeting_id,
     coalesce(json_extract(tasks.parameters_json,'$.title'),'') as title,
@@ -18234,6 +18243,7 @@ class AutoReplyStore(
                     end as action,
                     case
                         when runs.status='no_action' then 'skipped'
+                        when {MEETING_CURRENT_RETRY_HISTORY_SQL} then 'pending'
                         when runs.status in ('retry', 'failed') then 'failed'
                         when runs.status='ready_to_send' and jobs.status='sent' then 'sent'
                         when runs.status='ready_to_send' and exists (
@@ -20898,10 +20908,12 @@ class AutoReplyStore(
                 select runs.id as source_id, runs.created_at as occurred_at
                 from ({NATIVE_MEETING_RUN_SQL}) as runs
                 join ({NATIVE_MEETING_TASK_SQL}) as jobs on jobs.id=runs.job_id
-                where (
-                    runs.status in ('retry', 'failed')
-                    and jobs.status not in ('sent', 'no_action', 'skipped', 'done')
-                ) or (runs.status='ready_to_send' and jobs.status in ('retry', 'failed'))
+                where not {MEETING_CURRENT_RETRY_HISTORY_SQL}
+                  and (
+                      (runs.status in ('retry', 'failed')
+                       and jobs.status not in ('sent', 'no_action', 'skipped', 'done'))
+                      or (runs.status='ready_to_send' and jobs.status in ('retry', 'failed'))
+                  )
             """,
             "work_summary_inputs": (
                 "select tasks.id as source_id, tasks.updated_at as occurred_at "
@@ -21548,6 +21560,7 @@ class AutoReplyStore(
                     end as action,
                     case
                         when runs.status='no_action' then 'skipped'
+                        when {MEETING_CURRENT_RETRY_HISTORY_SQL} then 'pending'
                         when runs.status in ('retry', 'failed')
                              and jobs.status in ('sent', 'no_action', 'skipped', 'done')
                             then 'recovered'

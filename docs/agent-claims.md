@@ -14,6 +14,7 @@
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-lean-meeting-history-filter | app/store.py Meeting History status projection; tests/test_audit_web.py; docs/architecture.md; docs/runtime-mechanism.md | Make active meeting retries agree in the History list and filters. | 2026-12-13 |
 
 Several agents (Claude Code sessions and Codex) edit this working tree at the
 same time. This file is the shared claim board: it exists so that two agents

@@ -1968,7 +1968,7 @@ Meeting planner RuntimeAttempt 使用 `workload_kind='meeting'` 和准确 Meetin
 
 独立 Meeting Audit 的结果（`MeetingAlignmentAuditResult`）不含 digest：模型只返回 outcome、summary、feedback，Audit 提示词里也不放 digest，没有让模型抄写的字段。Audit 与候选的绑定由服务计算：`persist_audited_meeting_decision` 用被审核候选的 SHA-256 写入 `_service_audit.candidate_sha256`，读取时（`meeting_decision_audit_is_approved`、audit-only 恢复）重新计算并要求相等且结果为 `approve`；候选被改动则绑定失效。绑定保证不变，只是不再依赖模型转录。解析器对结构错误抛 `RoutedResultValidationError`，路由器对同一 Audit 会话执行唯一一次修正轮（`attempt_purpose=result_validation_correction`）；仍错则该次尝试终止为 `runtime_result_validation_failed`，Meeting Task 失败。已存储的旧 Audit 结果若仍带模型抄写的 `candidate_sha256`，读取时必须等于候选 digest，否则按未批准处理。
 
-会议详情的 HTML 与 JSON 共用运行状态解释。当前会议仍在自动重试时显示待处理及已安排的重试时间，保留原始运行状态供诊断。投递进度仍依据消息回执和日历写入结果显示。
+会议详情的 HTML 与 JSON 共用运行状态解释。当前会议仍在自动重试时，History 列表、筛选和计数均将最新运行视为待处理。详情另显示已安排的重试时间，保留原始运行状态供诊断。投递进度仍依据消息回执和日历写入结果显示。
 
 会议投递循环会自动核对已有持久回执的失败主消息。它只处理当前审核内容与原发送正文匹配的单目标候选。提供方确认送达才补记结果，仍待更新的原日历沿现有队列继续。已有日历终态直接保留。涉及附加消息或待办、审核内容已变、读回未确认的会议保留现有恢复入口。
 
