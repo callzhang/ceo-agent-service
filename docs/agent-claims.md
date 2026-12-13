@@ -14,7 +14,6 @@
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-lean-store-slice | app/store.py setup-wizard and org-cache methods only; app/setup_wizard_store.py; app/org_cache_store.py; docs/store-layout.md; docs/architecture.md; docs/runtime-mechanism.md | Separate org cache and setup wizard storage while preserving existing SQLite calls and Store API. | 2026-12-13 |
 
 Several agents (Claude Code sessions and Codex) edit this working tree at the
 same time. This file is the shared claim board: it exists so that two agents
