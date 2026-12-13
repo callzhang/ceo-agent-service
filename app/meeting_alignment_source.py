@@ -734,13 +734,24 @@ def _verify_calendar_evidence(
 def transcript_speaker_names(
     transcription: dict[str, Any] | list[dict[str, Any]],
 ) -> list[str]:
+    return list(transcript_speaker_ids(transcription))
+
+
+def transcript_speaker_ids(
+    transcription: dict[str, Any] | list[dict[str, Any]],
+) -> dict[str, set[str]]:
+    """Group explicit staff IDs by the transcript's displayed speaker names."""
     names: dict[str, str] = {}
+    ids: dict[str, set[str]] = {}
     for line in _transcript_lines(transcription):
         name = line.speaker_name.strip()
         key = _normalized_title(name)
-        if key and key not in names:
-            names[key] = name
-    return list(names.values())
+        if key:
+            display_name = names.setdefault(key, name)
+            user_ids = ids.setdefault(display_name, set())
+            if user_id := line.speaker_user_id.strip():
+                user_ids.add(user_id)
+    return ids
 
 
 def _normalized_title(value: str) -> str:

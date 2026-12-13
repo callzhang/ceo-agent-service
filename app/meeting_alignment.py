@@ -83,7 +83,7 @@ from app.meeting_alignment_source import (
     minutes_meeting_id,
     normalize_minutes_discovery_metadata,
     read_meeting_source,
-    transcript_speaker_names,
+    transcript_speaker_ids,
 )
 from app.outbound_postfix import PreparedOutboundMessage
 from app.notification import (
@@ -185,6 +185,8 @@ class MeetingProducerDws(Protocol):
     def get_all_minutes_transcription(self, meeting_id: str) -> dict[str, Any]: ...
 
     def search_user_profiles(self, query: str) -> list[DwsUserProfile]: ...
+
+    def get_user_profile(self, user_id: str) -> DwsUserProfile: ...
 
     def list_calendar_events_page(
         self, *, start: str, end: str, limit: int, cursor: str
@@ -2703,10 +2705,9 @@ def _build_meeting_roster_evidence(
                 resolved_creator = _resolve_transcript_speaker(
                     dws, creator.name, current_user_id
                 )
-            speaker_names = transcript_speaker_names(transcription)
             speakers = [
-                _resolve_transcript_speaker(dws, name, current_user_id)
-                for name in speaker_names
+                _resolve_transcript_speaker(dws, name, current_user_id, source_user_ids=user_ids)
+                for name, user_ids in transcript_speaker_ids(transcription).items()
             ]
             self_speakers = [
                 speaker for speaker in speakers if speaker.user_id == current_user_id
@@ -2820,7 +2821,25 @@ def _resolve_transcript_speaker(
     dws: MeetingProducerDws,
     name: str,
     current_user_id: str,
+    *,
+    source_user_ids: set[str] | None = None,
 ) -> MeetingParticipant:
+    if source_user_ids:
+        unresolved = MeetingParticipant(name=name.strip(), user_id="")
+        if len(source_user_ids) != 1:
+            return unresolved
+        user_id = next(iter(source_user_ids))
+        try:
+            profile = dws.get_user_profile(user_id)
+        except DwsError:
+            return unresolved
+        if profile.user_id.strip() != user_id:
+            return unresolved
+        return unresolved.model_copy(update={
+            "user_id": user_id,
+            "open_dingtalk_id": (profile.open_dingtalk_id or "").strip(),
+        })
+
     wanted = _canonical_name(name)
     matches = [
         profile

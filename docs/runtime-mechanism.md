@@ -1970,6 +1970,8 @@ Meeting planner RuntimeAttempt 使用 `workload_kind='meeting'` 和准确 Meetin
 
 独立 Meeting Audit 的结果（`MeetingAlignmentAuditResult`）不含 digest：模型只返回 outcome、summary、feedback，Audit 提示词里也不放 digest，没有让模型抄写的字段。Audit 与候选的绑定由服务计算：`persist_audited_meeting_decision` 用被审核候选的 SHA-256 写入 `_service_audit.candidate_sha256`，读取时（`meeting_decision_audit_is_approved`、audit-only 恢复）重新计算并要求相等且结果为 `approve`；候选被改动则绑定失效。绑定保证不变，只是不再依赖模型转录。解析器对结构错误抛 `RoutedResultValidationError`，路由器对同一 Audit 会话执行唯一一次修正轮（`attempt_purpose=result_validation_correction`）；仍错则该次尝试终止为 `runtime_result_validation_failed`，Meeting Task 失败。已存储的旧 Audit 结果若仍带模型抄写的 `candidate_sha256`，读取时必须等于候选 digest，否则按未批准处理。
 
+听记逐字稿明确提供发言人的企业用户 ID 时，会议名册按该 ID 读通讯录并确认同一用户。显示名变化不影响这条匹配。同名发言出现多个 ID、通讯录无法核实该 ID 时保留待核实。逐字稿的 union ID 仍只用于原始证据，不能作为私聊收件人 ID。
+
 会议详情的 HTML 与 JSON 共用运行状态解释。当前会议仍在自动重试时，History 列表、筛选和计数均将最新运行视为待处理。详情另显示已安排的重试时间，保留原始运行状态供诊断。投递进度仍依据消息回执和日历写入结果显示。
 
 控制台状态页的失败总数按当前任务计数。回复任务和执行记录都失败且指向同一渠道、会话和原消息时，汇总只计一次。没有对应当前失败任务的失败执行仍计入总数，各队列和历史保留各自明细。

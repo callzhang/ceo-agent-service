@@ -1163,6 +1163,44 @@ def test_producer_queues_transcript_roster_for_multi_speaker_recording(
     ]
 
 
+@pytest.mark.parametrize("source_ids, expected_id", [
+    (("u-claire",), "u-claire"),
+    (("u-claire", "u-other"), ""),
+    (("not-a-tenant-user",), ""),
+])
+def test_transcript_roster_uses_only_verified_explicit_speaker_ids(tmp_path, monkeypatch, source_ids, expected_id):
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+
+    class TranscriptIdDws(FakeDws):
+        def get_all_minutes_transcription(self, meeting_id):
+            return {"paragraphs": [
+                {"speakerName": "Derek", "text": "Agenda"},
+                *[{"speakerName": "Casey", "speakerUserId": user_id, "text": "Follow-up"}
+                  for user_id in source_ids],
+                {"speakerName": "External", "unionId": "u-claire", "text": "Notes"},
+            ]}
+
+        def search_user_profiles(self, query):
+            if query == "Derek":
+                return [DwsUserProfile(user_id="u-derek", name="Derek")]
+            assert query == "External", "an explicit staff ID must not fall back to a name search"
+            return []
+
+        def get_user_profile(self, user_id):
+            assert user_id in {"u-claire", "not-a-tenant-user"}
+            if user_id == "not-a-tenant-user":
+                raise DwsError("not a tenant member")
+            return DwsUserProfile(user_id="u-claire", name="Casey (directory)", open_dingtalk_id="open-claire")
+
+    dws = TranscriptIdDws(calendar_pages={"": {"events": [], "has_more": False, "next_cursor": ""}})
+    monkeypatch.setattr(meeting_alignment, "principal_display_name", lambda: "Derek")
+    assert produce_meeting_alignment_jobs(store, dws, now=NOW) == 1
+    job = store.get_meeting_alignment_job_by_meeting_id("minutes-1")
+    roster = json.loads(job.source_json)["calendar_evidence"]["participants"]
+    by_name = {person["name"]: person["user_id"] for person in roster}
+    assert by_name == {"Derek": "u-derek", "Casey": expected_id, "External": ""}
+
+
 def test_transcript_roster_includes_resolved_minutes_creator_even_when_not_speaking(
     tmp_path, monkeypatch
 ):
