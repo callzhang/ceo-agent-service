@@ -3,7 +3,7 @@ import hashlib
 from datetime import datetime
 from typing import Annotated, Any, Literal, NamedTuple, Protocol, Self
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_serializer, model_validator
 
 from app.decision_quality import (
     DecisionQualityResult,
@@ -370,10 +370,16 @@ class OrdinaryMeetingFollowUp(StrictModel):
     message: str = Field(min_length=1)
     assignment_paragraphs: list[Annotated[int, Field(strict=True, ge=1)]] = Field(
         default_factory=list,
-        exclude_if=lambda paragraphs: not paragraphs,
         description="明确分工的逐字稿段落编号，从 1 开始。服务会取回原文。",
     )
     assignment_evidence: str = ""
+
+    @model_serializer(mode="wrap")
+    def omit_absent_assignment_paragraphs(self, handler):
+        payload = handler(self)
+        if not self.assignment_paragraphs:
+            payload.pop("assignment_paragraphs", None)
+        return payload
 
     @model_validator(mode="after")
     def validate_assignment(self) -> Self:

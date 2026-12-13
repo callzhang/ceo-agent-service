@@ -1054,6 +1054,7 @@ def test_ordinary_follow_up_is_bound_to_the_audit_and_absent_from_legacy_digests
     proposal = valid_send_decision() | {"ordinary_follow_up_messages": [ordinary_follow_up_payload()]}
     decision = MeetingAlignmentDecision.model_validate(proposal)
     approved = persist_audited_meeting_decision(decision, audit, audit_session_id="test")
+    assert json.loads(approved)["ordinary_follow_up_messages"] == [ordinary_follow_up_payload()]
     assert meeting_decision_audit_is_approved(approved)
     changed = json.loads(approved)
     changed["ordinary_follow_up_messages"][0]["assignment_evidence"] = "different evidence"

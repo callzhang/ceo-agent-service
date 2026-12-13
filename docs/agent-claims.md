@@ -14,6 +14,7 @@
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-meeting-paragraph-compat | app/meeting_alignment_models.py; tests/test_meeting_alignment_models.py | Keep approved historical payload bytes on supported Pydantic versions. | 2026-12-12 |
 
 Several agents (Claude Code sessions and Codex) edit this working tree at the
 same time. This file is the shared claim board: it exists so that two agents
