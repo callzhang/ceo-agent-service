@@ -14,6 +14,9 @@ class FakeStore:
         self.health_updates = []
         self.resolutions = []
 
+    def list_failed_meeting_receipt_candidates(self, *, after_id, limit):
+        return []
+
     def record_error(self, *args):
         self.errors.append(args)
 
