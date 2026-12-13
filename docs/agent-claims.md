@@ -14,7 +14,6 @@
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-lean-meeting-status | app/audit_web.py meeting status projection only; app/history_actions.py; app/web_api/registration.py meeting detail only; tests/test_audit_web.py; docs/architecture.md; docs/runtime-mechanism.md | Use the same History status projection for active retries and terminal attempts. | 2026-12-13 |
 
 Several agents (Claude Code sessions and Codex) edit this working tree at the
 same time. This file is the shared claim board: it exists so that two agents
