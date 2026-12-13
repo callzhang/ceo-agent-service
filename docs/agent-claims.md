@@ -14,6 +14,7 @@
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-meeting-prompt-ci | tests/test_specialized_prompt_json_formatting.py | Check original transcript bytes alongside the newly exposed paragraph numbers. | 2026-12-12 |
 
 Several agents (Claude Code sessions and Codex) edit this working tree at the
 same time. This file is the shared claim board: it exists so that two agents

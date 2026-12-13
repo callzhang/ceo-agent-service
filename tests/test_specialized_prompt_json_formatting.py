@@ -21,8 +21,10 @@ def test_meeting_full_source_and_schema_are_compact_lossless():
     })
     prompt = build_meeting_alignment_prompt(source, work_profile='', work_profile_source='synthetic')
     text = prompt.split('完整会议来源 JSON：\n', 1)[1].strip()
-    assert json.loads(text) == source.model_dump(mode='json')
-    assert text == compact(source.model_dump(mode='json'))
+    expected = source.model_dump(mode='json')
+    expected["transcript"][0]["paragraph"] = 1
+    assert json.loads(text) == expected
+    assert text == compact(expected)
     section = prompt.split('MeetingAlignmentDecision Pydantic JSON schema:\n', 1)[1]
     schema, end = json.JSONDecoder().raw_decode(section)
     original = MeetingAlignmentDecision.model_json_schema()
