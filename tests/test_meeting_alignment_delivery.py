@@ -305,14 +305,19 @@ class FakeDws:
         }
 
 
-def test_group_delivery_uses_first_candidate_and_real_mentions(tmp_path):
+def test_group_delivery_uses_explicit_group_id_independently_of_candidate_order(tmp_path):
     dws = FakeDws()
     sender = ServiceMessageSender(
         store=AutoReplyStore(tmp_path / "meeting.sqlite3"), dingtalk=dws
     )
 
+    decision = send_decision()
+    target = decision.target.model_copy(update={
+        "candidates": list(reversed(decision.target.candidates)),
+    })
+    assert target.candidates[0].conversation_id != target.conversation_id
     result = deliver_meeting_alignment(
-        send_decision(),
+        decision.model_copy(update={"target": target}),
         meeting_source(),
         dws,
         message_sender=sender,
@@ -920,7 +925,7 @@ def test_personal_identity_resolution_cannot_send_to_principal(alias):
 
 
 @pytest.mark.parametrize("private", [False, True])
-@pytest.mark.parametrize("problem", ["duplicate", "alias", "title", "unknown_principal", "missing_evidence"])
+@pytest.mark.parametrize("problem", ["duplicate", "alias", "unknown_principal", "missing_evidence"])
 def test_delivery_identity_and_evidence_gates_run_before_any_send(private, problem):
     payload = send_decision(mention_names=[]).model_dump(exclude={"sensitive_private_messages"})
     target = {
@@ -939,8 +944,6 @@ def test_delivery_identity_and_evidence_gates_run_before_any_send(private, probl
         source = source.model_copy(update={"participants": [*source.participants, source.participants[1]]})
     elif problem == "alias":
         source = source.model_copy(update={"participants": [source.participants[0], source.participants[1].model_copy(update={"open_dingtalk_id": "open-derek"}), source.participants[2]]})
-    elif problem == "title":
-        target["title"] = "B"
     elif problem == "unknown_principal":
         source = source.model_copy(update={"current_user_id": ""})
     elif not private:
@@ -963,7 +966,7 @@ def test_delivery_identity_and_evidence_gates_run_before_any_send(private, probl
 def test_business_direct_delivery_sends_to_the_explicit_meeting_attendee():
     payload = send_decision(target="direct", mention_names=[]).model_dump()
     payload["audience_scope"] = "business"
-    payload["target"].update(direct_user_id="u-b", title="B")
+    payload["target"].update(direct_user_id="u-b", title="Old display name")
     dws = FakeDws()
 
     result = deliver_meeting_alignment(

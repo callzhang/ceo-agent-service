@@ -629,7 +629,7 @@ def test_agent_rejects_principal_as_ordinary_business_dm():
         MeetingAlignmentAgent(FakeMeetingCodex(payload)).decide(meeting)
 
 
-@pytest.mark.parametrize("problem", ["empty", "duplicate", "title", "inferred_creator", "missing_evidence"])
+@pytest.mark.parametrize("problem", ["empty", "duplicate", "inferred_creator", "missing_evidence"])
 def test_business_dm_requires_stable_source_identity_and_evidence(problem):
     payload = summary_payload()
     payload["target"] = {
@@ -641,8 +641,6 @@ def test_business_dm_requires_stable_source_identity_and_evidence(problem):
         payload["target"]["direct_user_id"] = ""
     elif problem == "duplicate":
         meeting = meeting.model_copy(update={"participants": [*meeting.participants, meeting.participants[1]]})
-    elif problem == "title":
-        payload["target"]["title"] = "Avery"
     elif problem == "inferred_creator":
         meeting = meeting.model_copy(update={"participants": [meeting.participants[0], meeting.participants[2]], "attendee_evidence": "transcript"})
     else:
@@ -687,8 +685,7 @@ def test_prompt_contains_full_transcript_and_behavioral_contracts():
     assert "后来明确对齐也仍然触发发布" in prompt
     assert "沉默不算对齐" in prompt
     assert "明确同意、承诺或复述一致" in prompt
-    assert "aligned_disagreement" in prompt
-    assert "unresolved_disagreement" in prompt
+    assert "trigger_reasons" not in prompt
     assert "可以提出多个问题" in prompt
     assert "完成对齐所需的最小集合" in prompt
     assert "的观点输出解读" in prompt
@@ -988,7 +985,7 @@ def test_consumer_copies_source_recipient_title_when_only_punctuation_differs(se
 
 
 @pytest.mark.parametrize("other_name", ["Someone Else", "Alex (Lee)"])
-def test_consumer_keeps_conflicting_recipient_title_rejected(other_name):
+def test_consumer_uses_stable_identity_with_a_different_display_title(other_name):
     meeting = source()
     meeting.participants[1].name = "Alex (Lee"
     meeting.participants[2].name = other_name
@@ -997,8 +994,10 @@ def test_consumer_keeps_conflicting_recipient_title_rejected(other_name):
         "kind": "direct", "conversation_id": "", "direct_user_id": "alex",
         "title": other_name, "candidates": [],
     }
-    with pytest.raises(MeetingAlignmentTargetError, match="title must match"):
-        MeetingAlignmentAgent(FakeMeetingCodex(payload)).decide(meeting)
+    decision = MeetingAlignmentAgent(FakeMeetingCodex(payload)).decide(meeting)
+
+    assert decision.target.direct_user_id == "alex"
+    assert decision.target.title == "Alex (Lee"
 
 
 def test_business_direct_identity_error_is_typed_and_preserves_decision():
@@ -1906,7 +1905,7 @@ def test_repair_prompt_lists_every_cross_field_rule_even_when_one_fired():
     """Live job 2770: one rule is reported, the next two are the ones it then broke."""
     from app.meeting_alignment_agent import _meeting_alignment_repair_prompt
     from app.meeting_alignment_models import (
-        ALIGNED_TOPIC_NEEDS_TRIGGER_RULE,
+        GROUP_TARGET_CANDIDATE_RULE,
         DIRECT_TARGET_NO_GROUP_FIELDS_RULE,
     )
 
@@ -1920,7 +1919,7 @@ def test_repair_prompt_lists_every_cross_field_rule_even_when_one_fired():
     assert "- target.direct_user_id: Field required" in problems
     for unreported in (
         DIRECT_TARGET_NO_GROUP_FIELDS_RULE,
-        ALIGNED_TOPIC_NEEDS_TRIGGER_RULE,
+        GROUP_TARGET_CANDIDATE_RULE,
     ):
         assert unreported.requirement not in problems
         assert unreported.message in prompt
@@ -1985,6 +1984,18 @@ def test_date_only_todo_deadline_survives_planning_audit_and_correction():
     )
     assert args[args.index("--title") + 1] == todo["title"]
     assert "--due" not in args
+
+
+@pytest.mark.parametrize("provided_name", [None, "Different display name"])
+def test_todo_executor_name_is_filled_from_the_verified_id(provided_name):
+    todo = {"kind": "delivery", "title": "提交测算初稿", "executor_user_id": "mina"}
+    if provided_name is not None:
+        todo["executor_name"] = provided_name
+    payload = summary_payload() | {"follow_up_todos": [todo]}
+
+    decision = MeetingAlignmentAgent(FakeMeetingCodex(payload)).decide(source())
+
+    assert decision.follow_up_todos[0].executor_name == "Avery"
 
 
 @pytest.mark.parametrize("source_excerpt", [None, "Avery 负责测算。……争取周一上班时完成。"])

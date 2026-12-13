@@ -184,6 +184,17 @@ def test_decision_normalizes_derek_viewpoint_trigger_pairing():
     assert "derek_viewpoint" not in decision.trigger_reasons
 
 
+def test_planner_does_not_emit_trigger_reasons_and_service_derives_them():
+    assert "trigger_reasons" not in MeetingAlignmentDecision.model_json_schema()["properties"]
+    payload = valid_send_decision()
+    del payload["trigger_reasons"]
+    payload["key_questions"] = []
+
+    decision = parse_meeting_alignment_decision(json.dumps(payload))
+
+    assert decision.trigger_reasons == ["unresolved_disagreement"]
+
+
 def test_decision_normalizes_target_shape_from_kind():
     group_payload = valid_send_decision()
     group_payload["target"]["conversation_id"] = ""
@@ -285,12 +296,7 @@ def test_no_action_rejects_delivery_payload():
         MeetingAlignmentDecision.model_validate(payload)
 
 
-def test_send_requires_trigger_reasons_and_first_ranked_group_target():
-    payload = valid_send_decision()
-    payload["trigger_reasons"] = []
-    with pytest.raises(ValidationError):
-        MeetingAlignmentDecision.model_validate(payload)
-
+def test_group_send_requires_evidence_for_the_selected_group():
     payload = valid_send_decision()
     payload["target"]["conversation_id"] = "cid-2"
     with pytest.raises(ValidationError):
@@ -365,57 +371,6 @@ def test_no_action_rejects_analysis_payload(field, value):
         MeetingAlignmentDecision.model_validate(payload)
 
 
-def test_disagreement_triggers_require_matching_topics_and_questions():
-    payload = valid_send_decision()
-    payload["trigger_reasons"] = ["aligned_disagreement"]
-    with pytest.raises(ValidationError):
-        MeetingAlignmentDecision.model_validate(payload)
-
-    payload = valid_send_decision()
-    payload["topics"][0]["state"] = "aligned"
-    with pytest.raises(ValidationError):
-        MeetingAlignmentDecision.model_validate(payload)
-
-    payload = valid_send_decision()
-    payload["key_questions"] = []
-    with pytest.raises(ValidationError):
-        MeetingAlignmentDecision.model_validate(payload)
-
-
-def test_topic_states_require_matching_disagreement_triggers():
-    payload = valid_send_decision()
-    payload["topics"].append(
-        {
-            "title": "回滚门槛",
-            "state": "aligned",
-            "views": [],
-            "conclusion": "错误率超过 1% 时回滚。",
-            "alignment_reason": "参会者已明确确认。",
-        }
-    )
-    with pytest.raises(ValidationError):
-        MeetingAlignmentDecision.model_validate(payload)
-
-    payload = valid_send_decision()
-    payload["trigger_reasons"] = ["aligned_disagreement"]
-    payload["topics"][0].update(
-        state="aligned",
-        conclusion="错误率超过 1% 时回滚。",
-        alignment_reason="参会者已明确确认。",
-    )
-    payload["topics"].append(
-        {
-            "title": "上线范围",
-            "state": "unresolved",
-            "views": [],
-            "conclusion": "",
-            "alignment_reason": "",
-        }
-    )
-    with pytest.raises(ValidationError):
-        MeetingAlignmentDecision.model_validate(payload)
-
-
 @pytest.mark.parametrize("field", ["conclusion", "alignment_reason"])
 def test_aligned_topic_requires_conclusion_and_alignment_reason(field):
     payload = valid_send_decision()
@@ -426,18 +381,6 @@ def test_aligned_topic_requires_conclusion_and_alignment_reason(field):
         alignment_reason="参会者已明确确认。",
     )
     payload["topics"][0][field] = "  "
-    with pytest.raises(ValidationError):
-        MeetingAlignmentDecision.model_validate(payload)
-
-
-def test_derek_viewpoint_trigger_and_payload_require_each_other():
-    payload = valid_send_decision()
-    payload["trigger_reasons"] = ["derek_viewpoint"]
-    with pytest.raises(ValidationError):
-        MeetingAlignmentDecision.model_validate(payload)
-
-    payload = valid_send_decision()
-    payload["derek_viewpoint"] = valid_derek_viewpoint()
     with pytest.raises(ValidationError):
         MeetingAlignmentDecision.model_validate(payload)
 
@@ -495,7 +438,7 @@ def test_unresolved_direct_target_requires_nonempty_counterpart_title():
     assert decision.target.title == "Alex"
 
     payload["target"]["title"] = "  "
-    with pytest.raises(ValidationError, match="direct target requires title"):
+    with pytest.raises(ValidationError, match="without a stable user id requires title"):
         MeetingAlignmentDecision.model_validate(payload)
 
 
@@ -704,51 +647,6 @@ def cross_field_rule_payloads() -> dict[str, dict]:
     topic_without_conclusion["topics"][0]["state"] = "aligned"
     payloads[models.ALIGNED_TOPIC_RESULT_RULE.message] = topic_without_conclusion
 
-    aligned_trigger_only = valid_send_decision()
-    aligned_trigger_only["trigger_reasons"] = ["aligned_disagreement"]
-    payloads[models.ALIGNED_TRIGGER_NEEDS_TOPIC_RULE.message] = aligned_trigger_only
-
-    aligned_topic_without_trigger = valid_send_decision()
-    aligned_topic_without_trigger["topics"] = [aligned_topic()]
-    payloads[models.ALIGNED_TOPIC_NEEDS_TRIGGER_RULE.message] = (
-        aligned_topic_without_trigger
-    )
-
-    unresolved_trigger_without_topic = valid_send_decision()
-    unresolved_trigger_without_topic["topics"] = [aligned_topic()]
-    unresolved_trigger_without_topic["trigger_reasons"] = [
-        "aligned_disagreement",
-        "unresolved_disagreement",
-    ]
-    payloads[models.UNRESOLVED_TRIGGER_NEEDS_TOPIC_RULE.message] = (
-        unresolved_trigger_without_topic
-    )
-
-    unresolved_topic_without_trigger = valid_send_decision()
-    unresolved_topic_without_trigger["trigger_reasons"] = ["meeting_summary"]
-    payloads[models.UNRESOLVED_TOPIC_NEEDS_TRIGGER_RULE.message] = (
-        unresolved_topic_without_trigger
-    )
-
-    unresolved_without_questions = valid_send_decision()
-    unresolved_without_questions["key_questions"] = []
-    payloads[models.UNRESOLVED_TRIGGER_NEEDS_QUESTIONS_RULE.message] = (
-        unresolved_without_questions
-    )
-
-    lonely_derek_trigger = valid_send_decision()
-    lonely_derek_trigger["trigger_reasons"] = [
-        "unresolved_disagreement",
-        "derek_viewpoint",
-    ]
-    payloads[models.DEREK_VIEWPOINT_PAIRING_RULE.message] = lonely_derek_trigger
-
-    without_triggers = valid_send_decision()
-    without_triggers["trigger_reasons"] = []
-    without_triggers["topics"] = []
-    without_triggers["key_questions"] = []
-    payloads[models.SEND_TRIGGER_REASONS_RULE.message] = without_triggers
-
     skip_with_message = valid_send_decision()
     skip_with_message["action"] = "skip_no_content"
     payloads[models.NO_SEND_EMPTY_RULE.message] = skip_with_message
@@ -767,7 +665,7 @@ def cross_field_rule_payloads() -> dict[str, dict]:
 
     group_off_first_candidate = valid_send_decision()
     group_off_first_candidate["target"]["candidates"][0]["conversation_id"] = "cid-2"
-    payloads[models.GROUP_TARGET_FIRST_CANDIDATE_RULE.message] = (
+    payloads[models.GROUP_TARGET_CANDIDATE_RULE.message] = (
         group_off_first_candidate
     )
 
@@ -784,7 +682,7 @@ def cross_field_rule_payloads() -> dict[str, dict]:
 
     direct_without_title = valid_send_decision()
     direct_without_title["audience_scope"] = "personal"
-    direct_without_title["target"] = direct_target() | {"title": " "}
+    direct_without_title["target"] = direct_target() | {"title": " ", "direct_user_id": ""}
     payloads[models.DIRECT_TARGET_TITLE_RULE.message] = direct_without_title
 
     private_outside_business = valid_send_decision()
@@ -871,33 +769,14 @@ def cross_field_rule_satisfying_payloads() -> dict[str, dict]:
 
     # topics[].state=aligned needs both results; state=unresolved writes them empty.
     payloads[models.ALIGNED_TOPIC_RESULT_RULE.message] = aligned_send_decision()
-    payloads[models.ALIGNED_TRIGGER_NEEDS_TOPIC_RULE.message] = aligned_send_decision()
-    payloads[models.ALIGNED_TOPIC_NEEDS_TRIGGER_RULE.message] = aligned_send_decision()
-
-    # The unresolved half of both biconditionals, plus its key_questions duty.
-    payloads[models.UNRESOLVED_TRIGGER_NEEDS_TOPIC_RULE.message] = valid_send_decision()
-    payloads[models.UNRESOLVED_TOPIC_NEEDS_TRIGGER_RULE.message] = valid_send_decision()
-    payloads[models.UNRESOLVED_TRIGGER_NEEDS_QUESTIONS_RULE.message] = (
-        valid_send_decision()
-    )
-
-    paired_derek_viewpoint = valid_send_decision()
-    paired_derek_viewpoint["trigger_reasons"] = [
-        "unresolved_disagreement",
-        "derek_viewpoint",
-    ]
-    paired_derek_viewpoint["derek_viewpoint"] = valid_derek_viewpoint()
-    payloads[models.DEREK_VIEWPOINT_PAIRING_RULE.message] = paired_derek_viewpoint
-
     payloads[models.NO_SEND_EMPTY_RULE.message] = _skip_payload("skip_interview")
-    payloads[models.SEND_TRIGGER_REASONS_RULE.message] = valid_send_decision()
     payloads[models.SEND_FINAL_MESSAGE_RULE.message] = valid_send_decision()
     payloads[models.SEND_TARGET_RULE.message] = valid_send_decision()
 
     # kind=group: conversation_id non-empty, candidates non-empty and led by it,
     # direct_user_id present as "".
     payloads[models.GROUP_TARGET_FIELDS_RULE.message] = valid_send_decision()
-    payloads[models.GROUP_TARGET_FIRST_CANDIDATE_RULE.message] = valid_send_decision()
+    payloads[models.GROUP_TARGET_CANDIDATE_RULE.message] = valid_send_decision()
     payloads[models.GROUP_TARGET_NO_DIRECT_USER_RULE.message] = valid_send_decision()
 
     # kind=direct: the group keys stay present as ""/[] and title is non-empty,
@@ -905,7 +784,9 @@ def cross_field_rule_satisfying_payloads() -> dict[str, dict]:
     payloads[models.DIRECT_TARGET_NO_GROUP_FIELDS_RULE.message] = (
         direct_send_decision()
     )
-    payloads[models.DIRECT_TARGET_TITLE_RULE.message] = direct_send_decision()
+    with_fallback_name = direct_send_decision()
+    with_fallback_name["target"]["direct_user_id"] = ""
+    payloads[models.DIRECT_TARGET_TITLE_RULE.message] = with_fallback_name
 
     payloads[models.PRIVATE_MESSAGE_BUSINESS_SCOPE_RULE.message] = (
         private_send_decision()

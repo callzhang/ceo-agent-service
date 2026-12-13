@@ -3,7 +3,7 @@ import hashlib
 from datetime import datetime
 from typing import Any, Literal, NamedTuple, Protocol, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from app.decision_quality import (
     DecisionQualityResult,
@@ -51,8 +51,8 @@ DISTINCT_PRIVATE_RECIPIENTS_RULE = CrossFieldRule(
     "sensitive_private_messages 每条对应一位不同的收件人，同一人需收取的内容放在同一条中",
 )
 ORDINARY_FOLLOW_UP_TARGET_RULE = CrossFieldRule(
-    "ordinary follow-up requires a direct target with a stable user ID and name",
-    "ordinary_follow_up_messages[].target 必须是 direct，填写来源里的稳定 user_id 和姓名，群字段留空",
+    "ordinary follow-up requires a direct target with a stable user ID",
+    "ordinary_follow_up_messages[].target 必须是 direct，填写来源里的稳定 user_id，群字段留空",
 )
 ORDINARY_FOLLOW_UP_EVIDENCE_RULE = CrossFieldRule(
     "ordinary follow-up requires a message and explicit assignment evidence",
@@ -66,33 +66,6 @@ DISTINCT_ORDINARY_FOLLOW_UP_RECIPIENTS_RULE = CrossFieldRule(
     "ordinary follow-ups must have distinct recipients",
     "ordinary_follow_up_messages 每位负责人一条，本人的多项工作放在同一条中",
 )
-ALIGNED_TRIGGER_NEEDS_TOPIC_RULE = CrossFieldRule(
-    "aligned_disagreement requires an aligned topic",
-    "trigger_reasons 含 aligned_disagreement 时，topics 中至少一条 state=aligned",
-)
-ALIGNED_TOPIC_NEEDS_TRIGGER_RULE = CrossFieldRule(
-    "aligned topic requires aligned_disagreement trigger",
-    "topics 中出现 state=aligned 时，trigger_reasons 必须含 aligned_disagreement；"
-    "与上一条互为充要，两者要么同时成立要么同时不成立",
-)
-UNRESOLVED_TRIGGER_NEEDS_TOPIC_RULE = CrossFieldRule(
-    "unresolved_disagreement requires an unresolved topic",
-    "trigger_reasons 含 unresolved_disagreement 时，topics 中至少一条 state=unresolved",
-)
-UNRESOLVED_TRIGGER_NEEDS_QUESTIONS_RULE = CrossFieldRule(
-    "unresolved_disagreement requires key_questions",
-    "trigger_reasons 含 unresolved_disagreement 时，key_questions 至少一条",
-)
-UNRESOLVED_TOPIC_NEEDS_TRIGGER_RULE = CrossFieldRule(
-    "unresolved topic requires unresolved_disagreement trigger",
-    "topics 中出现 state=unresolved 时，trigger_reasons 必须含 unresolved_disagreement；"
-    "与上一条互为充要，两者要么同时成立要么同时不成立",
-)
-DEREK_VIEWPOINT_PAIRING_RULE = CrossFieldRule(
-    "derek_viewpoint trigger and payload must appear together",
-    "trigger_reasons 含 derek_viewpoint 与 derek_viewpoint 为对象必须同时成立；"
-    "不含该 trigger 时 derek_viewpoint 必须是 null",
-)
 NO_SEND_EMPTY_RULE = CrossFieldRule(
     "skip actions carry nothing to send",
     "action=skip_interview 或 skip_no_content 时，final_message 必须为空串，target 必须是 null，"
@@ -101,10 +74,6 @@ NO_SEND_EMPTY_RULE = CrossFieldRule(
 SEND_FINAL_MESSAGE_RULE = CrossFieldRule(
     "send requires final_message",
     "有普通内容时 final_message 必须非空；仅敏感私聊时 final_message 为空、target=null、mention_names=[]，且 sensitive_private_messages 非空",
-)
-SEND_TRIGGER_REASONS_RULE = CrossFieldRule(
-    "send requires trigger_reasons",
-    "trigger_reasons 至少一项",
 )
 SEND_TARGET_RULE = CrossFieldRule(
     "send requires an explicit delivery target",
@@ -118,9 +87,9 @@ GROUP_TARGET_NO_DIRECT_USER_RULE = CrossFieldRule(
     "group target cannot contain direct_user_id",
     "target.kind=group 时，direct_user_id 这个键仍然必填，但值必须是空字符串 \"\"",
 )
-GROUP_TARGET_FIRST_CANDIDATE_RULE = CrossFieldRule(
-    "group target must select the first ranked candidate",
-    "target.kind=group 时，conversation_id 必须等于 candidates[0].conversation_id",
+GROUP_TARGET_CANDIDATE_RULE = CrossFieldRule(
+    "group target must match a candidate by conversation_id",
+    "target.kind=group 时，用 conversation_id 选择 candidates 中一项，候选顺序任意",
 )
 DIRECT_TARGET_NO_GROUP_FIELDS_RULE = CrossFieldRule(
     "direct target cannot contain group delivery fields",
@@ -128,8 +97,8 @@ DIRECT_TARGET_NO_GROUP_FIELDS_RULE = CrossFieldRule(
     "但值必须分别是空字符串 \"\" 与空数组 []",
 )
 DIRECT_TARGET_TITLE_RULE = CrossFieldRule(
-    "direct target requires title",
-    "target.kind=direct 时，title 必须非空",
+    "direct target without a stable user id requires title",
+    "仅个人完整日历 1:1 暂无稳定 user_id 时需要填写另一位参会人姓名",
 )
 PRIVATE_MESSAGE_BUSINESS_SCOPE_RULE = CrossFieldRule(
     "sensitive private message requires business scope",
@@ -143,18 +112,11 @@ MEETING_AUDIT_FEEDBACK_RULE = CrossFieldRule(
 
 MEETING_ALIGNMENT_CROSS_FIELD_RULES: tuple[CrossFieldRule, ...] = (
     ALIGNED_TOPIC_RESULT_RULE,
-    ALIGNED_TRIGGER_NEEDS_TOPIC_RULE,
-    ALIGNED_TOPIC_NEEDS_TRIGGER_RULE,
-    UNRESOLVED_TRIGGER_NEEDS_TOPIC_RULE,
-    UNRESOLVED_TOPIC_NEEDS_TRIGGER_RULE,
-    UNRESOLVED_TRIGGER_NEEDS_QUESTIONS_RULE,
-    DEREK_VIEWPOINT_PAIRING_RULE,
     NO_SEND_EMPTY_RULE,
-    SEND_TRIGGER_REASONS_RULE,
     SEND_FINAL_MESSAGE_RULE,
     SEND_TARGET_RULE,
     GROUP_TARGET_FIELDS_RULE,
-    GROUP_TARGET_FIRST_CANDIDATE_RULE,
+    GROUP_TARGET_CANDIDATE_RULE,
     GROUP_TARGET_NO_DIRECT_USER_RULE,
     DIRECT_TARGET_NO_GROUP_FIELDS_RULE,
     DIRECT_TARGET_TITLE_RULE,
@@ -233,11 +195,17 @@ MEETING_TODO_DEADLINE_RULE = (
 )
 
 
+def _todo_schema_extra(schema: dict[str, Any]) -> None:
+    schema["properties"].pop("executor_name", None)
+
+
 class MeetingFollowUpTodo(StrictModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra=_todo_schema_extra)
+
     kind: Literal["organize_meeting", "delivery", "decision"]
     title: str = Field(min_length=1, max_length=80)
     executor_user_id: str = Field(min_length=1)
-    executor_name: str = Field(min_length=1)
+    executor_name: str = ""
     source_excerpt: str = Field(
         default="", description="Optional planner note. The auditor reads the original transcript."
     )
@@ -286,7 +254,6 @@ class AlignmentTopic(StrictModel):
     title: str
     state: Literal["aligned", "unresolved"] = Field(
         description=(
-            "aligned 还要求外层 trigger_reasons 含 aligned_disagreement，"
             "unresolved 要求外层含 unresolved_disagreement。"
         )
     )
@@ -349,9 +316,9 @@ class DeliveryTarget(StrictModel):
             "只有个人完整日历 1:1 名册解析不出 user_id 时才写空字符串。"
         )
     )
-    title: str = Field(description="群名或收件人姓名。")
+    title: str = Field(default="", description="服务按 ID 填显示名。只有无稳定 ID 的个人日历 1:1 需要填写参会人姓名。")
     candidates: list[TargetCandidate] = Field(
-        description="按业务承接证据排序的群候选；direct 形态必须写空数组。"
+        description="提供群候选的业务承接证据，通过 conversation_id 选择。direct 形态填空数组。"
     )
 
 
@@ -395,7 +362,7 @@ class OrdinaryMeetingFollowUp(StrictModel):
         target = self.target
         if (
             target.kind != "direct" or not target.direct_user_id.strip()
-            or not target.title.strip() or target.conversation_id.strip() or target.candidates
+            or target.conversation_id.strip() or target.candidates
         ):
             raise ValueError(ORDINARY_FOLLOW_UP_TARGET_RULE.message)
         if not self.message.strip() or not self.assignment_evidence.strip():
@@ -426,12 +393,7 @@ def meeting_source_direct_recipient(
         raise ValueError(
             "private target must identify one meeting participant or verified calendar organizer"
         )
-    recipient = matches[0]
-    if " ".join(target.title.split()).casefold() != " ".join(
-        recipient.name.split()
-    ).casefold():
-        raise ValueError("private target title must match the stable source recipient")
-    return recipient
+    return matches[0]
 
 
 def meeting_business_direct_recipient(
@@ -517,6 +479,7 @@ def _decision_schema_extra(schema: dict[str, Any]) -> None:
         # OpenAI strict structured outputs require every declared property to
         # appear in `required`. Pydantic defaults remain useful to internal and
         # persisted legacy callers, but the provider must emit these fields.
+        properties.pop("trigger_reasons", None)
         schema["required"] = list(properties)
         for property_schema in properties.values():
             if isinstance(property_schema, dict):
@@ -554,29 +517,11 @@ class MeetingAlignmentDecision(StrictModel):
             "derek_viewpoint",
             "meeting_summary",
         ]
-    ] = Field(
-        description=(
-            "至少一项。与 topics 的 state 互为充要：出现 state=aligned 必须含 "
-            "aligned_disagreement，出现 state=unresolved 必须含 unresolved_disagreement "
-            "且 key_questions 非空；含 derek_viewpoint 时 derek_viewpoint 必须是对象。"
-        )
-    )
-    topics: list[AlignmentTopic] = Field(
-        description=(
-            "每条 topic 的 state 反过来约束 trigger_reasons：aligned 需要 "
-            "aligned_disagreement，unresolved 需要 unresolved_disagreement。"
-        )
-    )
-    derek_viewpoint: DerekViewpoint | None = Field(
-        description=(
-            "与 trigger_reasons 中的 derek_viewpoint 同现同缺：含该 trigger 时必须是对象，"
-            "不含时必须是 null。"
-        )
-    )
+    ] = Field(default_factory=list)
+    topics: list[AlignmentTopic]
+    derek_viewpoint: DerekViewpoint | None
     key_questions: list[KeyQuestion] = Field(
-        description=(
-            "trigger_reasons 含 unresolved_disagreement 时至少一条；否则可以是空数组。"
-        )
+        description="记录会上仍需要回答的具体问题及负责人，可以为空。"
     )
     mention_names: list[str]
     target: DeliveryTarget | None = Field(
@@ -586,8 +531,8 @@ class MeetingAlignmentDecision(StrictModel):
             "出现，未使用的一侧要显式写成空值而不是省略："
             "audience_scope=business 时优先 target.kind=group；没有合适业务群时可 target.kind=direct，"
             "目标必须是来源中稳定匹配的相关参会人，不能是当前用户；"
-            "kind=group 时 conversation_id 非空、candidates 非空且 conversation_id 必须等于 candidates[0]."
-            "conversation_id、direct_user_id 必须是 \"\"；kind=direct 时 title 非空、"
+            "kind=group 时 conversation_id 选择有证据的候选群 ID、direct_user_id 写空串；"
+            "kind=direct 时，"
             "conversation_id 必须是 \"\"、candidates 必须是 []，direct_user_id 写对方"
             "在来源里的真实 user_id；业务私信必须非空，唯一匹配来源参会人或已核验日历组织者，"
             "不得是当前用户或其已核验别名；只有个人完整日历 1:1 名册解析不出 user_id 时才写 \"\"。"
@@ -691,7 +636,20 @@ class MeetingAlignmentDecision(StrictModel):
         return value
 
     @model_validator(mode="after")
-    def validate_action_payload(self) -> Self:
+    def validate_action_payload(self, info: ValidationInfo) -> Self:
+        if (info.context or {}).get("planner_output") or "trigger_reasons" not in self.model_fields_set:
+            reasons = []
+            if self.action == "send":
+                states = {topic.state for topic in self.topics}
+                if "aligned" in states:
+                    reasons.append("aligned_disagreement")
+                if "unresolved" in states:
+                    reasons.append("unresolved_disagreement")
+                if self.derek_viewpoint is not None:
+                    reasons.append("derek_viewpoint")
+                if not reasons:
+                    reasons.append("meeting_summary")
+            self.trigger_reasons = reasons
         if self.action != "send":
             if (
                 self.final_message.strip()
@@ -714,39 +672,10 @@ class MeetingAlignmentDecision(StrictModel):
             raise ValueError(ORDINARY_FOLLOW_UP_SUMMARY_RULE.message)
         if len({item.target.direct_user_id.strip() for item in ordinary_followups}) != len(ordinary_followups):
             raise ValueError(DISTINCT_ORDINARY_FOLLOW_UP_RECIPIENTS_RULE.message)
-        trigger_reasons = set(self.trigger_reasons)
-        topic_states = {topic.state for topic in self.topics}
-        if (
-            "aligned_disagreement" in trigger_reasons
-            and "aligned" not in topic_states
-        ):
-            raise ValueError(ALIGNED_TRIGGER_NEEDS_TOPIC_RULE.message)
-        if (
-            "aligned" in topic_states
-            and "aligned_disagreement" not in trigger_reasons
-        ):
-            raise ValueError(ALIGNED_TOPIC_NEEDS_TRIGGER_RULE.message)
-        if "unresolved_disagreement" in trigger_reasons:
-            if "unresolved" not in topic_states:
-                raise ValueError(UNRESOLVED_TRIGGER_NEEDS_TOPIC_RULE.message)
-            if not self.key_questions:
-                raise ValueError(UNRESOLVED_TRIGGER_NEEDS_QUESTIONS_RULE.message)
-        if (
-            "unresolved" in topic_states
-            and "unresolved_disagreement" not in trigger_reasons
-        ):
-            raise ValueError(UNRESOLVED_TOPIC_NEEDS_TRIGGER_RULE.message)
-        has_derek_viewpoint_trigger = "derek_viewpoint" in trigger_reasons
-        has_derek_viewpoint = self.derek_viewpoint is not None
-        if has_derek_viewpoint_trigger != has_derek_viewpoint:
-            raise ValueError(DEREK_VIEWPOINT_PAIRING_RULE.message)
-
         if not self.final_message.strip() and (
             self.target is not None or not self.sensitive_private_messages or self.mention_names
         ):
             raise ValueError(SEND_FINAL_MESSAGE_RULE.message)
-        if not self.trigger_reasons:
-            raise ValueError(SEND_TRIGGER_REASONS_RULE.message)
         if self.target is None and (self.final_message.strip() or not self.sensitive_private_messages):
             raise ValueError(SEND_TARGET_RULE.message)
         if self.target is not None and self.target.kind == "group":
@@ -757,15 +686,12 @@ class MeetingAlignmentDecision(StrictModel):
                 raise ValueError(GROUP_TARGET_FIELDS_RULE.message)
             if self.target.direct_user_id.strip():
                 raise ValueError(GROUP_TARGET_NO_DIRECT_USER_RULE.message)
-            if (
-                self.target.candidates[0].conversation_id
-                != self.target.conversation_id
-            ):
-                raise ValueError(GROUP_TARGET_FIRST_CANDIDATE_RULE.message)
+            if all(candidate.conversation_id != self.target.conversation_id for candidate in self.target.candidates):
+                raise ValueError(GROUP_TARGET_CANDIDATE_RULE.message)
         elif self.target is not None:
             if self.target.conversation_id.strip() or self.target.candidates:
                 raise ValueError(DIRECT_TARGET_NO_GROUP_FIELDS_RULE.message)
-            if not self.target.title.strip():
+            if not self.target.direct_user_id.strip() and not self.target.title.strip():
                 raise ValueError(DIRECT_TARGET_TITLE_RULE.message)
         if (
             self.sensitive_private_messages

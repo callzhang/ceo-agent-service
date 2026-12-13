@@ -1,6 +1,5 @@
 import hashlib
 import json
-from unicodedata import category
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -29,6 +28,7 @@ from app.meeting_alignment_models import (
     MeetingAlignmentDecision,
     MeetingAssigneeDirectory,
     MeetingCalendarReference,
+    MeetingFollowUpTodo,
     MeetingSource,
     meeting_alignment_decision_digest,
     meeting_alignment_rule_for_message,
@@ -227,15 +227,23 @@ class MeetingAlignmentAgent:
             if compact_prompt is not None:
                 options["compact_prompt"] = compact_prompt
             decision = self.codex.decide(**options)
-            if decision.action == "send" and decision.audience_scope == "business":
+            if decision.action == "send":
                 decision = decision.model_copy(update={
                     "target": _source_display_target(source, decision.target),
+                    "ordinary_follow_up_messages": [
+                        message.model_copy(update={"target": _source_display_target(source, message.target)})
+                        for message in decision.ordinary_follow_up_messages
+                    ],
                     "sensitive_private_messages": [
                         private.model_copy(update={"target": _source_display_target(source, private.target)})
                         for private in decision.sensitive_private_messages
                     ],
                 })
             try:
+                if decision.follow_up_todos:
+                    decision = decision.model_copy(update={
+                        "follow_up_todos": _source_todo_owners(source, decision.follow_up_todos),
+                    })
                 if decision.follow_up_calendar_references:
                     decision = decision.model_copy(update={
                         "follow_up_calendar_references": _source_calendar_references(
@@ -575,7 +583,7 @@ def _meeting_alignment_schema_problems(raw: str) -> list[str]:
     """List the schema errors of the last decision candidate, one per field path."""
     for payload in reversed(_raw_message_json_objects(raw)):
         try:
-            MeetingAlignmentDecision.model_validate(payload)
+            MeetingAlignmentDecision.model_validate(payload, context={"planner_output": True})
         except ValidationError as exc:
             # A wrong topic shape repeats the same errors for every topic;
             # collapsing list indices keeps top-level errors within the cap.
@@ -652,7 +660,7 @@ def build_meeting_alignment_prompt(
 - {MEETING_ORDINARY_FOLLOW_UP_SCOPE}
 - 给已有的钉钉评审邀请填 follow_up_calendar_references，核对议题、时间和参会人，从 follow_up_calendar 选 event_id。标题和时间由服务填入。已约的会议由原邀请承接，把应准备的材料写进群纪要的相应行动，勿另建参会或组织待办。
 - 明确约了后续评审但尚无邀请时，若 follow_up_calendar 已成功读取且覆盖该日期，给唯一核实的项目组织者建一条 organize_meeting 待办，请其安排钉钉会议并邀请相关人。follow_up_calendar=null 或日期未覆盖时，纪要记录待核实的安排。当前用户参加评审与组织评审是不同职责。
-- 有明确交付的工作、确需本人处理的决定分别填 follow_up_todos；仅用来源名册中姓名和 user_id 唯一相符的负责人。{MEETING_TODO_DEADLINE_RULE}标题可直接执行，包含业务对象和交付或决定，勿合并独立事项。跟进只含普通业务信息，人员敏感内容仍走敏感私聊。已有邀请、例行知会及已完成事项无需待办。principal_notification 三项为历史字段，均留空。
+- 有明确交付的工作、确需本人处理的决定分别填 follow_up_todos；只填来源名册中唯一核实的负责人 user_id，姓名由服务带入。{MEETING_TODO_DEADLINE_RULE}标题可直接执行，包含业务对象和交付或决定，勿合并独立事项。跟进只含普通业务信息，人员敏感内容仍走敏感私聊。已有邀请、例行知会及已完成事项无需待办。principal_notification 三项为历史字段，均留空。
 - ordinary_follow_up_messages 只填写有必要单独发送、且会议明确分配的普通行动。参会负责人以来源名册为准。未参会负责人使用通讯录的准确姓名和稳定 user_id，在 assignment_evidence 放入明确指派的逐字稿原句，并在 audit_summary 写清身份核对和为什么总结未覆盖该负责人。普通提醒不得带敏感细节或暗示，无符合项填 []。
 - sensitive_private_messages[].target 必须是 direct，稳定 user_id 必须唯一匹配来源参会人，recipient_evidence 写明具体敏感内容与收件人的参与、决定或后续工作关系。
 {MEETING_SENSITIVE_PRIVATE_SCOPE}
@@ -702,7 +710,6 @@ def build_meeting_alignment_prompt(
 - 只要会议中曾经出现实质观点分歧，后来明确对齐也仍然触发发布；必须总结对齐过程和结论，不能因为最终已对齐而改成 no_action。
 - 措辞不同、补充信息、探索性讨论或已经自然顺畅推进，不算实质分歧。
 - 沉默不算对齐。只有相关各方明确同意、承诺或复述一致，才把议题标为 aligned；主持人单方面宣布结论不够。
-- topics 中有 aligned 时，trigger_reasons 必须包含 aligned_disagreement；topics 中有 unresolved 时，trigger_reasons 必须包含 unresolved_disagreement。两类议题同时存在时两个 trigger 都必须包含。
 - 每场会议最多生成一条普通业务总结；普通跟进和敏感私聊消息分别按目标合同，每种内容每位收件人最多一条，同一人的多项事项合并。
 
 共享消息受众合同：
@@ -728,7 +735,7 @@ def build_meeting_alignment_prompt(
 
 输出合同：
 - 只输出 MeetingAlignmentDecision JSON，严格遵守下方 schema，不添加字段。
-- action=send 时 trigger_reasons、audience_scope 必须完整，遵守内容优先于参会人数的目标合同。有普通内容时 final_message 与明确 target 必须完整；仅敏感内容时 target=null、final_message 为空、mention_names=[]，仅 sensitive_private_messages 承载私聊目标和正文。skip_interview / skip_no_content 见目标合同。
+- action=send 时 audience_scope 必须完整，遵守内容优先于参会人数的目标合同。有普通内容时 final_message 与明确 target 必须完整；仅敏感内容时 target=null、final_message 为空、mention_names=[]，仅 sensitive_private_messages 承载私聊目标和正文。skip_interview / skip_no_content 见目标合同。
 - 没有人员敏感内容时 sensitive_private_messages 必须为 []；只要存在人员敏感内容，就必须生成独立 sensitive_private_messages，每个经核验的收件人一条且只含该人有依据接收的内容；同时有普通信息才生成已脱敏的 final_message，不因业务群成员与敏感内容相关而合并。缺少敏感私聊或收件人依据时继续反馈修订，不能省略后通过。
 
 {render_meeting_alignment_cross_field_rules()}
@@ -774,7 +781,7 @@ def _similar_sessions_prompt_block(
 def parse_meeting_alignment_decision(raw: str) -> MeetingAlignmentDecision:
     stripped = raw.strip()
     try:
-        return MeetingAlignmentDecision.model_validate_json(stripped)
+        return MeetingAlignmentDecision.model_validate_json(stripped, context={"planner_output": True})
     except (ValueError, ValidationError):
         pass
     try:
@@ -796,7 +803,7 @@ def parse_meeting_alignment_decision(raw: str) -> MeetingAlignmentDecision:
             continue
     for payload in reversed(payloads):
         try:
-            return MeetingAlignmentDecision.model_validate(payload)
+            return MeetingAlignmentDecision.model_validate(payload, context={"planner_output": True})
         except (ValueError, ValidationError):
             pass
         if not isinstance(payload, dict):
@@ -825,7 +832,7 @@ def _embedded_decision(text: str) -> MeetingAlignmentDecision | None:
     # Fenced or prose-wrapped output: the last complete decision wins.
     for payload in reversed(agent_message_json_objects(text)):
         try:
-            return MeetingAlignmentDecision.model_validate(payload)
+            return MeetingAlignmentDecision.model_validate(payload, context={"planner_output": True})
         except (ValueError, ValidationError):
             if isinstance(payload, dict):
                 decision = _normalized_decision(payload)
@@ -839,7 +846,7 @@ def _normalized_decision(payload: dict[str, object]) -> MeetingAlignmentDecision
     if normalized == payload:
         return None
     try:
-        return MeetingAlignmentDecision.model_validate(normalized)
+        return MeetingAlignmentDecision.model_validate(normalized, context={"planner_output": True})
     except (ValueError, ValidationError):
         return None
 
@@ -853,13 +860,6 @@ def _normalize_decision_shape(payload: dict[str, object]) -> dict[str, object]:
             if isinstance(todo, dict) and isinstance(todo.get("due"), str) else todo
             for todo in todos
         ]
-    trigger_reasons = _normalize_trigger_reasons(
-        normalized.get("trigger_reasons"),
-        normalized.get("topics"),
-        normalized.get("derek_viewpoint"),
-    )
-    if trigger_reasons is not None:
-        normalized["trigger_reasons"] = trigger_reasons
     target = _normalize_delivery_target(normalized.get("target"))
     if target is not None:
         normalized["target"] = target
@@ -879,42 +879,6 @@ def _normalize_decision_shape(payload: dict[str, object]) -> dict[str, object]:
     return normalized
 
 
-def _normalize_trigger_reasons(
-    raw_trigger_reasons: object,
-    raw_topics: object,
-    raw_derek_viewpoint: object,
-) -> list[object] | None:
-    if not isinstance(raw_trigger_reasons, list):
-        return None
-    topic_states = set()
-    if isinstance(raw_topics, list):
-        topic_states = {
-            topic.get("state")
-            for topic in raw_topics
-            if isinstance(topic, dict) and isinstance(topic.get("state"), str)
-        }
-    derived = list(dict.fromkeys(raw_trigger_reasons))
-    if "aligned" in topic_states:
-        derived = _append_once(derived, "aligned_disagreement")
-    else:
-        derived = [reason for reason in derived if reason != "aligned_disagreement"]
-    if "unresolved" in topic_states:
-        derived = _append_once(derived, "unresolved_disagreement")
-    else:
-        derived = [
-            reason for reason in derived if reason != "unresolved_disagreement"
-        ]
-    if raw_derek_viewpoint is None:
-        derived = [reason for reason in derived if reason != "derek_viewpoint"]
-    elif isinstance(raw_derek_viewpoint, dict):
-        derived = _append_once(derived, "derek_viewpoint")
-    return derived
-
-
-def _append_once(values: list[object], value: str) -> list[object]:
-    return values if value in values else [*values, value]
-
-
 def _normalize_delivery_target(raw_target: object) -> Any:
     if not isinstance(raw_target, dict):
         return raw_target
@@ -922,20 +886,17 @@ def _normalize_delivery_target(raw_target: object) -> Any:
     kind = target.get("kind")
     if kind == "group":
         candidates = target.get("candidates")
-        first_candidate = (
-            candidates[0]
-            if isinstance(candidates, list)
-            and candidates
-            and isinstance(candidates[0], dict)
-            else None
-        )
-        if first_candidate is not None:
-            if not str(target.get("conversation_id") or "").strip():
-                target["conversation_id"] = str(
-                    first_candidate.get("conversation_id") or ""
-                )
-            if not str(target.get("title") or "").strip():
-                target["title"] = str(first_candidate.get("title") or "")
+        if isinstance(candidates, list):
+            candidates_by_id = {
+                item["conversation_id"]: item for item in candidates
+                if isinstance(item, dict) and isinstance(item.get("conversation_id"), str)
+                and item["conversation_id"].strip()
+            }
+            if not str(target.get("conversation_id") or "").strip() and len(candidates_by_id) == 1:
+                target["conversation_id"] = next(iter(candidates_by_id))
+            selected = candidates_by_id.get(str(target.get("conversation_id") or ""))
+            if selected is not None and not str(target.get("title") or "").strip():
+                target["title"] = str(selected.get("title") or "")
         target["direct_user_id"] = ""
     elif kind == "direct":
         target["conversation_id"] = ""
@@ -961,21 +922,31 @@ def _decision_text_candidates(payload: dict[str, object]) -> list[str]:
 
 
 def _source_display_target(source: MeetingSource, target: DeliveryTarget | None) -> DeliveryTarget | None:
-    """Copy roster punctuation when the selected ID and display name identify one person."""
-    if target is None or target.kind != "direct" or not target.direct_user_id.strip():
+    """Fill display names from the selected source identity."""
+    if target is None:
+        return None
+    if target.kind == "group":
+        matches = [item for item in target.candidates if item.conversation_id == target.conversation_id]
+        return target.model_copy(update={"title": matches[0].title}) if len(matches) == 1 else target
+    user_id = target.direct_user_id.strip()
+    if not user_id:
         return target
+    matches = [person for person in source.participants if person.user_id.strip() == user_id]
+    return target.model_copy(update={"title": matches[0].name}) if len(matches) == 1 else target
 
-    def without_punctuation(name: str) -> str:
-        return "".join(
-            character for character in name.casefold()
-            if not character.isspace() and not category(character).startswith("P")
-        )
 
-    display = without_punctuation(target.title)
-    roster_matches = [person for person in source.participants if without_punctuation(person.name) == display]
-    if display and len(roster_matches) == 1 and roster_matches[0].user_id.strip() == target.direct_user_id.strip():
-        return target.model_copy(update={"title": roster_matches[0].name})
-    return target
+def _source_todo_owners(source: MeetingSource, todos: list[MeetingFollowUpTodo]) -> list[MeetingFollowUpTodo]:
+    resolved = []
+    for todo in todos:
+        matches = [person for person in source.participants if person.user_id == todo.executor_user_id]
+        if len(matches) != 1:
+            raise MeetingAlignmentTargetError("follow-up todo requires one verified meeting participant")
+        if todo.kind == "organize_meeting" and (
+            source.follow_up_calendar is None or todo.executor_user_id == source.current_user_id
+        ):
+            raise MeetingAlignmentTargetError("organizing a follow-up requires a calendar lookup and a project owner")
+        resolved.append(todo.model_copy(update={"executor_name": matches[0].name}))
+    return resolved
 
 
 def _source_calendar_references(
@@ -1006,13 +977,6 @@ def _validate_source_aware_target(
 ) -> list[dict[str, Any]]:
     if decision.action != "send":
         return []
-    calendar = source.follow_up_calendar
-    for todo in decision.follow_up_todos:
-        matches = [person for person in source.participants if person.user_id == todo.executor_user_id]
-        if len(matches) != 1 or matches[0].name != todo.executor_name:
-            raise MeetingAlignmentTargetError("follow-up todo requires one verified meeting participant")
-        if todo.kind == "organize_meeting" and (calendar is None or todo.executor_user_id == source.current_user_id):
-            raise MeetingAlignmentTargetError("organizing a follow-up requires a calendar lookup and a project owner")
     target = decision.target
     if target is None and not decision.sensitive_private_messages:
         raise MeetingAlignmentTargetError("send requires an explicit delivery target")

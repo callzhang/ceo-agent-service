@@ -250,13 +250,8 @@ def deliver_meeting_alignment(
             message_text=first.message_text, sensitive_private_deliveries=private_deliveries,
         )
     if target.kind == "group":
-        if (
-            not target.candidates
-            or target.candidates[0].conversation_id != target.conversation_id
-        ):
-            raise MeetingDeliveryError(
-                "group delivery must use the first ranked target candidate"
-            )
+        if all(item.conversation_id != target.conversation_id for item in target.candidates):
+            raise MeetingDeliveryError("group delivery must match the selected candidate ID")
         info = dws.get_conversation_info(target.conversation_id)
         group_state = _group_delivery_state(info, target.conversation_id)
         if group_state != "sendable":
@@ -273,7 +268,7 @@ def deliver_meeting_alignment(
             recent_messages = dws.read_recent_messages(conversation, limit=50)
             target_kind = "group"
             target_id = target.conversation_id
-            target_title = target.title
+            target_title = conversation.title
     else:
         counterpart = _direct_target_participant(source, target)
         direct_open_dingtalk_id = counterpart.open_dingtalk_id.strip()
@@ -298,6 +293,7 @@ def deliver_meeting_alignment(
                 direct_open_dingtalk_id = (profile.open_dingtalk_id or "").strip()
         target_kind = "direct"
         target_id = direct_user_id or direct_open_dingtalk_id
+        target_title = counterpart.name
 
     if target_kind == "direct":
         principal_id = source.current_user_id.strip()
@@ -583,12 +579,7 @@ def _direct_target_participant(
         raise MeetingDeliveryError(
             "direct target must identify the eligible meeting recipient"
         )
-    counterpart = matches[0]
-    if _canonical(target.title) != _canonical(counterpart.name):
-        raise MeetingDeliveryError(
-            "direct target must name the selected meeting participant"
-        )
-    return counterpart
+    return matches[0]
 
 
 def _resolve_mentions(
