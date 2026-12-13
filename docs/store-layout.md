@@ -15,6 +15,8 @@
 | 邮件 | 邮件分类、动作计划、账号和观察记录 | `app/email_store.py` 使用原连接池，调用独立邮件及动作存储 |
 | 调度 | 调度定义、实例、配置快照与执行引用 | `app/scheduled_task_store.py` 负责定义、配置快照、实例写入和查询。跨任务的条件创建和回复派发保留在 `AutoReplyStore` |
 | 错误与设置 | Error Action、组件健康和配置 | `app/service_state_store.py` 负责 Error、组件健康和状态读取。跨任务故障结案与状态写入的通用重试仍从 `AutoReplyStore` 进入 |
+| 安装向导 | 安装步骤状态和动作日志 | `app/setup_wizard_store.py` 按原接口读写步骤和日志。 |
+| 组织缓存 | 人员资料、本人身份和 HR 部门 | `app/org_cache_store.py` 负责通讯录缓存及关联配置。 |
 
 ## 连接和事务
 

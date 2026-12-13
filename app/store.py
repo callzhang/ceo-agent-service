@@ -23,7 +23,7 @@ from urllib.parse import quote
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 from app.dingtalk_models import DingTalkMessage
 from app.agent_runtime_contracts import (
@@ -67,6 +67,8 @@ from app.agent_run_store import (
     RuntimeAttemptSessionMode as RuntimeAttemptSessionMode,
 )
 from app.logical_run_store import LogicalRunStoreMixin
+from app.org_cache_store import OrgCacheStoreMixin, OrgUserProfile as OrgUserProfile
+from app.setup_wizard_store import SetupWizardStoreMixin
 from app.service_state_store import (
     ERROR_RESOLVE_PARAM_SET_SQL,
     ERROR_SQL as ERROR_SQL,
@@ -653,19 +655,6 @@ def _replace_text_in_json(value: object, old: str, new: str) -> object:
     return value
 
 
-class OrgUserProfile(BaseModel):
-    user_id: str
-    name: str = ""
-    title: str = ""
-    open_dingtalk_id: str | None = None
-    manager_user_id: str | None = None
-    manager_name: str = ""
-    department_ids: set[str] = set()
-    department_names: set[str] = set()
-    org_labels: list[str] = Field(default_factory=list)
-    has_subordinate: bool | None = None
-
-
 class ReplyAttempt(BaseModel):
     id: int
     conversation_id: str
@@ -1244,6 +1233,7 @@ def _is_sqlite_missing_schema_error(exc: sqlite3.Error) -> bool:
 class AutoReplyStore(
     LogicalRunStoreMixin, ReviewedCandidateStoreMixin, MeetingStoreMixin, ScheduledTaskStoreMixin,
     WorkSummaryStoreMixin, OutboundMessageStoreMixin, ServiceStateStoreMixin, AgentRunStoreMixin,
+    SetupWizardStoreMixin, OrgCacheStoreMixin,
 ):
     def __init__(
         self,
@@ -22470,249 +22460,3 @@ class AutoReplyStore(
             timestamp = timestamp.replace(tzinfo=timezone.utc)
         age_seconds = (now - timestamp.astimezone(timezone.utc)).total_seconds()
         return 0 <= age_seconds < suppression_seconds
-
-
-
-    def upsert_setup_wizard_step(
-        self,
-        *,
-        step_id: str,
-        status: str,
-        summary: str,
-        manual_confirmed_by: str = "",
-    ) -> None:
-        with self._connect() as db:
-            db.execute("begin")
-            upsert_state(
-                db, "setup_wizard_steps",
-                {"step_id": step_id, "status": status, "summary": summary,
-                 "manual_confirmed_by": manual_confirmed_by},
-                {"status": state_json_field("status"),
-                 "summary": state_json_field("summary"),
-                 "manual_confirmed_at": (
-                     "case when excluded.manual_confirmed_by != '' "
-                     "then json_quote(current_timestamp) else " +
-                     state_json_field("manual_confirmed_at", "state") + " end"
-                 ),
-                 "manual_confirmed_by": (
-                     "case when excluded.manual_confirmed_by != '' then " +
-                     state_json_field("manual_confirmed_by") + " else " +
-                     state_json_field("manual_confirmed_by", "state") + " end"
-                 ),
-                 "updated_at": "json_quote(current_timestamp)"},
-                insert_json={"manual_confirmed_at":
-                             "json_quote(case when ? != '' then current_timestamp else '' end)"},
-                insert_parameters=(manual_confirmed_by,),
-            )
-
-    def get_setup_wizard_step(self, step_id: str) -> dict[str, str] | None:
-        projection = "(" + state_projection("setup_wizard_steps") + ")"
-        with self._connect() as db:
-            row = db.execute(
-                f"""
-                select step_id, status, summary, manual_confirmed_at,
-                       manual_confirmed_by, updated_at
-                from {projection}
-                where step_id=?
-                """,
-                (step_id,),
-            ).fetchone()
-            return dict(row) if row is not None else None
-
-    def list_setup_wizard_steps(self) -> list[dict[str, str]]:
-        projection = "(" + state_projection("setup_wizard_steps") + ")"
-        with self._connect() as db:
-            rows = db.execute(
-                f"""
-                select step_id, status, summary, manual_confirmed_at,
-                       manual_confirmed_by, updated_at
-                from {projection}
-                order by updated_at desc, step_id
-                """
-            ).fetchall()
-            return [dict(row) for row in rows]
-
-    def record_setup_wizard_event(
-        self,
-        *,
-        step_id: str,
-        action_id: str,
-        status: str,
-        summary: str = "",
-        evidence_json: str = "{}",
-        stdout_excerpt: str = "",
-        stderr_excerpt: str = "",
-    ) -> int:
-        with self._connect() as db:
-            result = db.execute(
-                "insert into setup_wizard_events "
-                "(step_id,action_id,status,summary,evidence_json,stdout_excerpt,stderr_excerpt,created_at,finished_at) "
-                "values(?,?,?,?,?,?,?,current_timestamp,case when ?='running' then '' else current_timestamp end)",
-                (step_id, action_id, status, summary, evidence_json, stdout_excerpt,
-                 stderr_excerpt, status),
-            )
-            return int(result.lastrowid)
-
-    def list_setup_wizard_events(
-        self,
-        step_id: str | None = None,
-        *,
-        action_id: str | None = None,
-        limit: int = 20,
-    ) -> list[dict[str, str | int]]:
-        with self._connect() as db:
-            args: list[str | int] = []
-            conditions: list[str] = []
-            if step_id is not None:
-                conditions.append("step_id=?")
-                args.append(step_id)
-            if action_id is not None:
-                conditions.append("action_id=?")
-                args.append(action_id)
-            where = "where " + " and ".join(conditions) if conditions else ""
-            args.append(limit)
-            rows = db.execute(
-                f"""
-                select id, step_id, action_id, status, summary, evidence_json,
-                       stdout_excerpt, stderr_excerpt, created_at as started_at, finished_at
-                from setup_wizard_events
-                {where}
-                order by id desc
-                limit ?
-                """,
-                args,
-            ).fetchall()
-            return [dict(row) for row in rows]
-
-    def upsert_org_user_profile(
-        self,
-        user_id: str,
-        name: str,
-        open_dingtalk_id: str | None,
-        manager_user_id: str | None,
-        department_ids: set[str],
-        title: str = "",
-        manager_name: str = "",
-        department_names: set[str] | None = None,
-        org_labels: list[str] | None = None,
-        has_subordinate: bool | None = None,
-    ) -> None:
-        department_names = department_names or set()
-        org_labels = org_labels or []
-        values = {
-            "user_id": user_id, "name": name, "title": title,
-            "open_dingtalk_id": open_dingtalk_id,
-            "manager_user_id": manager_user_id, "manager_name": manager_name,
-            "department_ids_json": json.dumps(sorted(department_ids), ensure_ascii=False),
-            "department_names_json": json.dumps(sorted(department_names), ensure_ascii=False),
-            "org_labels_json": json.dumps(org_labels, ensure_ascii=False),
-            "has_subordinate": None if has_subordinate is None else int(has_subordinate),
-        }
-        with self._connect() as db:
-            db.execute("begin")
-            upsert_state(
-                db, "org_user_profiles", values,
-                {field: state_json_field(field) for field in values if field != "user_id"}
-                | {"fetched_at": "json_quote(current_timestamp)"},
-            )
-
-    def get_org_user_profile(self, user_id: str) -> OrgUserProfile | None:
-        projection = "(" + state_projection("org_user_profiles") + ")"
-        with self._connect() as db:
-            row = db.execute(
-                f"select * from {projection} where user_id=?",
-                (user_id,),
-            ).fetchone()
-            return self._org_user_profile_from_row(row)
-
-    def find_org_user_by_open_dingtalk_id(
-        self, open_dingtalk_id: str
-    ) -> OrgUserProfile | None:
-        projection = "(" + state_projection("org_user_profiles") + ")"
-        with self._connect() as db:
-            row = db.execute(
-                f"""
-                select * from {projection}
-                where open_dingtalk_id=?
-                """,
-                (open_dingtalk_id,),
-            ).fetchone()
-            return self._org_user_profile_from_row(row)
-
-    def find_org_users_by_name(self, name: str) -> list[OrgUserProfile]:
-        projection = "(" + state_projection("org_user_profiles") + ")"
-        with self._connect() as db:
-            rows = db.execute(
-                f"select * from {projection} where name=? order by user_id",
-                (name,),
-            ).fetchall()
-            return [
-                profile
-                for row in rows
-                if (profile := self._org_user_profile_from_row(row)) is not None
-            ]
-
-    def list_org_user_ids(self) -> list[str]:
-        projection = "(" + state_projection("org_user_profiles") + ")"
-        with self._connect() as db:
-            rows = db.execute(
-                f"select user_id from {projection} order by user_id"
-            ).fetchall()
-            return [row["user_id"] for row in rows]
-
-    def set_current_user_id(self, user_id: str) -> None:
-        self._set_metadata("current_user_id", user_id)
-
-    def get_current_user_id(self) -> str | None:
-        return self._get_metadata("current_user_id")
-
-    def set_hr_department_ids(self, department_ids: set[str]) -> None:
-        self._set_metadata("hr_department_ids", sorted(department_ids))
-
-    def get_hr_department_ids(self) -> set[str]:
-        value = self._get_metadata("hr_department_ids")
-        if not isinstance(value, list):
-            return set()
-        return {str(item) for item in value if item}
-
-    def _set_metadata(self, key: str, value) -> None:
-        with self._connect() as db:
-            db.execute("begin")
-            upsert_state(
-                db, "org_cache_metadata",
-                {"key": key, "value_json": json.dumps(value, ensure_ascii=False)},
-                {"value_json": state_json_field("value_json"),
-                 "updated_at": "json_quote(current_timestamp)"},
-            )
-
-    def _get_metadata(self, key: str):
-        projection = "(" + state_projection("org_cache_metadata") + ")"
-        with self._connect() as db:
-            row = db.execute(
-                f"select value_json from {projection} where key=?",
-                (key,),
-            ).fetchone()
-            if row is None:
-                return None
-            return json.loads(row["value_json"])
-
-    @staticmethod
-    def _org_user_profile_from_row(row: sqlite3.Row | None) -> OrgUserProfile | None:
-        if row is None:
-            return None
-        return OrgUserProfile(
-            user_id=row["user_id"],
-            name=row["name"],
-            title=row["title"],
-            open_dingtalk_id=row["open_dingtalk_id"],
-            manager_user_id=row["manager_user_id"],
-            manager_name=row["manager_name"],
-            department_ids=set(json.loads(row["department_ids_json"])),
-            department_names=set(json.loads(row["department_names_json"])),
-            org_labels=list(json.loads(row["org_labels_json"])),
-            has_subordinate=(
-                None
-                if row["has_subordinate"] is None
-                else bool(row["has_subordinate"])
-            ),
-        )
