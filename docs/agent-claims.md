@@ -59,7 +59,6 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-architecture-count-failed-task-once | app/audit_web.py queue summary only; tests/test_audit_web.py queue summary case only; scoped architecture/runtime/spec docs; this row | Fix the aggregate counting a failed reply task and its matching failed Attempt twice. Keep the separate queue and history records. | 2026-12-13 |
 
 
 
