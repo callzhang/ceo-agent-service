@@ -2158,6 +2158,8 @@ The task-bound `read_dingtalk_messages` and `read_dingtalk_messages_in_window` r
 
 日历短链接中的 `uniqueId` 按来源原样传给 DWS；它是不透明的事件标识，不能在服务侧解码后替换。recurrence 实例标识仍按来源拼接；消息正文与原始 payload 使用同一解析规则，直接 event ID 不变。
 
+日历响应的现有组织者规则沿用钉钉的本人标记。提供方只返回组织者稳定用户 ID 时，系统用它和当前账号 ID 直接核对。同一账号组织的事件不能更改本人的出席状态。原状态已满足请求时，仍只记录实际读回的结果。
+
 日历解析继续生成原有 organizer 显示字符串，同时在 organizer_details 中保留
 provider 返回的完整组织者对象。日历事件读取、窗口读取及既有 model_dump 任务输入
 因此可看到原始 userId、openDingTalkId、邮箱及其他来源字段，字符串标识和嵌套值

@@ -278,6 +278,12 @@ class DwsCalendarEvent(BaseModel):
     def has_description(self) -> bool:
         return bool(self.description.strip())
 
+    def is_organized_by(self, user_id: str) -> bool:
+        if self.organizer_details.get("self") is True:
+            return True
+        organizer_id = DwsClient._first_identifier(self.organizer_details, "userId", "userid", "user_id")
+        return bool(organizer_id and organizer_id == user_id)
+
 
 class DwsMinutesPermissionRequest(BaseModel):
     uuids: list[str]

@@ -304,7 +304,7 @@ class CalendarResponseHandler:
         current = event.self_response_status if event is not None else ""
         if current == response:
             return self._verified(event_id, principal_id, response, "already_in_effect")
-        if event is not None and event.organizer_details.get("self") is True:
+        if event is not None and event.is_organized_by(principal_id):
             return ActionOutcome("confirmed_no_effect", {
                 "reason": "calendar_organizer_rsvp_unsupported",
                 "pre_action_failure": True,
