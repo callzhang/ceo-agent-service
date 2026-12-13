@@ -59,7 +59,6 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-architecture-status-projection-columns | app/audit_web.py reply queue metadata/failed-identity projection; this row | Preserve the one-pass metadata-only query while reusing the current-row predicate for failure deduplication. | 2026-12-13 |
 
 
 
