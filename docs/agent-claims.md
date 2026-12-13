@@ -59,7 +59,6 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-architecture-quality-baseline | tests/test_audit_web.py notifications case; tests/test_hourly_dry_run_launchd.py main launcher case; tests/e2e/test_email_unsubscribe_audited.py browser fixture; .github/workflows/quality.yml browser job; this row | Align three existing failing regressions with the current page, launcher and browser runner, preserving functional coverage. Tests and CI only. | 2026-12-13 |
 
 
 
