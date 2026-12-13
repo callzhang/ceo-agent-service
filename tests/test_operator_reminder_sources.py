@@ -1,3 +1,4 @@
+import json
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -63,11 +64,15 @@ def test_mail_evidence_requires_complete_thread_and_latest_sent_reply(options, e
         assert not source.unchanged()
 
 
-@pytest.mark.parametrize(("quote", "changed", "expected"), [
-    ("这个事项已经完成。", False, True), ("编造的办结依据", False, False),
-    ("这个事项已经完成。", True, False),
+@pytest.mark.parametrize(("paragraph", "completed", "changed", "expected"), [
+    (2, True, False, True), (3, True, False, False), (0, True, False, False),
+    (2, True, True, False), (2, False, False, False),
 ])
-def test_minutes_evidence_checks_quote_and_provider_version_before_closure(tmp_path, quote, changed, expected):
+def test_minutes_evidence_stores_selected_source_and_checks_provider_version(
+    tmp_path, paragraph, completed, changed, expected,
+):
+    completion_text = "这个事项已经完成。\n负责方已确认。"
+
     class MinutesReader:
         def __init__(self):
             self.reads = 0
@@ -82,14 +87,21 @@ def test_minutes_evidence_checks_quote_and_provider_version_before_closure(tmp_p
 
         def get_minutes_summary(self, key):
             self.reads += 1
-            text = "另一个版本" if changed and self.reads > 1 else "这个事项已经完成。"
+            text = "另一个版本" if changed and self.reads > 1 else f"原事项与背景。\r\n  \r\n{completion_text}"
             return {"success": True, "result": {"fullSummary": text}}
 
     store, task, attempt = _approved_principal_handoff(tmp_path, "minutes-request", "")
     row = next(row for row in store.list_current_operator_handoffs() if row["id"] == attempt)
+    def assess(prompt):
+        assert json.loads(prompt)["observed_paragraphs"] == [
+            {"paragraph": 1, "text": "原事项与背景。"},
+            {"paragraph": 2, "text": completion_text},
+        ]
+        return CompletionDecision(completed=completed, paragraph=paragraph)
+
     assert check_linked_operator_reminder(
         store, MinutesReader(), row, minutes_id=MINUTES_KEY,
-        assess=lambda *_: CompletionDecision(completed=True, quote=quote),
+        assess=assess,
     ) is expected
     record = store.get_reply_attempt(attempt)
     assert bool(record.resolved_at) is expected
@@ -97,3 +109,4 @@ def test_minutes_evidence_checks_quote_and_provider_version_before_closure(tmp_p
     if expected:
         event = reminder_events(record.resolution)[0]
         assert event["source"] == "钉钉会议纪要" and event["url"].endswith(MINUTES_KEY)
+        assert event["message"] == completion_text

@@ -31,7 +31,7 @@ class ReminderAssessmentUnavailable(RuntimeError):
 class CompletionDecision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     completed: bool
-    quote: str = Field(max_length=500)
+    paragraph: int = Field(strict=True, ge=0)
 
 
 @dataclass(frozen=True)
@@ -175,11 +175,16 @@ def _assess_completion(prompt: str) -> CompletionDecision:
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise ReminderAssessmentUnavailable("The Mac could not assess this source on-device") from exc
 
-def completion_prompt(source: CompletionSource, original_request: str, review_summary: str = "") -> str:
-    role = "本人的最新已发送回复" if source.label == "钉钉邮件" else "原会议纪要"
+def completion_prompt(
+    source_label: str, paragraphs: list[str], original_request: str, review_summary: str = "",
+) -> str:
+    role = "本人的最新已发送回复" if source_label == "钉钉邮件" else "原会议纪要"
     return json.dumps({
         "source": role, "original_request": original_request[:6000],
-        "review_summary": review_summary[:3000], "observed_text": source.text,
+        "review_summary": review_summary[:3000],
+        "observed_paragraphs": [
+            {"paragraph": number, "text": text} for number, text in enumerate(paragraphs, 1)
+        ],
     }, ensure_ascii=False)
 
 
@@ -215,22 +220,26 @@ def check_linked_operator_reminder(
         original_request = trigger.content
     if not original_request.strip():
         return False
+    paragraphs = [
+        text.strip() for text in re.split(r"\r?\n(?:[^\S\r\n]*\r?\n)+", source.text) if text.strip()
+    ]
+    if not paragraphs:
+        return False
     if identity[0] == "mail" and source.label == "钉钉邮件":
         original_intro = source.original_request.strip().partition("\n\n")[0]
         approval_request = f"请本人审阅并回复该原邮件的审批意见。原邮件的请求：\n{original_intro}"
-        prompt = completion_prompt(source, approval_request)
+        prompt = completion_prompt(source.label, paragraphs, approval_request)
     else:
-        prompt = completion_prompt(source, original_request, attempt.audit_summary)
+        prompt = completion_prompt(source.label, paragraphs, original_request, attempt.audit_summary)
     result = assess(prompt)
-    quote = result.quote.strip()
-    if not result.completed or not quote or quote not in source.text or not source.unchanged():
+    if not result.completed or not 1 <= result.paragraph <= len(paragraphs) or not source.unchanged():
         return False
     observed = {item["id"]: item["agent_run_id"] for item in related
                 if (created := _source_time(item["trigger_create_time"])) is not None
                 and created <= source.observed_at and (source.label == "钉钉邮件" or row["id"] == item["id"])}
     return row["id"] in store.resolve_operator_reminders_from_source(
         identity, observed,
-        evidence={"source": source.label, "reference": source.reference, "message": quote,
+        evidence={"source": source.label, "reference": source.reference, "message": paragraphs[result.paragraph - 1],
                   "url": source.url},
     )
 
