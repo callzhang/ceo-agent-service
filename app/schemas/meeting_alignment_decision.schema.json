@@ -101,7 +101,6 @@
           "type": "string"
         },
         "title": {
-          "default": "",
           "description": "服务按 ID 填显示名。只有无稳定 ID 的个人日历 1:1 需要填写参会人姓名。",
           "title": "Title",
           "type": "string"
@@ -119,6 +118,7 @@
         "kind",
         "conversation_id",
         "direct_user_id",
+        "title",
         "candidates"
       ],
       "title": "DeliveryTarget",
@@ -203,18 +203,6 @@
           "minLength": 1,
           "title": "Event Id",
           "type": "string"
-        },
-        "title": {
-          "default": "",
-          "description": "Filled from the current DingTalk event.",
-          "title": "Title",
-          "type": "string"
-        },
-        "start_time": {
-          "default": "",
-          "description": "Filled from the current DingTalk event.",
-          "title": "Start Time",
-          "type": "string"
         }
       },
       "required": [
@@ -246,14 +234,7 @@
           "title": "Executor User Id",
           "type": "string"
         },
-        "source_excerpt": {
-          "default": "",
-          "description": "Optional planner note. The auditor reads the original transcript.",
-          "title": "Source Excerpt",
-          "type": "string"
-        },
         "due": {
-          "default": "",
           "description": "原文给出明确钟点时，due 填有来源依据的带时区 ISO 8601 日期时间。只有日期、星期或‘上班时’等没有明确钟点的表达时，把有依据的期限写入待办标题，due 填空字符串，保留‘争取’等限定词，将期限对应到具体交付，不得编造钟点。没有期限时 due 留空。",
           "title": "Due",
           "type": "string"
@@ -262,7 +243,8 @@
       "required": [
         "kind",
         "title",
-        "executor_user_id"
+        "executor_user_id",
+        "due"
       ],
       "title": "MeetingFollowUpTodo",
       "type": "object"

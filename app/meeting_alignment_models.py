@@ -171,7 +171,22 @@ class TranscriptLine(StrictModel):
     text: str
 
 
+def _strict_planner_object(schema: dict[str, Any], *stored_fields: str) -> None:
+    # The provider requires every declared property. Fields filled by the
+    # service stay available when reading stored candidates.
+    properties = schema["properties"]
+    for field in stored_fields:
+        properties.pop(field, None)
+    schema["required"] = list(properties)
+    for property_schema in properties.values():
+        property_schema.pop("default", None)
+
+
 class MeetingCalendarReference(StrictModel):
+    model_config = ConfigDict(
+        json_schema_extra=lambda schema: _strict_planner_object(schema, "title", "start_time")
+    )
+
     event_id: str = Field(min_length=1)
     title: str = Field(default="", description="Filled from the current DingTalk event.")
     start_time: str = Field(default="", description="Filled from the current DingTalk event.")
@@ -195,12 +210,10 @@ MEETING_TODO_DEADLINE_RULE = (
 )
 
 
-def _todo_schema_extra(schema: dict[str, Any]) -> None:
-    schema["properties"].pop("executor_name", None)
-
-
 class MeetingFollowUpTodo(StrictModel):
-    model_config = ConfigDict(extra="forbid", json_schema_extra=_todo_schema_extra)
+    model_config = ConfigDict(
+        json_schema_extra=lambda schema: _strict_planner_object(schema, "executor_name", "source_excerpt")
+    )
 
     kind: Literal["organize_meeting", "delivery", "decision"]
     title: str = Field(min_length=1, max_length=80)
@@ -292,6 +305,8 @@ class TargetCandidate(StrictModel):
 
 
 class DeliveryTarget(StrictModel):
+    model_config = ConfigDict(json_schema_extra=_strict_planner_object)
+
     # This shape is used in two slots whose rules differ in what they allow, not
     # in what they mean: MeetingAlignmentDecision.target may be group or direct,
     # sensitive_private_messages[].target must be direct. Each field states the part
@@ -346,14 +361,10 @@ class SensitivePrivateMessage(StrictModel):
         return self
 
 
-def _ordinary_follow_up_schema_extra(schema: dict[str, Any]) -> None:
-    properties = schema["properties"]
-    properties.pop("assignment_evidence", None)
-    schema["required"] = list(properties)
-
-
 class OrdinaryMeetingFollowUp(StrictModel):
-    model_config = ConfigDict(json_schema_extra=_ordinary_follow_up_schema_extra)
+    model_config = ConfigDict(
+        json_schema_extra=lambda schema: _strict_planner_object(schema, "assignment_evidence")
+    )
 
     target: DeliveryTarget
     message: str = Field(min_length=1)
@@ -495,21 +506,9 @@ def meeting_ordinary_followup_recipient(
 
 def _decision_schema_extra(schema: dict[str, Any]) -> None:
     schema["description"] = render_meeting_alignment_cross_field_rules()
-    properties = schema.get("properties", {})
-    if isinstance(properties, dict):
-        # OpenAI strict structured outputs require every declared property to
-        # appear in `required`. Pydantic defaults remain useful to internal and
-        # persisted legacy callers, but the provider must emit these fields.
-        properties.pop("trigger_reasons", None)
-        schema["required"] = list(properties)
-        for property_schema in properties.values():
-            if isinstance(property_schema, dict):
-                property_schema.pop("default", None)
-
-    # A description beside a $ref is rejected by the provider schema checker.
-    risk_schema = properties.get("risk") if isinstance(properties, dict) else None
-    if isinstance(risk_schema, dict):
-        risk_schema.pop("description", None)
+    _strict_planner_object(schema, "trigger_reasons")
+    # The provider rejects a description beside a $ref.
+    schema["properties"]["risk"].pop("description", None)
 
 
 class MeetingAlignmentDecision(StrictModel):
