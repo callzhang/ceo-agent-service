@@ -9,7 +9,6 @@
           "type": "string"
         },
         "state": {
-          "description": "unresolved 要求外层含 unresolved_disagreement。",
           "enum": [
             "aligned",
             "unresolved"

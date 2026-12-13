@@ -252,11 +252,7 @@ class AlignmentView(StrictModel):
 
 class AlignmentTopic(StrictModel):
     title: str
-    state: Literal["aligned", "unresolved"] = Field(
-        description=(
-            "unresolved 要求外层含 unresolved_disagreement。"
-        )
-    )
+    state: Literal["aligned", "unresolved"]
     views: list[AlignmentView]
     conclusion: str = Field(
         description="state=aligned 时必须非空；state=unresolved 时写空字符串。"
