@@ -425,6 +425,48 @@ def test_attention_aggregates_only_current_pauses_of_all_configured_routes(tmp_p
     assert any(str(row["id"]) == str(task_ids[1]) for row in _queue_attention_rows(store))
 
 
+def test_dispatcher_recovery_leaves_only_the_unconfirmed_action_in_attention(tmp_path):
+    from datetime import UTC, datetime, timedelta
+
+    from app.cli import _record_successful_component_tick
+    from app.task_entity_storage import update_task_cas
+    from app.web_api.attention import DISPATCHER_COMPONENT, group_attention_rows
+
+    store = AutoReplyStore(tmp_path / "dispatcher-outage.sqlite3")
+    now = datetime.now(UTC)
+    task_ids = [
+        store.ensure_reply_task(
+            conversation_id=f"outage-{number}", conversation_title=f"Task {number}",
+            single_chat=True, trigger_message_id=f"message-{number}", trigger_sender="Sender",
+            trigger_text="Request", trigger_create_time=now.isoformat(),
+        ).id
+        for number in range(100)
+    ]
+    store.set_service_health_component(
+        DISPATCHER_COMPONENT, state="degraded", status="failed",
+        detail="dispatch unavailable", latest_error="dispatch unavailable", latest_error_at=now.isoformat(),
+    )
+
+    [incident] = group_attention_rows(_queue_attention_rows(store))
+    assert incident.context == DISPATCHER_COMPONENT
+    assert incident.count == 1
+    assert [task.id for task in incident.affected_tasks] == task_ids
+
+    with store._immediate_write_transaction() as db:
+        for task_id in task_ids[:-1]:
+            assert update_task_cas(db, task_id=task_id, expected={"status": "pending"}, changes={"status": "done"})
+        assert update_task_cas(
+            db, task_id=task_ids[-1], expected={"status": "pending"},
+            changes={"status": "failed", "error": "external_action_uncertain"},
+        )
+    _record_successful_component_tick(store, DISPATCHER_COMPONENT, now + timedelta(minutes=1))
+
+    [remaining] = group_attention_rows(_queue_attention_rows(store))
+    assert remaining.category == "Reply task"
+    assert [record.id for record in remaining.records] == [str(task_ids[-1])]
+    assert remaining.records[0].error == "external_action_uncertain"
+
+
 def test_email_approval_handoffs_count_each_exact_original_message_once(tmp_path):
     from app.agent_orchestrator import AgentOrchestrator
     from app.agent_wire_contracts import consumer_wire_model
