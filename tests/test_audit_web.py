@@ -7255,6 +7255,33 @@ def test_reply_attempt_queue_snapshot_reads_latest_projection_once(tmp_path: Pat
     assert "record_type='reply_attempts'" in snapshot_queries[0].lower()
 
 
+def test_status_counts_failed_reply_task_and_its_attempt_once(tmp_path: Path):
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    store.enqueue_reply_task(
+        conversation_id="failure-thread", conversation_title="New display name", single_chat=False,
+        trigger_message_id="failed-message", trigger_create_time="2026-12-10 01:00:00",
+        trigger_sender="Sender", trigger_text="Original task",
+    )
+    [task] = store.claim_reply_tasks(limit=1)
+    store.fail_reply_task(
+        task.id, "provider failed", expected_execution_generation=task.execution_generation,
+    )
+    for message_id in ("failed-message", "standalone-attempt"):
+        store.record_reply_attempt(
+            conversation_id=task.conversation_id, conversation_title="Old display name",
+            trigger_message_id=message_id, trigger_sender=task.trigger_sender,
+            trigger_text="Original attempt", action="agent_run", sensitivity_kind="general",
+            send_status="failed",
+        )
+
+    payload = build_worker_status_payload(store, include_system_health=False)
+    queues = {queue["name"]: queue for queue in payload["queues"]}
+    assert queues["Reply tasks"]["failed"] == 1
+    assert queues["Reply attempts"]["failed"] == 2
+    assert payload["summary"]["failed"] == 2
+    assert not any(key.startswith("_summary_") for key in queues["Reply attempts"])
+
+
 def test_recovered_reply_attempt_is_not_reported_or_rendered_as_failed(
     tmp_path: Path,
 ):

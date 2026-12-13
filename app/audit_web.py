@@ -2217,11 +2217,9 @@ def build_worker_status_payload(
         dispatcher_queues = _dispatcher_queue_snapshots(store)
         attention_rows, human_decision_rows = _attention_sections(store)
         email_health = _email_worker_health_snapshot(store)
-    summary_queues = [
-        queue for queue in queues if not queue.get("_summary_projection", False)
-    ]
+    queue_summary = _summarize_status_queues(queues)
     queues = [
-        {key: value for key, value in queue.items() if key != "_summary_projection"}
+        {key: value for key, value in queue.items() if not key.startswith("_summary_")}
         for queue in queues
     ]
     attention_count = sum(
@@ -2242,14 +2240,7 @@ def build_worker_status_payload(
         "attention_rows": attention_rows,
         "human_decision_rows": human_decision_rows,
         "database": {"path": str(store.path)},
-        "summary": {
-            "queue_count": len(queues),
-            "pending": sum(int(queue["pending"]) for queue in summary_queues),
-            "processing": sum(int(queue["processing"]) for queue in summary_queues),
-            "failed": sum(int(queue["failed"]) for queue in summary_queues),
-            "retryable": sum(int(queue["retryable"]) for queue in summary_queues),
-            "attention": attention_count,
-        },
+        "summary": {**queue_summary, "attention": attention_count},
     }
     if include_system_health:
         payload["system_health"] = _system_health_snapshot(store, service)
@@ -2705,25 +2696,26 @@ def _dispatcher_queue_snapshots(store: AutoReplyStore) -> list[dict[str, object]
     return rows
 
 
+_CURRENT_REPLY_QUEUE_TASKS_SQL = f"""
+    select tasks.id, tasks.channel, tasks.conversation_id, tasks.trigger_message_id,
+           lower(coalesce(tasks.status, '')) as status, tasks.updated_at, tasks.error
+    from ({NATIVE_REPLY_TASK_CURRENT_SQL}) as tasks
+    left join ({NATIVE_REPLY_BUSINESS_KEY_SQL}) as current_business_object
+      on current_business_object.business_object_key=tasks.business_object_key
+    where (
+        trim(tasks.business_object_key)=''
+        or current_business_object.reply_task_id is null
+        or current_business_object.reply_task_id=tasks.id
+    )
+"""
+
+
 def _reply_task_queue_snapshot(db: sqlite3.Connection) -> dict[str, object]:
     """Summarize only the current task projection for each business object."""
-
-    current_projection = f"""
-        from ({NATIVE_REPLY_TASK_CURRENT_SQL}) as tasks
-        left join ({NATIVE_REPLY_BUSINESS_KEY_SQL}) as current_business_object
-          on current_business_object.business_object_key=tasks.business_object_key
-        where (
-            trim(tasks.business_object_key)=''
-            or current_business_object.reply_task_id is null
-            or current_business_object.reply_task_id=tasks.id
-        )
-    """
     rows = db.execute(
         f"""
         with current as materialized (
-            select tasks.id, lower(coalesce(tasks.status, '')) as status,
-                   tasks.updated_at, tasks.error
-            {current_projection}
+            {_CURRENT_REPLY_QUEUE_TASKS_SQL}
         ), counts as (
             select status, count(*) as count from current group by status
         ), latest as (
@@ -3030,6 +3022,10 @@ def _reply_attempt_queue_snapshot(db: sqlite3.Connection) -> dict[str, object]:
         ), sent_trigger_keys as materialized (
             select distinct conversation_id, trigger_message_id
             from ({SENT_REPLY_SQL})
+        ), failed_tasks as materialized (
+            select channel, conversation_id, trigger_message_id
+            from ({_CURRENT_REPLY_QUEUE_TASKS_SQL})
+            where status in ('failed', 'error') and trim(trigger_message_id)<>''
         ), current as materialized (
             select
                 a.id,
@@ -3144,6 +3140,12 @@ def _reply_attempt_queue_snapshot(db: sqlite3.Connection) -> dict[str, object]:
                 live_status as status,
                 count(*) as count,
                 max(updated_at) as latest_updated_at,
+                sum(case when live_status in ('failed', 'error') and not exists (
+                    select 1 from failed_tasks task
+                    where task.channel=current.channel
+                      and task.conversation_id=current.conversation_id
+                      and task.trigger_message_id=current.trigger_message_id
+                ) then 1 else 0 end) as independent_failures,
                 max(case
                     when live_status='failed' then (
                         select case
@@ -3181,6 +3183,7 @@ def _reply_attempt_queue_snapshot(db: sqlite3.Connection) -> dict[str, object]:
         "pending": _queue_count_for(counts, {"pending"}),
         "processing": _queue_count_for(counts, {"processing", "sending"}),
         "failed": _queue_count_for(counts, {"failed", "error"}),
+        "_summary_failed": sum(int(row["independent_failures"]) for row in rows),
         "retryable": _queue_count_for(counts, {"retryable"}),
         "latest_updated_at": latest_updated_at,
         "latest_error": latest_error,
@@ -3992,6 +3995,17 @@ def _queue_status_counts(
         """
     ).fetchall()
     return {str(row["status"] or "-"): int(row["count"] or 0) for row in rows}
+
+
+def _summarize_status_queues(queues: list[dict[str, object]]) -> dict[str, int]:
+    counted = [queue for queue in queues if not queue.get("_summary_projection", False)]
+    return {
+        "queue_count": len(queues),
+        "pending": sum(int(queue["pending"]) for queue in counted),
+        "processing": sum(int(queue["processing"]) for queue in counted),
+        "failed": sum(int(queue.get("_summary_failed", queue["failed"])) for queue in counted),
+        "retryable": sum(int(queue["retryable"]) for queue in counted),
+    }
 
 
 def _queue_count_for(counts: Mapping[str, int], statuses: set[str]) -> int:
@@ -9938,16 +9952,7 @@ def create_audit_app(
 
         with audit_store.read_snapshot():
             queues = _queue_status_snapshots(audit_store)
-        counted = [
-            queue for queue in queues if not queue.get("_summary_projection", False)
-        ]
-        return {
-            "queue_count": len(queues),
-            "pending": sum(int(queue["pending"]) for queue in counted),
-            "processing": sum(int(queue["processing"]) for queue in counted),
-            "failed": sum(int(queue["failed"]) for queue in counted),
-            "retryable": sum(int(queue["retryable"]) for queue in counted),
-        }
+        return _summarize_status_queues(queues)
 
     def render_system_health_payload() -> dict[str, object]:
         service = _launchd_service_status("com.ceo-agent-service.main")
