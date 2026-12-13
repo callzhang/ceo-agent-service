@@ -1344,7 +1344,10 @@ class AgentTurnProcess(Generic[ResultT]):
                         developer_instructions=submitted_developer_instructions,
                     )
                 except ClaudeInputTooLargeError as exc:
-                    raise RuntimeRouteUnavailableError(exc.code) from exc
+                    raise RoutedCodexExecutionError(
+                        exc.code, "Final role input exceeds the runtime input limit",
+                        failure_class=RuntimeFailureClass.CAPABILITY, failure_code=exc.code,
+                    ) from exc
                 snapshot = runtime_prompt_snapshot(
                     role=run.role.value, route=route, runtime_attempt_id=active_attempt.id,
                     task=self.task, developer_instructions=submitted_developer_instructions,

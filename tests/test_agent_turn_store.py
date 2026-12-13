@@ -856,6 +856,39 @@ def test_friday_runtime_fallback_completes_consumer_run(tmp_path):
     assert "route：friday_runtime" in submitted[0]
 
 
+def test_oversized_role_input_closes_the_unstarted_claude_attempt(tmp_path, monkeypatch):
+    from app.claude_runtime_adapter import ClaudeInputTooLargeError
+
+    config = load_runtime_config({"CEO_AGENT_RUNTIME_ROUTES": "claude_oauth"})
+    store = AutoReplyStore(tmp_path / "oversized-role-input.sqlite3")
+    task = _task(store)
+    claim = _claim_consumer(store, task)
+    monkeypatch.setattr("app.claude_runtime_adapter.CLAUDE_INPUT_MAX_BYTES", 1024)
+
+    def executor(*_args, **_kwargs):
+        pytest.fail("the input exceeds the transport limit before invocation")
+
+    with pytest.raises(RuntimeError, match=ClaudeInputTooLargeError.code):
+        AgentTurnProcess(
+            store=store, task=task, workspace=tmp_path, owner="consumer",
+            executor=executor, runtime_config=config, forced_runtime_route=config.routes[0],
+            claude_adapter=ClaudeRuntimeAdapter(config=config, workspace=tmp_path),
+        ).execute(
+            run=claim.run, prompt="x" * 1024, session_id=None,
+            developer_instructions="Return schema.", configure_command=lambda _command: None,
+            parse_result=parse_consumer_agent_wire_result,
+        )
+    [attempt] = store.list_agent_runtime_attempts(claim.run.id)
+    assert (attempt.status, attempt.failure_class, attempt.failure_code) == (
+        "failed", "capability", ClaudeInputTooLargeError.code,
+    )
+    failed = store.get_agent_run(claim.run.id)
+    assert failed.status == "failed"
+    error = json.loads(failed.structured_error_json)
+    assert error["source_code"] == ClaudeInputTooLargeError.code
+    assert not error["retryable"]
+
+
 def test_forced_runtime_provider_failure_never_falls_back(tmp_path):
     store = AutoReplyStore(tmp_path / "forced-route.sqlite3")
     task = _task(store)

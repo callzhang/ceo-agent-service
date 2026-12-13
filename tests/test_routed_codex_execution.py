@@ -2770,4 +2770,6 @@ def test_claude_input_over_the_cap_is_named_not_reported_as_executor_failure(tmp
         )
     assert not started
     attempt = store.list_runtime_operation_attempts("structured", key)[-1]
+    assert attempt.status == "failed"
+    assert attempt.failure_class == "capability"
     assert attempt.failure_code == "claude_input_contract_too_large"

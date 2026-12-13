@@ -2108,16 +2108,16 @@ class RoutedCodexExecution:
                 "process_execution": "runtime_executor_failed",
                 "result_parse": "runtime_result_invalid",
             }.get(stage, f"runtime_{stage}_failed")
+            failure_class = (
+                RuntimeFailureClass.RESULT if stage in {"result_parse", "result_persistence"}
+                else RuntimeFailureClass.PROCESS
+            )
             if isinstance(exc, ClaudeInputTooLargeError):
-                # The turn never started: name the cause, not the executor.
                 failure_code = exc.code
+                failure_class = RuntimeFailureClass.CAPABILITY
             self._terminalize_active_attempt(
                 attempt,
-                failure_class=(
-                    RuntimeFailureClass.RESULT
-                    if stage in {"result_parse", "result_persistence"}
-                    else RuntimeFailureClass.PROCESS
-                ),
+                failure_class=failure_class,
                 failure_code=failure_code,
                 session_id=session_id,
                 transcript_reference=reference,
@@ -2130,7 +2130,10 @@ class RoutedCodexExecution:
                 "result_persistence": "runtime_result_invalid",
             }.get(stage, "runtime_post_start_failed")
             if isinstance(exc, ClaudeInputTooLargeError):
-                error_code = exc.code
+                raise RoutedCodexExecutionError(
+                    exc.code, "Final role input exceeds the runtime input limit",
+                    failure_class=failure_class, failure_code=failure_code,
+                ) from exc
             raise RoutedCodexExecutionError(error_code, stage) from exc
 
     def _terminalize_active_attempt(
