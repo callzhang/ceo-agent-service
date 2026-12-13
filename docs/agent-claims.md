@@ -58,7 +58,7 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-meeting-derived-fields | app/meeting_alignment_models.py; app/meeting_alignment_agent.py; app/meeting_alignment_delivery.py; app/schemas/meeting_alignment_decision.schema.json; tests/test_meeting_alignment_models.py; tests/test_meeting_alignment_agent.py; tests/test_meeting_alignment_delivery.py; tests/deploy_gate_cases.txt; app/operator_reminder_sources.py; app/operator_reminder_evidence.swift; tests/test_operator_reminder_sources.py; tests/test_meeting_alignment_source.py; docs/architecture.md; docs/runtime-mechanism.md | Read identity from stable IDs, pick groups by ID, and derive display labels. Separate approvals cover evidence-policy changes. | 2026-12-12 |
+| codex-meeting-derived-fields | app/meeting_alignment_models.py; app/meeting_alignment_agent.py; app/meeting_alignment_delivery.py; app/schemas/meeting_alignment_decision.schema.json; tests/test_meeting_alignment_models.py; tests/test_meeting_alignment_agent.py; tests/test_meeting_alignment_delivery.py; tests/deploy_gate_cases.txt; app/operator_reminder_sources.py; app/operator_reminder_evidence.swift; tests/test_operator_reminder_sources.py; tests/test_meeting_alignment_source.py; tests/test_meeting_member_precision.py; tests/test_meeting_task_runtime_native.py; docs/architecture.md; docs/runtime-mechanism.md | Read identity from stable IDs, pick groups by ID, and derive display labels. Separate approvals cover evidence-policy changes. | 2026-12-12 |
 
 
 

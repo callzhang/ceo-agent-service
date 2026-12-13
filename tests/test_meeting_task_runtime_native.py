@@ -565,6 +565,11 @@ def test_actual_meeting_producer_validates_source_then_records_native_run_and_re
     from app.meeting_alignment import consume_meeting_alignment_jobs, produce_meeting_alignment_jobs
 
     store = _AssembledMeetingStore(tmp_path / "assembled-producer-run.sqlite3")
+    # Group discovery uses its cache from worker threads. Use the production
+    # connection lifecycle for that cache while this test keeps the assembled schema.
+    cache_store = AutoReplyStore(tmp_path / "group-discovery-cache.sqlite3")
+    store.get_service_state = cache_store.get_service_state
+    store.set_service_state = cache_store.set_service_state
     dws = ConsumerDws()
     dws.search_conversations = lambda query: [DingTalkConversation(
         open_conversation_id="cid-first", title="项目群", single_chat=False, unread_point=0,

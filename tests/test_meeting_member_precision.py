@@ -20,12 +20,17 @@ def discover(rosters, *, participant_count=3, complete=True, unresolved=False):
     groups = [DingTalkConversation(open_conversation_id=key, title="项目群",
         single_chat=False, unread_point=0) for key in rosters]
     dws = SimpleNamespace(
+        recent_group_activity=lambda: {},
         search_conversations=lambda query: groups,
         list_group_member_open_dingtalk_ids=lambda group: rosters[group],
         read_recent_messages=lambda conversation, limit: [],
     )
-    return _search_meeting_group_candidates(dws, source,
-        SimpleNamespace(recurring_meeting_group_targets=lambda title: []))
+    cache = {}
+    store = SimpleNamespace(
+        get_service_state=cache.get, set_service_state=cache.__setitem__,
+        recurring_meeting_group_targets=lambda title: [],
+    )
+    return _search_meeting_group_candidates(dws, source, store)
 
 
 def test_large_group_reports_three_over_full_group_size_not_three_over_three():

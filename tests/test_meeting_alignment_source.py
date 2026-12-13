@@ -404,6 +404,8 @@ def test_read_meeting_source_combines_metadata_summary_transcript_and_current_us
         "source_url": "https://shanji.dingtalk.com/app/transcribes/minutes-1",
         "segment_ids": ["minutes-1"],
         "resummary": False,
+        "follow_up_calendar": None,
+        "follow_up_calendar_window": [],
     }
     assert dws.calls == [
         ("info", "minutes-1"),
