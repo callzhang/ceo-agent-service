@@ -2696,9 +2696,7 @@ def _dispatcher_queue_snapshots(store: AutoReplyStore) -> list[dict[str, object]
     return rows
 
 
-_CURRENT_REPLY_QUEUE_TASKS_SQL = f"""
-    select tasks.id, tasks.channel, tasks.conversation_id, tasks.trigger_message_id,
-           lower(coalesce(tasks.status, '')) as status, tasks.updated_at, tasks.error
+_CURRENT_REPLY_QUEUE_TASKS_FROM_SQL = f"""
     from ({NATIVE_REPLY_TASK_CURRENT_SQL}) as tasks
     left join ({NATIVE_REPLY_BUSINESS_KEY_SQL}) as current_business_object
       on current_business_object.business_object_key=tasks.business_object_key
@@ -2715,7 +2713,9 @@ def _reply_task_queue_snapshot(db: sqlite3.Connection) -> dict[str, object]:
     rows = db.execute(
         f"""
         with current as materialized (
-            {_CURRENT_REPLY_QUEUE_TASKS_SQL}
+            select tasks.id, lower(coalesce(tasks.status, '')) as status,
+                   tasks.updated_at, tasks.error
+            {_CURRENT_REPLY_QUEUE_TASKS_FROM_SQL}
         ), counts as (
             select status, count(*) as count from current group by status
         ), latest as (
@@ -3023,9 +3023,10 @@ def _reply_attempt_queue_snapshot(db: sqlite3.Connection) -> dict[str, object]:
             select distinct conversation_id, trigger_message_id
             from ({SENT_REPLY_SQL})
         ), failed_tasks as materialized (
-            select channel, conversation_id, trigger_message_id
-            from ({_CURRENT_REPLY_QUEUE_TASKS_SQL})
-            where status in ('failed', 'error') and trim(trigger_message_id)<>''
+            select tasks.channel, tasks.conversation_id, tasks.trigger_message_id
+            {_CURRENT_REPLY_QUEUE_TASKS_FROM_SQL}
+              and lower(tasks.status) in ('failed', 'error')
+              and trim(tasks.trigger_message_id)<>''
         ), current as materialized (
             select
                 a.id,
