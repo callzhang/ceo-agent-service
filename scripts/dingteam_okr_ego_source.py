@@ -16,6 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from app.okr_review import OkrLiveSourceError  # noqa: E402 - direct script entry
+
 RECEIPT_PREFIX = "CEO_OKR_EGO_RESULT "
 READER = Path(__file__).with_name("dingteam_okr_ego_reader.mjs")
 OWNED_TAB = READER.with_name("ego_owned_tab.mjs")
@@ -211,6 +213,14 @@ def _collect(user_id: str, period_label: str) -> dict:
     if result.returncode != 0 or len(lines) != 1:
         raise RuntimeError("Ego Lite did not return a complete OKR source receipt")
     raw = json.loads(lines[0])
+    if not isinstance(raw, dict):
+        raise ValueError("Ego Lite did not return an OKR source object")
+    if raw.get("failureCode") == "okr_ego_login_required":
+        raise OkrLiveSourceError(
+            scope="shared", code="okr_ego_login_required",
+            detail="请在 Ego Lite 恢复叮当 OKR 网页登录，再继续读取 OKR。",
+            user_id=user_id, period_label=period_label,
+        )
     if "failure" in raw:
         raise RuntimeError(f"Ego Lite OKR source failed: {raw['failure']}")
     return raw
@@ -230,6 +240,11 @@ def main() -> int:
             fcntl.flock(lock, fcntl.LOCK_EX)
             raw = _collect(args.user_id, args.period_label)
         result = assemble_live_okr(raw, user_id=args.user_id, period_label=args.period_label)
+    except OkrLiveSourceError as error:
+        result = dingteam._source_failure(
+            error, user_id=error.user_id, period_label=error.period_label,
+            scope=error.scope, code=error.code,
+        )
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, KeyError) as error:
         result = dingteam._source_failure(
             error, user_id=args.user_id, period_label=args.period_label,

@@ -1,9 +1,12 @@
 import copy
 import json
+import sys
 from types import SimpleNamespace
 
 import pytest
 
+from app import email_ego_session
+from app.okr_review import DwsLiveOkrSource
 from app.weekly_okr_report import ManagerIdentity, collect_weekly_okr_member
 from scripts import dingteam_okr_ego_source as source
 
@@ -131,3 +134,43 @@ def test_collect_accepts_typed_frame_from_noninteractive_sdk(monkeypatch, captur
 
     monkeypatch.setattr(source.subprocess, "run", run)
     assert source._collect("member-1", "2026 Q4") == captured
+
+
+def test_ego_login_failure_reaches_weekly_member_as_a_shared_source_failure(monkeypatch, capsys, tmp_path):
+    config = source._dingteam()
+
+    def source_failure(error, *, user_id, period_label, scope, code):
+        return {
+            "userId": user_id, "periodLabel": period_label,
+            "failure": {"scope": scope, "code": code, "detail": str(error)},
+        }
+
+    config._source_failure = source_failure
+    monkeypatch.setattr(source, "_dingteam", lambda: config)
+    monkeypatch.setattr(email_ego_session, "ego_workspace_lock", lambda: (tmp_path / "ego.lock").open("w"))
+    browser_result = {
+        "failureCode": "okr_ego_login_required",
+        "failure": "Continue Dingteam OKR sign-in in the existing Ego Lite window",
+    }
+    monkeypatch.setattr(source.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(
+        returncode=0, stdout="", stderr=source.RECEIPT_PREFIX + json.dumps(browser_result),
+    ))
+    monkeypatch.setattr(sys, "argv", ["ego-source", "--user-id", "member-1", "--period-label", "2026 Q4"])
+    assert source.main() == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["failure"]["code"] == "okr_ego_login_required"
+    assert payload["failure"]["scope"] == "shared"
+
+    result = collect_weekly_okr_member(
+        source=DwsLiveOkrSource(
+            dws=SimpleNamespace(run_json=lambda *args, **kwargs: payload),
+            command_template=["weekly-source", "{user_id}", "{period_label}"],
+        ),
+        manager=ManagerIdentity("Member", "Manager", "member-1", "open-1"),
+        period_label="2026 Q4",
+    )
+    assert result["sourceOutcome"]["kind"] == "source_failed"
+    assert result["sourceOutcome"]["scope"] == "shared"
+    assert "okr_ego_login_required" in result["sourceOutcome"]["evidence"]
+    assert "liveOkr" not in result
+    assert "availabilityReceipt" not in result

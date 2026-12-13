@@ -7,6 +7,14 @@ const paths = {
   history: "/data/okr/objective/log/progressHistory",
 };
 
+class DingteamLoginRequired extends Error {
+  code = "okr_ego_login_required";
+
+  constructor() {
+    super("Continue Dingteam OKR sign-in in the existing Ego Lite window");
+  }
+}
+
 function normalizePeriod(name) {
   const quarters = {一: "1", 二: "2", 三: "3", 四: "4"};
   return String(name || "").toLowerCase().replace(/\s/g, "").replace(/[年第]/g, "")
@@ -34,7 +42,7 @@ async function readMember(page) {
     async function read(operation, args) {
       const endpoint = config.origin + paths[operation];
       await page.events();
-      await page.evaluate(async ({operation, args, origin}) => {
+      const invocation = await page.evaluate(async ({operation, args, origin}) => {
         if (location.origin !== origin) throw Error("Dingteam tab left configured origin");
         const runtime = performance.getEntriesByType("resource").map(item => new URL(item.name))
           .find(url => url.origin === origin && /\/okr-runtime\.[^/]+\.js$/.test(url.pathname));
@@ -54,22 +62,33 @@ async function readMember(page) {
           detail: () => api.objective.findKrDetail(args),
           history: () => api.objective.log.progressHistory(args),
         };
-        await readers[operation]();
-        return true;
-      }, {operation, args, origin: config.origin});
+        try {
+          await readers[operation]();
+        } catch (error) {
+          // The SDK rejects with a plain object, which evaluate reports as a generic JS failure.
+          if (error?.code === 103 || error?.code === "103") return {loginRequired: true};
+          throw error;
+        }
+        return null;
+      }, {operation, args, origin: config.origin}).catch(error => ({error}));
+      if (invocation?.loginRequired) throw new DingteamLoginRequired();
       const responses = (await page.events()).filter(event =>
         event.method === "Network.responseReceived" && event.params.response.url === endpoint &&
-        event.params.response.status === 200);
+        [200, 401].includes(event.params.response.status));
       for (const event of responses) {
         const requestId = event.params.requestId;
         const sent = await page.cdp("Network.getRequestPostData", {requestId});
         if (!sameRequest(JSON.parse(sent.postData), args)) continue;
+        if (event.params.response.status === 401) throw new DingteamLoginRequired();
         const readback = await page.cdp("Network.getResponseBody", {requestId});
         const body = readback.base64Encoded ? Buffer.from(readback.body, "base64").toString("utf8") : readback.body;
         const receipt = JSON.parse(body);
+        if (receipt.code === 103 || receipt.code === "103") throw new DingteamLoginRequired();
+        if (invocation?.error) throw invocation.error;
         if (receipt.code !== 0 || !receipt.data) throw Error("Dingteam provider refused the read");
         return receipt;
       }
+      if (invocation?.error) throw invocation.error;
       throw Error("Dingteam did not return a matching provider receipt");
     }
 
@@ -120,23 +139,28 @@ async function readMember(page) {
 let result;
 try {
   const {openOwnedTab} = await import(config.tabModule);
-  const {openDingteam, keepDingteamLogin} = await import(config.loginModule);
+  const {openDingteam, keepDingteamLogin, isDingteamLogin} = await import(config.loginModule);
   const tab = await openOwnedTab({taskSpace});
   const {page} = tab;
   let keepPage = false;
   try {
     if (await openDingteam(page, config.entryUrl) === "login_required") {
-      keepPage = await keepDingteamLogin(tab);
-      throw Error("Continue Dingteam OKR sign-in in the existing Ego Lite window");
+      throw new DingteamLoginRequired();
     }
     if (!matchesTab({url: await page.url()})) {
       throw Error("Dingteam did not return to the configured OKR page");
     }
     result = await readMember(page);
+  } catch (error) {
+    if (error instanceof DingteamLoginRequired && isDingteamLogin(await page.url())) {
+      keepPage = await keepDingteamLogin(tab);
+    }
+    throw error;
   } finally {
     await tab.close({keepPage});
   }
 } catch (error) {
   result = {failure: error?.message?.slice(0, 180) || "Ego Lite read failed"};
+  if (error instanceof DingteamLoginRequired) result.failureCode = error.code;
 }
 console.log("CEO_OKR_EGO_RESULT " + JSON.stringify(result));
