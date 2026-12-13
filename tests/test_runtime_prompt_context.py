@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.agent_runtime_contracts import CredentialMode, RuntimeKind, RuntimeRoute
-from app.runtime_prompt_context import render_runtime_context, runtime_prompt_snapshot
+from app.runtime_prompt_context import render_runtime_context, runtime_prompt_snapshot, runtime_turn_input
 from app.wechat.codex_safety import make_role_agent_command
 
 
@@ -61,7 +61,7 @@ def test_source_task_identity_does_not_follow_channel_or_person_name(monkeypatch
 
 def test_prompt_snapshot_preserves_service_input_without_transport_secrets():
     data = runtime_prompt_snapshot(role="consumer", route=route(), runtime_attempt_id=7, task=None,
-        developer_instructions="role rules", task_prompt="original task", runtime_context="context",
+        developer_instructions="role rules", task_prompt="original task", submitted_input="original task", runtime_context="context",
         current_time="2026-10-05T18:00:00-07:00")
     assert data["type"] == "runtime.prompt"
     assert data["developer_instructions"] == "role rules"
@@ -69,13 +69,14 @@ def test_prompt_snapshot_preserves_service_input_without_transport_secrets():
     assert data["runtime_attempt_id"] == 7
     assert "env" not in data and "command" not in data
     claude = runtime_prompt_snapshot(role="audit", route=route(RuntimeKind.CLAUDE_CLI), runtime_attempt_id=8, task=None,
-        developer_instructions="rules", task_prompt="candidate", runtime_context="context", current_time="2026-10-05T18:00:00-07:00")
+        developer_instructions="rules", task_prompt="candidate", submitted_input=runtime_turn_input(
+            route(RuntimeKind.CLAUDE_CLI), task_prompt="candidate", developer_instructions="rules"), runtime_context="context", current_time="2026-10-05T18:00:00-07:00")
     assert claude["submitted_input"] == "<developer-instructions>\nrules\n</developer-instructions>\n<task>\ncandidate\n</task>"
 
 
 def test_snapshot_metadata_uses_existing_credential_redaction():
     data = runtime_prompt_snapshot(role="consumer", route=route(), runtime_attempt_id=7, task=None,
-        developer_instructions="rules", task_prompt="original", runtime_context="context",
+        developer_instructions="rules", task_prompt="original", submitted_input="original", runtime_context="context",
         current_time="2026-10-05T18:00:00-07:00",
         invocation_facts={"skill_protocol": "token=private-test-secret", "participant_timezones": [
             {"source_ref": "Bearer private-token", "timezone": "Asia/Tokyo"}]})
@@ -173,7 +174,7 @@ def test_timezone_projection_drops_unrelated_fields_and_redacts_named_credential
     text = render_runtime_context(role="consumer", route=route(), command=command("consumer", monkeypatch),
         current_time="2026-10-05T18:00:00-07:00", invocation_facts=facts)
     data = runtime_prompt_snapshot(role="consumer", route=route(), runtime_attempt_id=7, task=None,
-        developer_instructions=text, task_prompt="original", runtime_context=text,
+        developer_instructions=text, task_prompt="original", submitted_input="original", runtime_context=text,
         current_time="2026-10-05T18:00:00-07:00", invocation_facts=facts)
     encoded = json.dumps(data)
     assert "abcdef123456" not in encoded and "unrelated-private-body" not in encoded and "nested-secret" not in encoded
@@ -228,7 +229,7 @@ def test_context_preserves_every_declared_tool_without_repeating_schema_descript
 
 def test_snapshot_records_section_sources_without_duplicate_text():
     data = runtime_prompt_snapshot(role="consumer", route=route(), runtime_attempt_id=7, task=None,
-        developer_instructions="Common\n\nRole\n\nRuntime", task_prompt="Task", runtime_context="Runtime",
+        developer_instructions="Common\n\nRole\n\nRuntime", task_prompt="Task", submitted_input="Task", runtime_context="Runtime",
         current_time="2026-10-08T10:00:00+00:00", invocation_facts={"stage_index": 0,
             "prompt_sections": [
                 {"name": "通用原则", "source": "共同 Developer 工作原则", "placement": "developer", "text": "Common"},
@@ -248,7 +249,7 @@ def test_snapshot_records_section_sources_without_duplicate_text():
 def test_snapshot_section_lengths_count_redacted_text():
     secret_text = 'OPENAI_API_KEY="sk-private-example"'
     data = runtime_prompt_snapshot(role="consumer", route=route(), runtime_attempt_id=7, task=None,
-        developer_instructions=secret_text, task_prompt="Task", runtime_context="",
+        developer_instructions=secret_text, task_prompt="Task", submitted_input="Task", runtime_context="",
         current_time="2026-10-08T10:00:00+00:00", invocation_facts={"prompt_sections": [
             {"name": "通用原则", "source": "共同 Developer 工作原则", "placement": "developer", "text": secret_text}]})
     assert data["sections"][0]["characters"] == len(data["developer_instructions"])

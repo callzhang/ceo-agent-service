@@ -14,6 +14,7 @@
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-lean-runtime-input | app/agent_turn_runner.py; app/runtime_prompt_context.py; app/prompt_preview.py; tests/test_agent_turn_store.py; tests/test_runtime_prompt_context.py; docs/architecture.md; docs/runtime-mechanism.md | Finish native role input assembly and verify exact submitted inputs of the existing runtime routes. | 2026-12-13 |
 
 Several agents (Claude Code sessions and Codex) edit this working tree at the
 same time. This file is the shared claim board: it exists so that two agents

@@ -47,7 +47,6 @@ from app.claude_runtime_adapter import (
     ClaudeEventNormalizer,
     ClaudeInputTooLargeError,
     ClaudeRuntimeAdapter,
-    claude_input_contract,
     ClaudeCommandPolicy,
     require_claude_session_id,
 )
@@ -780,16 +779,6 @@ def _result_parse_error_detail(exc: ResultParseError) -> str:
     return str(exc)[:240]
 
 
-def _claude_input_contract(*, prompt: str, developer_instructions: str) -> str:
-    """The shared Claude turn contract, with this loop's unavailable-route error."""
-    try:
-        return claude_input_contract(
-            prompt=prompt, developer_instructions=developer_instructions
-        )
-    except ClaudeInputTooLargeError as exc:
-        raise RuntimeRouteUnavailableError(exc.code) from exc
-
-
 def _execution_mode_environment(
     values: Mapping[str, str] | None,
 ) -> dict[str, str]:
@@ -1225,14 +1214,6 @@ class AgentTurnProcess(Generic[ResultT]):
                 friday_failure = None
                 active_route = route
                 route_uses_codex_history = route.runtime_kind is RuntimeKind.CODEX_CLI
-                executor_prompt = (
-                    _claude_input_contract(
-                        prompt=prompt,
-                        developer_instructions=developer_instructions_for(route.runtime_kind),
-                    )
-                    if route.runtime_kind is RuntimeKind.CLAUDE_CLI
-                    else prompt
-                )
                 attempt_line_start = line_count
                 if not attempt_is_preclaimed:
                     active_attempt = self._claim_and_start_attempt(
@@ -1250,7 +1231,9 @@ class AgentTurnProcess(Generic[ResultT]):
                     else 0
                 )
                 attempt_is_preclaimed = False
-                from app.runtime_prompt_context import render_runtime_context, runtime_prompt_snapshot
+                from app.runtime_prompt_context import (
+                    render_runtime_context, runtime_prompt_snapshot, runtime_turn_input,
+                )
                 from app.prompt_composition import append_runtime_context
 
                 rendered_at = datetime.now().astimezone().isoformat()
@@ -1355,14 +1338,18 @@ class AgentTurnProcess(Generic[ResultT]):
                     submitted_developer_instructions = append_runtime_context(
                         developer_instructions_for(route.runtime_kind), runtime_context,
                     )
-                executor_prompt = (
-                    _claude_input_contract(prompt=turn_prompt, developer_instructions=submitted_developer_instructions)
-                    if route.runtime_kind is RuntimeKind.CLAUDE_CLI else turn_prompt
-                )
+                try:
+                    executor_prompt = runtime_turn_input(
+                        route, task_prompt=turn_prompt,
+                        developer_instructions=submitted_developer_instructions,
+                    )
+                except ClaudeInputTooLargeError as exc:
+                    raise RuntimeRouteUnavailableError(exc.code) from exc
                 snapshot = runtime_prompt_snapshot(
                     role=run.role.value, route=route, runtime_attempt_id=active_attempt.id,
                     task=self.task, developer_instructions=submitted_developer_instructions,
                     task_prompt=turn_prompt, runtime_context=runtime_context, current_time=rendered_at,
+                    submitted_input=executor_prompt,
                     invocation_facts=context_facts,
                 )
                 snapshot["proposal_revision"] = run.proposal_revision
@@ -1370,7 +1357,7 @@ class AgentTurnProcess(Generic[ResultT]):
                 try:
                     if route.runtime_kind is RuntimeKind.FRIDAY_RUNTIME:
                         friday_result = self.friday_adapter.execute(
-                            turn_prompt,
+                            executor_prompt,
                             project_id=self.runtime_config.friday_runtime_project_id,
                             conversation_id=self.task.conversation_id,
                             model=route.model,

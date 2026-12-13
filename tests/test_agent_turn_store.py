@@ -761,6 +761,8 @@ def test_openai_failure_falls_back_to_claude_for_consumer(tmp_path, monkeypatch)
 
 
 def test_friday_runtime_fallback_completes_consumer_run(tmp_path):
+    from app import native_trajectory
+
     store = AutoReplyStore(tmp_path / "friday-consumer.sqlite3")
     task = _task(store)
     config = load_runtime_config(
@@ -797,8 +799,16 @@ def test_friday_runtime_fallback_completes_consumer_run(tmp_path):
         separators=(",", ":"),
     )
 
+    submitted = []
+    prompt_snapshots = []
+
     class Friday:
         def execute(self, prompt, **kwargs):
+            submitted.append(prompt)
+            prompt_snapshots.extend(
+                event for event in native_trajectory.live_events(str(store.path.resolve()), claim.run.id)
+                if event["type"] == "runtime.prompt" and event["route_name"] == "friday_runtime"
+            )
             return FridayExecutionResult(
                 text=result_json,
                 thread_id="friday-thread",
@@ -839,6 +849,11 @@ def test_friday_runtime_fallback_completes_consumer_run(tmp_path):
     attempts = store.list_agent_runtime_attempts(claim.run.id)
     assert [attempt.route_name for attempt in attempts] == ["codex_oauth", "friday_runtime"]
     assert attempts[-1].transcript_reference == "friday_operation:friday-operation"
+    [snapshot] = prompt_snapshots
+    assert submitted == [snapshot["submitted_input"]]
+    assert submitted[0] == snapshot["developer_instructions"] + "\n\nRead-only decision"
+    assert submitted[0].count("Return the exact schema.") == 1
+    assert "route：friday_runtime" in submitted[0]
 
 
 def test_forced_runtime_provider_failure_never_falls_back(tmp_path):
