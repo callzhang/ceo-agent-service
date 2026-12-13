@@ -32,6 +32,7 @@ from app.meeting_alignment_models import (
     MeetingSource,
     meeting_alignment_decision_digest,
     meeting_alignment_rule_for_message,
+    meeting_assignment_text,
     meeting_business_direct_recipient,
     meeting_ordinary_followup_recipient,
     meeting_source_direct_recipient,
@@ -230,16 +231,27 @@ class MeetingAlignmentAgent:
             if decision.action == "send":
                 decision = decision.model_copy(update={
                     "target": _source_display_target(source, decision.target),
-                    "ordinary_follow_up_messages": [
-                        message.model_copy(update={"target": _source_display_target(source, message.target)})
-                        for message in decision.ordinary_follow_up_messages
-                    ],
                     "sensitive_private_messages": [
                         private.model_copy(update={"target": _source_display_target(source, private.target)})
                         for private in decision.sensitive_private_messages
                     ],
                 })
             try:
+                if decision.ordinary_follow_up_messages:
+                    followups = []
+                    for followup in decision.ordinary_follow_up_messages:
+                        try:
+                            evidence = (
+                                meeting_assignment_text(source, followup.assignment_paragraphs)
+                                if followup.assignment_paragraphs else followup.assignment_evidence
+                            )
+                        except ValueError as exc:
+                            raise MeetingAlignmentTargetError(str(exc)) from exc
+                        followups.append(followup.model_copy(update={
+                            "target": _source_display_target(source, followup.target),
+                            "assignment_evidence": evidence,
+                        }))
+                    decision = decision.model_copy(update={"ordinary_follow_up_messages": followups})
                 if decision.follow_up_todos:
                     decision = decision.model_copy(update={
                         "follow_up_todos": _source_todo_owners(source, decision.follow_up_todos),
@@ -273,6 +285,16 @@ class MeetingAlignmentAgent:
                     )
                 continue
             if verified_assignees:
+                directory_names = {item["user_id"]: item["directory_name"] for item in verified_assignees}
+                decision = decision.model_copy(update={
+                    "ordinary_follow_up_messages": [
+                        item.model_copy(update={"target": item.target.model_copy(update={
+                            "title": directory_names[item.target.direct_user_id.strip()],
+                        })})
+                        if item.target.direct_user_id.strip() in directory_names else item
+                        for item in decision.ordinary_follow_up_messages
+                    ],
+                })
                 self._assignee_readback = (
                     source.meeting_id, meeting_alignment_decision_digest(decision), verified_assignees,
                 )
@@ -291,7 +313,7 @@ class MeetingAlignmentAgent:
         skill_protocol: str = "",
     ) -> MeetingAlignmentAuditResult:
         evidence = {
-            "meeting_source": source.model_dump(mode="json"),
+            "meeting_source": _numbered_meeting_source(source),
             "group_candidates": group_candidates or [],
             "similar_sessions": [
                 item.model_dump(mode="json")
@@ -312,6 +334,8 @@ class MeetingAlignmentAgent:
             "候选仅限简要转达该工作和必要会议结论时，不要求另有逐字‘请发送给他’的指示。"
             "不能据此扩大到与该工作无关的内容；敏感内容须另按本次会议敏感私聊规则核验，职位本身也不构成授权。"
             "逐条核对 ordinary_follow_up_messages 的精确收件人、会议分工证据、独立提醒的必要性和正文，"
+            "assignment_paragraphs 对应 meeting_source.transcript 的 paragraph 编号，assignment_evidence 是服务从这些段落提取的原文。"
+            "从完整会议原文确认确有明确分工。"
             "verified_ordinary_assignees 是服务为同一候选核验的精确通讯录身份。发群时还须核对完整群名册未覆盖该负责人；"
             "无合适业务群且总结私发给参会人时，只审核给未参会负责人的普通待办，不扩大总结受众。"
             "两种情形都须从会议原文和来源证据判断分工与提醒必要性。"
@@ -629,6 +653,13 @@ def _raw_message_json_objects(raw: str) -> list[object]:
     ]
 
 
+def _numbered_meeting_source(source: MeetingSource) -> dict[str, Any]:
+    payload = source.model_dump(mode="json")
+    for number, paragraph in enumerate(payload["transcript"], 1):
+        paragraph["paragraph"] = number
+    return payload
+
+
 def build_meeting_alignment_prompt(
     source: MeetingSource,
     *,
@@ -641,7 +672,7 @@ def build_meeting_alignment_prompt(
     audit_feedback: MeetingAlignmentAuditFeedback | None = None,
 ) -> str:
     source_json = json.dumps(
-        source.model_dump(mode="json"), ensure_ascii=False, separators=(",", ":")
+        _numbered_meeting_source(source), ensure_ascii=False, separators=(",", ":")
     )
     target_contract = f"""会议默认须生成并发送一条会议总结（action=send）。只有两种例外，均不发送，Derek 另行处理或无需处理：
 - 面试（候选人面试、招聘面谈）：action=skip_interview，面试由 Derek 单独处理。
@@ -661,7 +692,7 @@ def build_meeting_alignment_prompt(
 - 给已有的钉钉评审邀请填 follow_up_calendar_references，核对议题、时间和参会人，从 follow_up_calendar 选 event_id。标题和时间由服务填入。已约的会议由原邀请承接，把应准备的材料写进群纪要的相应行动，勿另建参会或组织待办。
 - 明确约了后续评审但尚无邀请时，若 follow_up_calendar 已成功读取且覆盖该日期，给唯一核实的项目组织者建一条 organize_meeting 待办，请其安排钉钉会议并邀请相关人。follow_up_calendar=null 或日期未覆盖时，纪要记录待核实的安排。当前用户参加评审与组织评审是不同职责。
 - 有明确交付的工作、确需本人处理的决定分别填 follow_up_todos；只填来源名册中唯一核实的负责人 user_id，姓名由服务带入。{MEETING_TODO_DEADLINE_RULE}标题可直接执行，包含业务对象和交付或决定，勿合并独立事项。跟进只含普通业务信息，人员敏感内容仍走敏感私聊。已有邀请、例行知会及已完成事项无需待办。principal_notification 三项为历史字段，均留空。
-- ordinary_follow_up_messages 只填写有必要单独发送、且会议明确分配的普通行动。参会负责人以来源名册为准。未参会负责人使用通讯录的准确姓名和稳定 user_id，在 assignment_evidence 放入明确指派的逐字稿原句，并在 audit_summary 写清身份核对和为什么总结未覆盖该负责人。普通提醒不得带敏感细节或暗示，无符合项填 []。
+- ordinary_follow_up_messages 只填写有必要单独发送、且会议明确分配的普通行动。参会负责人以来源名册为准。未参会负责人使用通讯录中的稳定 user_id。用 assignment_paragraphs 选择载明分工的逐字稿 paragraph 编号，并在 audit_summary 写清身份核对和为什么总结未覆盖该负责人。普通提醒不得带敏感细节或暗示，无符合项填 []。
 - sensitive_private_messages[].target 必须是 direct，稳定 user_id 必须唯一匹配来源参会人，recipient_evidence 写明具体敏感内容与收件人的参与、决定或后续工作关系。
 {MEETING_SENSITIVE_PRIVATE_SCOPE}
 - 普通的工作分工、交付进展、项目风险和业务结果不是人员敏感内容，不得因为出现姓名就从群消息中删除。
@@ -1008,7 +1039,6 @@ def _validate_source_aware_target(
                     "user_id": recipient.user_id,
                     "open_dingtalk_id": recipient.open_dingtalk_id,
                     "directory_name": recipient.name,
-                    "matched_name": followup.target.title,
                     "summary_target_kind": target.kind,
                 }
                 if target.kind == "group":

@@ -2165,9 +2165,9 @@ def test_audit_gets_verified_non_attendee_evidence_only_for_exact_candidate(summ
             return MeetingAlignmentAuditResult(outcome="approve", summary="Supported", feedback=None)
 
     class Directory:
-        def search_user_profiles(self, name):
-            assert name == "C"
-            return [DwsUserProfile(name="C", user_id="user-c", open_dingtalk_id="open-c")]
+        def get_user_profile(self, user_id):
+            assert user_id == "user-c"
+            return DwsUserProfile(name="C", user_id="user-c", open_dingtalk_id="open-c")
 
         def list_group_member_open_dingtalk_ids(self, group):
             assert summary_kind == "group"
@@ -2179,20 +2179,25 @@ def test_audit_gets_verified_non_attendee_evidence_only_for_exact_candidate(summ
     if summary_kind == "direct":
         payload["target"] = {"kind": "direct", "direct_user_id": "alex", "title": "Alex", "conversation_id": "", "candidates": []}
     payload["ordinary_follow_up_messages"] = [{
-        "target": {"kind": "direct", "conversation_id": "", "direct_user_id": "user-c", "title": "C", "candidates": []},
-        "message": "Please take over device account maintenance.", "assignment_evidence": paragraph,
+        "target": {"kind": "direct", "conversation_id": "", "direct_user_id": "user-c", "title": "Former display name", "candidates": []},
+        "message": "Please take over device account maintenance.", "assignment_paragraphs": [1],
     }]
     codex = CapturingCodex(payload)
     agent = MeetingAlignmentAgent(codex)
     decision = agent.decide(meeting, assignee_directory=Directory())
     agent.audit(meeting, decision, run_id=1)
     expected = {
-        "user_id": "user-c", "open_dingtalk_id": "open-c", "directory_name": "C", "matched_name": "C",
+        "user_id": "user-c", "open_dingtalk_id": "open-c", "directory_name": "C",
         "summary_target_kind": summary_kind,
     }
     if summary_kind == "group":
         expected.update(group_conversation_id=decision.target.conversation_id, group_roster_complete=True, group_member=False)
     assert codex.audit_input["verified_ordinary_assignees"] == [expected]
+    assert codex.audit_input["meeting_source"]["transcript"][0]["paragraph"] == 1
+    followup = codex.audit_input["candidate"]["ordinary_follow_up_messages"][0]
+    assert followup["assignment_evidence"] == paragraph
+    assert followup["assignment_paragraphs"] == [1]
+    assert followup["target"]["title"] == "C"
     agent.audit(meeting, decision.model_copy(update={"final_message": "Changed"}), run_id=2)
     assert "verified_ordinary_assignees" not in codex.audit_input
 

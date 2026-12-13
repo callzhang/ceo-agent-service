@@ -1745,7 +1745,11 @@ def test_unverified_ordinary_followup_blocks_every_send():
     payload = send_decision(mention_names=[]).model_dump(mode="json")
     payload["ordinary_follow_up_messages"] = [_ordinary_followup("B", "unknown")]
     decision = MeetingAlignmentDecision.model_validate(payload)
-    dws = FakeDws()
+    class DirectoryDws(FakeDws):
+        def get_user_profile(self, user_id):
+            return DwsUserProfile(name="B", user_id="u-b", open_dingtalk_id="open-b")
+
+    dws = DirectoryDws()
     with pytest.raises(MeetingDeliveryError):
         deliver_meeting_alignment(decision, meeting_source(), dws)
     assert not dws.sent
@@ -1753,17 +1757,14 @@ def test_unverified_ordinary_followup_blocks_every_send():
 
 @pytest.mark.parametrize(
     ("summary_kind", "case"),
-    [("group", case) for case in ("eligible", "wrapped_quote", "covered", "namesake", "wrong_id", "no_quote", "sensitive")]
-    + [("direct", case) for case in ("eligible", "namesake", "wrong_id", "no_quote", "sensitive")],
+    [("group", case) for case in ("eligible", "wrapped_quote", "covered", "wrong_id", "no_quote", "sensitive", "paragraph", "changed_paragraph", "bad_paragraph")]
+    + [("direct", case) for case in ("eligible", "wrong_id", "no_quote", "sensitive", "paragraph")],
 )
 def test_non_attendee_followup_requires_verified_assignment_and_uncovered_recipient(summary_kind, case):
     class DirectoryDws(FakeDws):
-        def search_user_profiles(self, query):
-            assert query == "C"
-            profiles = [DwsUserProfile(name="C", user_id="u-c", open_dingtalk_id="open-c")]
-            if case == "namesake":
-                profiles.append(DwsUserProfile(name="C", user_id="u-other", open_dingtalk_id="open-other"))
-            return profiles
+        def get_user_profile(self, user_id):
+            assert user_id == ("u-wrong" if case == "wrong_id" else "u-c")
+            return DwsUserProfile(name="C", user_id="u-c", open_dingtalk_id="open-c")
 
         def list_group_member_open_dingtalk_ids(self, conversation_id):
             assert summary_kind == "group"
@@ -1781,13 +1782,18 @@ def test_non_attendee_followup_requires_verified_assignment_and_uncovered_recipi
     followup["assignment_evidence"] = "An ungrounded claim" if case == "no_quote" else quote
     if case == "wrapped_quote":
         followup["assignment_evidence"] = f"逐字稿原句：“{quote}”"
+    if case in {"paragraph", "changed_paragraph", "bad_paragraph"}:
+        followup["target"]["title"] = "Former display name"
+        followup["assignment_paragraphs"] = [2 if case == "bad_paragraph" else 1]
+        if case == "changed_paragraph":
+            followup["assignment_evidence"] = "Previously saved assignment."
     if case == "sensitive":
         payload["sensitive_private_messages"] = [{"target": followup["target"], "message": "Private content", "reason": "Sensitive", "recipient_evidence": [quote]}]
     else:
         payload["ordinary_follow_up_messages"] = [followup]
     decision = MeetingAlignmentDecision.model_validate(payload)
     dws = DirectoryDws()
-    if case in {"eligible", "wrapped_quote"}:
+    if case in {"eligible", "wrapped_quote", "paragraph"}:
         result = deliver_meeting_alignment(decision, source, dws)
         assert [m.get("user_id") for m in dws.sent] == ["u-a" if summary_kind == "direct" else None, "u-c"]
         assert result.ordinary_follow_up_deliveries[0].target_id == "u-c"

@@ -1,7 +1,7 @@
 import json
 import hashlib
 from datetime import datetime
-from typing import Any, Literal, NamedTuple, Protocol, Self
+from typing import Annotated, Any, Literal, NamedTuple, Protocol, Self
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
@@ -56,7 +56,7 @@ ORDINARY_FOLLOW_UP_TARGET_RULE = CrossFieldRule(
 )
 ORDINARY_FOLLOW_UP_EVIDENCE_RULE = CrossFieldRule(
     "ordinary follow-up requires a message and explicit assignment evidence",
-    "ordinary_follow_up_messages 中每条 message 与 assignment_evidence 都必须非空",
+    "ordinary_follow_up_messages 每条填写 message 并选择明确分工的逐字稿段落编号",
 )
 ORDINARY_FOLLOW_UP_SUMMARY_RULE = CrossFieldRule(
     "ordinary follow-ups require a primary business summary",
@@ -350,12 +350,23 @@ class SensitivePrivateMessage(StrictModel):
         return self
 
 
+def _ordinary_follow_up_schema_extra(schema: dict[str, Any]) -> None:
+    properties = schema["properties"]
+    properties.pop("assignment_evidence", None)
+    schema["required"] = list(properties)
+
+
 class OrdinaryMeetingFollowUp(StrictModel):
+    model_config = ConfigDict(json_schema_extra=_ordinary_follow_up_schema_extra)
+
     target: DeliveryTarget
     message: str = Field(min_length=1)
-    assignment_evidence: str = Field(
-        description="会议来源中明确指派这项普通工作的依据。未参会负责人只填逐字稿中一段连续原文，单独保留原句；其他对话、身份核验及提醒理由写入 audit_summary。"
+    assignment_paragraphs: list[Annotated[int, Field(strict=True, ge=1)]] = Field(
+        default_factory=list,
+        exclude_if=lambda paragraphs: not paragraphs,
+        description="明确分工的逐字稿段落编号，从 1 开始。服务会取回原文。",
     )
+    assignment_evidence: str = ""
 
     @model_validator(mode="after")
     def validate_assignment(self) -> Self:
@@ -365,7 +376,7 @@ class OrdinaryMeetingFollowUp(StrictModel):
             or target.conversation_id.strip() or target.candidates
         ):
             raise ValueError(ORDINARY_FOLLOW_UP_TARGET_RULE.message)
-        if not self.message.strip() or not self.assignment_evidence.strip():
+        if not self.message.strip() or not (self.assignment_paragraphs or self.assignment_evidence.strip()):
             raise ValueError(ORDINARY_FOLLOW_UP_EVIDENCE_RULE.message)
         return self
 
@@ -419,26 +430,22 @@ def meeting_business_direct_recipient(
 
 
 class MeetingAssigneeDirectory(Protocol):
-    def search_user_profiles(self, query: str) -> list[DwsUserProfile]: ...
+    def get_user_profile(self, user_id: str) -> DwsUserProfile: ...
 
     def list_group_member_open_dingtalk_ids(self, conversation_id: str) -> set[str]: ...
 
 
-def meeting_ordinary_followup_recipient(
-    source: MeetingSource,
-    followup: OrdinaryMeetingFollowUp,
-    summary_target: DeliveryTarget | None,
-    directory: MeetingAssigneeDirectory | None,
-) -> MeetingParticipant:
-    target = followup.target
-    user_id = target.direct_user_id.strip()
-    if any(person.user_id.strip() == user_id for person in source.participants):
-        return meeting_business_direct_recipient(source, target, participant_only=True)
-    if not source.current_user_id.strip() or user_id == source.current_user_id.strip():
-        raise ValueError("ordinary follow-up requires a verified recipient other than the principal")
-    if directory is None or summary_target is None:
-        raise ValueError("non-attendee follow-up requires a verified summary target and directory")
-    quote = " ".join(followup.assignment_evidence.split())
+def meeting_assignment_text(source: MeetingSource, paragraphs: list[int]) -> str:
+    if any(number < 1 or number > len(source.transcript) for number in paragraphs):
+        raise ValueError("assignment_paragraphs must refer to numbered transcript paragraphs")
+    lines = [source.transcript[number - 1].text for number in sorted(set(paragraphs))]
+    if not lines or any(not line.strip() for line in lines):
+        raise ValueError("assignment_paragraphs must refer to non-empty transcript paragraphs")
+    return "\n\n".join(lines)
+
+
+def _verify_legacy_assignment_quote(source: MeetingSource, evidence: str) -> None:
+    quote = " ".join(evidence.split())
     transcript = " ".join(" ".join(line.text.split()) for line in source.transcript)
     if quote not in transcript:
         for opening, closing in (("“", "”"), ("「", "」"), ('"', '"')):
@@ -453,14 +460,32 @@ def meeting_ordinary_followup_recipient(
             "assignment_evidence must contain only one exact transcript excerpt assigning the work; "
             "put any explanation in audit_summary"
         )
-    title = " ".join(target.title.split()).casefold()
-    matches = [
-        profile for profile in directory.search_user_profiles(target.title)
-        if title in {" ".join(label.split()).casefold() for label in (profile.name, profile.nick)}
-    ]
-    if len(matches) != 1 or matches[0].user_id.strip() != user_id:
-        raise ValueError("ordinary follow-up requires a unique exact directory name and user ID match")
-    open_id = (matches[0].open_dingtalk_id or "").strip()
+
+
+def meeting_ordinary_followup_recipient(
+    source: MeetingSource,
+    followup: OrdinaryMeetingFollowUp,
+    summary_target: DeliveryTarget | None,
+    directory: MeetingAssigneeDirectory | None,
+) -> MeetingParticipant:
+    target = followup.target
+    user_id = target.direct_user_id.strip()
+    if followup.assignment_paragraphs and (
+        meeting_assignment_text(source, followup.assignment_paragraphs) != followup.assignment_evidence
+    ):
+        raise ValueError("assignment evidence changed since the candidate was prepared")
+    if any(person.user_id.strip() == user_id for person in source.participants):
+        return meeting_business_direct_recipient(source, target, participant_only=True)
+    if not source.current_user_id.strip() or user_id == source.current_user_id.strip():
+        raise ValueError("ordinary follow-up requires a verified recipient other than the principal")
+    if directory is None or summary_target is None:
+        raise ValueError("non-attendee follow-up requires a verified summary target and directory")
+    if not followup.assignment_paragraphs:
+        _verify_legacy_assignment_quote(source, followup.assignment_evidence)
+    profile = directory.get_user_profile(user_id)
+    if profile.user_id.strip() != user_id:
+        raise ValueError("ordinary follow-up requires a verified directory user ID")
+    open_id = (profile.open_dingtalk_id or "").strip()
     if not open_id or any(
         person.open_dingtalk_id.strip() == open_id for person in source.participants
     ):
@@ -469,7 +494,7 @@ def meeting_ordinary_followup_recipient(
         roster = directory.list_group_member_open_dingtalk_ids(summary_target.conversation_id)
         if not roster or open_id in roster:
             raise ValueError("non-attendee follow-up requires a complete group roster excluding the recipient")
-    return MeetingParticipant(name=matches[0].name, user_id=user_id, open_dingtalk_id=open_id)
+    return MeetingParticipant(name=profile.name, user_id=user_id, open_dingtalk_id=open_id)
 
 
 def _decision_schema_extra(schema: dict[str, Any]) -> None:
