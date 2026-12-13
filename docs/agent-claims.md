@@ -56,7 +56,6 @@ reverts committed work they did not author.
 
 ## Current claims
 
-| codex-lean-role-input-limit | app/agent_turn_runner.py; app/agent_runtime_router.py; tests/test_agent_turn_store.py; tests/test_routed_codex_execution.py; docs/architecture.md; docs/runtime-mechanism.md | Settle the runtime attempt when final role input exceeds the provider limit before invocation. | 2026-12-13 |
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
