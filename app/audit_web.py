@@ -106,6 +106,7 @@ from app.history_actions import (
     can_reopen_skipped_oa_review,
     follow_up_history_attention,
     meeting_history_attention,
+    meeting_run_display_status,
     reply_history_attention,
     task_history_attention,
 )
@@ -7753,7 +7754,7 @@ def render_meeting_attempt_detail(
             active_nav="history",
         )
     job = store.get_meeting_alignment_job(run.task_id) if run.task_id is not None else None
-    run_status = _meeting_run_display_status(
+    run_status = meeting_run_display_status(
         run.status,
         job.status if job is not None else "",
         has_later_run=(
@@ -7799,6 +7800,8 @@ def render_meeting_attempt_detail(
         ("ended at", job.ended_at if job is not None else ""),
         ("participants", participant_preview),
     ]
+    if run_status == "pending" and task_status == "retry" and job.available_at:
+        fields.append(("下次重试", job.available_at))
     trigger_lines = [
         f"title: {title}",
         f"meeting id: {meeting_id}",
@@ -7886,25 +7889,6 @@ def _meeting_mentions_text(raw: str) -> str:
         if value:
             values.append(value)
     return ", ".join(values)
-
-
-def _meeting_run_display_status(
-    run_status: str,
-    job_status: str,
-    *,
-    has_later_run: bool = False,
-) -> str:
-    if run_status == "no_action":
-        return "skipped"
-    if run_status in {"retry", "failed"}:
-        return "failed"
-    if run_status == "ready_to_send" and job_status == "sent":
-        return "sent"
-    if run_status == "ready_to_send" and has_later_run:
-        return "ready_to_send"
-    if run_status == "ready_to_send" and job_status in {"retry", "failed"}:
-        return "failed"
-    return run_status
 
 
 def render_codex_session_list(store: AutoReplyStore) -> str:
@@ -12218,7 +12202,7 @@ def _meeting_related_history_card(runs, store: AutoReplyStore) -> str:
         job = None if run.task_id is None else store.get_meeting_alignment_job(run.task_id)
         title = "unavailable" if job is None else job.title
         result = (
-            "unavailable" if job is None else _meeting_run_display_status(
+            "unavailable" if job is None else meeting_run_display_status(
                 run.status, job.status,
                 has_later_run=store.has_later_meeting_alignment_run(run.task_id, run.id),
             )

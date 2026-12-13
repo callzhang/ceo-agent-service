@@ -211,6 +211,23 @@ def _meeting_json_object(raw: str) -> dict:
     return value if isinstance(value, dict) else {}
 
 
+def meeting_run_display_status(
+    run_status: str, job_status: str, *, has_later_run: bool = False,
+) -> str:
+    if run_status == "no_action":
+        return "skipped"
+    if run_status in {"retry", "ready_to_send"} and job_status == "retry" and not has_later_run:
+        return "pending"
+    if run_status == "retry":
+        return "failed"
+    if run_status == "ready_to_send":
+        if job_status == "sent":
+            return "sent"
+        if job_status == "failed" and not has_later_run:
+            return "failed"
+    return run_status
+
+
 def meeting_delivery_summary(job: MeetingAlignmentJob) -> str:
     delivery = _meeting_json_object(getattr(job, "send_result_json", ""))
     if delivery.get("status") == "sent" and isinstance(delivery.get("send_result"), dict) and delivery["send_result"]:

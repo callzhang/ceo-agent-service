@@ -7085,6 +7085,20 @@ def test_retrying_meeting_shows_persisted_plan_without_manager_actions(
     assert f'href="/meeting-attempts/{run_id}">技术详情</a>' in html
     assert ">重试当前任务</button>" not in html
 
+    with TestClient(create_audit_app(store.path)) as client:
+        detail = client.get(f"/api/console/meeting-attempts/{run_id}").json()["item"]
+        assert detail["status"] == "pending"
+        assert detail["runtime"]["run_status"] == "retry"
+        assert {"label": "下次重试", "value": retry_at} in detail["metadata"]
+        response = client.get(f"/meeting-attempts/{run_id}")
+        assert ('<div class="attempt-detail-label">status</div>'
+                '<div class="attempt-detail-value">pending</div>') in response.text
+
+        store.update_meeting_alignment_job(job_id, status="failed", available_at=None)
+        detail = client.get(f"/api/console/meeting-attempts/{run_id}").json()["item"]
+        assert detail["status"] == "failed"
+        assert all(field["label"] != "下次重试" for field in detail["metadata"])
+
 
 def test_failed_meeting_and_follow_up_expose_reason_and_safe_choices(
     tmp_path: Path,

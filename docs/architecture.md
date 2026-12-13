@@ -1,5 +1,7 @@
 # CEO Agent Service Architecture
 
+会议详情的 HTML 与 JSON 共用运行状态解释。当前会议仍在自动重试时显示待处理及已安排的重试时间，保留原始运行状态供诊断。投递进度仍依据消息回执和日历写入结果显示。
+
 恢复选项、现有专用命令和待关注状态见 [任务恢复与 Attention](recovery-operations.md)。
 
 连接、事务入口和领域方法的归属见 [Store 的领域归属](store-layout.md)。

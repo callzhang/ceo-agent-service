@@ -1149,18 +1149,16 @@ def register_console_routes(
                 if str(value).strip():
                     mention_values.append(str(value).strip())
         mention_text = ", ".join(mention_values)
-        run_status = run.status
-        if run_status == "no_action":
-            run_status = "skipped"
-        elif run_status in {"retry", "failed"}:
-            run_status = "failed"
-        elif run_status == "ready_to_send" and job is not None and job.status == "sent":
-            run_status = "sent"
-        elif (run_status == "ready_to_send" and job is not None and run.task_id is not None
-              and store.has_later_meeting_alignment_run(run.task_id, run.id)):
-            run_status = "ready_to_send"
-        elif run_status == "ready_to_send" and job is not None and job.status in {"retry", "failed"}:
-            run_status = "failed"
+        from app.history_actions import meeting_delivery_summary, meeting_run_display_status
+
+        run_status = meeting_run_display_status(
+            run.status,
+            job.status if job is not None else "",
+            has_later_run=(
+                run.status in {"retry", "ready_to_send"} and job is not None
+                and run.task_id is not None and store.has_later_meeting_alignment_run(run.task_id, run.id)
+            ),
+        )
         fields = [
             {"label": "meeting id", "value": meeting_id},
             {"label": "Task", "value": "unavailable" if task_unavailable else str(job.id)},
@@ -1176,9 +1174,9 @@ def register_console_routes(
             {"label": "participants", "value": participant_preview},
         ]
         if job is not None:
-            from app.history_actions import meeting_delivery_summary
-
             fields.append({"label": "当前任务投递进度", "value": meeting_delivery_summary(job)})
+            if run_status == "pending" and job.status == "retry" and job.available_at:
+                fields.append({"label": "下次重试", "value": job.available_at})
         if run_status in {"ready_to_send", "sent", "failed"}:
             from app.meeting_alignment_models import MeetingAlignmentDecision
             from app.meeting_follow_up import meeting_todo_record
