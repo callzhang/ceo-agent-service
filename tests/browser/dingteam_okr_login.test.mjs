@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {runInNewContext} from "node:vm";
 import {openDingteam, keepDingteamLogin} from "../../scripts/dingteam_okr_login.mjs";
 
 const entry = "https://dingokr.dingteam.com/web/okr";
@@ -45,4 +46,52 @@ test("avoids retaining a duplicate of the same active login page", async () => {
   assert.equal(await keepDingteamLogin({
     page, otherTabs: async () => [{title: await page.title(), url: login}],
   }), false);
+});
+
+function delayedDingteamPage({returnedToLogin = false} = {}) {
+  const startup = {mounted: false, url: entry};
+  const lane = [startup, {mounted: false, url: login}];
+  const calls = [];
+  const runtime = new URL("/okr/okr-runtime.fixture.js", entry).href;
+  let current = startup;
+  return {
+    calls,
+    goto: async () => { current = lane.shift(); },
+    url: async () => current.url,
+    waitForFunction: async (callback, argument) => {
+      while (true) {
+        const passed = runInNewContext("(" + callback.toString() + ")(argument)", {
+          argument, URL, location: new URL(current.url),
+          performance: {getEntriesByType: () => [{name: runtime}]},
+          document: {
+            getElementById: id => id === "root-master" && current.mounted ? {firstElementChild: {}} : null,
+            querySelectorAll: selector => selector.includes(".module-confirm")
+              ? [{getClientRects: () => [1]}] : [],
+          },
+          getComputedStyle: () => ({visibility: "visible"}),
+        });
+        if (passed) return;
+        if (!lane.length) throw Error("no matching page state arrived");
+        current = lane.shift();
+      }
+    },
+    evaluate: async (_callback, selectors) => selectors.direct,
+    click: async selector => {
+      calls.push(selector);
+      lane.push({mounted: false, url: entry}, returnedToLogin
+        ? {mounted: false, url: login} : {mounted: true, url: entry});
+    },
+  };
+}
+
+test("a loaded script waits out the native sign-in before the OKR app mounts", async () => {
+  const page = delayedDingteamPage();
+  assert.equal(await openDingteam(page, entry), "arrived");
+  assert.equal(page.calls.length, 1);
+});
+
+test("a callback that returns to DingTalk keeps the native login open", async () => {
+  const page = delayedDingteamPage({returnedToLogin: true});
+  assert.equal(await openDingteam(page, entry), "login_required");
+  assert.equal(page.calls.length, 1);
 });

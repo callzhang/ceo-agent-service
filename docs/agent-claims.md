@@ -59,6 +59,7 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-okr-native-sign-in-readiness | scripts/dingteam_okr_login.mjs; tests/browser/dingteam_okr_login.test.mjs; scoped docs/architecture.md and docs/runtime-mechanism.md; this row | Wait for the existing Dingteam sign-in to settle before business reads and surface a returned native login screen. | 2026-12-13 |
 
 
 

@@ -9,11 +9,10 @@ export function isDingteamLogin(url) {
 export async function openDingteam(page, entryUrl) {
   const origin = new URL(entryUrl).origin;
   await page.goto(entryUrl, {timeout: 35_000});
+  // Dingteam loads its runtime before the app finishes the native sign-in.
+  // During this time the OKR root is empty and the page may still redirect.
   const readyOrRedirected = (expected) => location.origin !== expected ||
-    performance.getEntriesByType("resource").some(item => {
-      const url = new URL(item.name);
-      return url.origin === expected && /\/okr-runtime\.[^/]+\.js$/.test(url.pathname);
-    });
+    Boolean(document.getElementById("root-master")?.firstElementChild);
   await page.waitForFunction(readyOrRedirected, origin, {timeout: 12_000});
   if (!isDingteamLogin(await page.url())) return "arrived";
 
