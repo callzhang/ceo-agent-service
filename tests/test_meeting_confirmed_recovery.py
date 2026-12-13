@@ -318,3 +318,75 @@ def test_console_continues_original_calendar_after_exact_scoped_delivery_readbac
     assert store.get_meeting_alignment_run(run_id).status == "failed"
     assert client.post(url, json=command).status_code == 409
     assert reads == [receipt]
+
+
+@pytest.mark.parametrize(
+    ("state", "approved", "body_changed", "calendar_done", "expected"),
+    [
+        ("sent", True, False, False, "ready_to_send"),
+        ("sent", True, False, True, "sent"),
+        ("ambiguous", True, False, False, "failed"),
+        ("sent", False, False, False, "failed"),
+        ("sent", True, True, False, "failed"),
+    ],
+)
+def test_automatic_meeting_recovery_requires_the_current_approved_receipt(
+    tmp_path, state, approved, body_changed, calendar_done, expected,
+):
+    from app.meeting_alignment import reconcile_failed_meeting_receipts
+    from app.meeting_alignment_models import MeetingAlignmentAuditResult, persist_audited_meeting_decision
+    from test_meeting_alignment_delivery import send_decision
+
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    evidence = {"source": "calendar", "event_id": "original-event", "title": "Meeting",
+                "started_at": "2026-10-12T00:00:00Z", "ended_at": "2026-10-12T00:10:00Z",
+                "participants": []}
+    job_id = store.upsert_meeting_alignment_job(
+        meeting_id="automatic-receipt", title="Meeting", source_json=json.dumps({"calendar_evidence": evidence}),
+        participants_json="[]", ended_at=evidence["ended_at"], eligible_at=evidence["ended_at"], status="failed",
+    )
+    decision = send_decision(target="direct", mention_names=[])
+    audit = MeetingAlignmentAuditResult(outcome="approve", summary="Reviewed", feedback=None)
+    decision_json = (persist_audited_meeting_decision(decision, audit, audit_session_id="audit")
+                     if approved else decision.model_dump_json())
+    store.update_meeting_alignment_job(
+        job_id, decision_json=decision_json, target_kind="direct", target_id="u-a",
+        final_message=decision.final_message, calendar_summary_status="updated" if calendar_done else "not_started",
+    )
+    key = store.resolve_meeting_alignment_delivery_key(
+        store.get_meeting_delivery_key(job_id), target_kind="user", target_id="u-a",
+    )
+    text = "A different candidate." if body_changed else decision.final_message.strip()
+    title = " ".join(decision.message_title.split())
+    header = (f"# {title}\n" if title else "") + "*时间：2026-10-12 08:00-08:10*"
+    prepared = store.prepare_meeting_alignment_message(
+        delivery_key=key, body=header + "\n\n---\n\n" + text, original_text="",
+        target_kind="user", target_id="u-a", feedback_base_url="",
+    )
+    receipt = {"result": {"openTaskId": "original-dingtalk-receipt"}}
+    store.record_outbound_postfix_receipt("dingtalk", key, receipt, operation="send_message")
+    reads = []
+
+    class Provider:
+        def verify_message_send_result(self, original):
+            reads.append(original)
+            assert original == receipt
+            return {"state": state}
+
+        def __getattr__(self, name):
+            pytest.fail(f"automatic receipt checks may only read the original delivery, got {name}")
+
+    cursor = reconcile_failed_meeting_receipts(store, Provider(), after_id=0, limit=5)
+    assert cursor == job_id
+    job = store.get_meeting_alignment_job(job_id)
+    assert job.status == expected
+    if expected != "failed":
+        assert json.loads(job.send_result_json)["send_result"] == receipt
+        assert job.final_message == prepared.final_body
+        assert job.decision_json == decision_json
+        reconcile_failed_meeting_receipts(store, Provider(), after_id=cursor, limit=5)
+        assert reads == [receipt]
+    elif approved and not body_changed:
+        assert reads == [receipt]
+    else:
+        assert not reads

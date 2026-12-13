@@ -14,6 +14,7 @@
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-lean-meeting-auto-readback | app/meeting_alignment.py; app/meeting_alignment_delivery.py; app/meeting_store.py; app/cli.py meeting delivery loop only; tests/test_meeting_confirmed_recovery.py; tests/test_cli.py; docs/architecture.md; docs/runtime-mechanism.md; docs/recovery-operations.md; lean architecture spec | Approved automatic settlement of an exact single-target meeting receipt and continuation of its original calendar. | 2026-12-13 |
 
 Several agents (Claude Code sessions and Codex) edit this working tree at the
 same time. This file is the shared claim board: it exists so that two agents

@@ -56,6 +56,7 @@ from app.meeting_alignment_delivery import (
     MeetingDeliveryRetry,
     deliver_meeting_alignment,
     meeting_delivery_conversation_id,
+    prepared_meeting_matches_approved_summary,
     resolve_meeting_creator_identity,
 )
 from app.meeting_follow_up import deliver_meeting_todos
@@ -960,17 +961,20 @@ class MeetingReceiptReadback:
     def verified_by(self, dws: Any) -> bool:
         return dws.verify_message_send_result(self.provider_receipt).get("state") == "sent"
 
+    def original_meeting_evidence(self) -> CalendarMeetingEvidence | None:
+        try:
+            source = json.loads(self.job.source_json)
+            return CalendarMeetingEvidence.model_validate(source["calendar_evidence"])
+        except (KeyError, TypeError, ValueError):
+            return None
+
     def has_original_calendar_event(self) -> bool:
         if self.job.calendar_summary_status in {"updated", "skipped"}:
             return False
-        try:
-            source = json.loads(self.job.source_json)
-            evidence = CalendarMeetingEvidence.model_validate(source["calendar_evidence"])
-        except (KeyError, TypeError, ValueError):
-            return False
-        return evidence.source == "calendar" and bool(evidence.event_id.strip())
+        evidence = self.original_meeting_evidence()
+        return bool(evidence and evidence.source == "calendar" and evidence.event_id.strip())
 
-    def restore(self, store: AutoReplyStore) -> bool:
+    def restore(self, store: AutoReplyStore, *, settle_delivery_only: bool = False) -> bool:
         job = self.job
         result = MeetingDeliveryResult(
             target_kind=job.target_kind, target_id=job.target_id, target_title=job.target_title,
@@ -979,7 +983,7 @@ class MeetingReceiptReadback:
         )
         return store.restore_confirmed_meeting_delivery(
             job, key=self.delivery_key, prepared=self.message, receipt=self.provider_receipt,
-            result_json=result.model_dump_json(),
+            result_json=result.model_dump_json(), settle_delivery_only=settle_delivery_only,
         )
 
 
@@ -1025,6 +1029,36 @@ def reconcile_confirmed_meeting_delivery(
     if apply:
         report["applied"] = snapshot.restore(store)
     return report
+
+
+def reconcile_failed_meeting_receipts(
+    store: AutoReplyStore, dws: Any, *, after_id: int, limit: int,
+) -> int:
+    """Recover only the original approved primary action, using provider proof."""
+    job_ids = store.list_failed_meeting_receipt_candidates(after_id=after_id, limit=limit)
+    for job_id in job_ids:
+        try:
+            snapshot = meeting_receipt_for_readback(store, job_id)
+            if snapshot is None or not meeting_decision_audit_is_approved(snapshot.job.decision_json):
+                continue
+            decision, _ = load_persisted_meeting_alignment_decision(snapshot.job.decision_json)
+            evidence = snapshot.original_meeting_evidence()
+            if (
+                decision.action != "send" or decision.follow_up_todos
+                or not prepared_meeting_matches_approved_summary(snapshot.message, decision)
+                or evidence is None or (evidence.source == "calendar" and not evidence.event_id.strip())
+            ):
+                continue
+            verified = snapshot.verified_by(dws)
+        except (DwsError, ValueError):
+            # Evidence is unavailable or the candidate changed. The original
+            # failure remains visible, and this sweep can inspect other jobs.
+            continue
+        if verified:
+            snapshot.restore(
+                store, settle_delivery_only=snapshot.job.calendar_summary_status in {"updated", "skipped"},
+            )
+    return job_ids[-1] if job_ids else 0
 
 
 def _search_similar_meeting_sessions(

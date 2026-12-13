@@ -449,6 +449,17 @@ def _prepared_content_matches(prepared: PreparedOutboundMessage, body: str) -> b
     return prepared.final_body == expected.text
 
 
+def prepared_meeting_matches_approved_summary(
+    prepared: PreparedOutboundMessage, decision: MeetingAlignmentDecision,
+) -> bool:
+    # The original preparation owns the service-rendered time and recording note.
+    header, separator, _ = prepared.final_body.partition("\n\n---\n\n")
+    title = " ".join(decision.message_title.split())
+    approved_heading = (f"# {title}\n" if title else "") + "*时间："
+    return bool(separator and header.startswith(approved_heading)
+                and _prepared_content_matches(prepared, header + separator + decision.final_message.strip()))
+
+
 def _primary_message_content(
     final_message: str,
     private_message: SensitivePrivateMessage | None,

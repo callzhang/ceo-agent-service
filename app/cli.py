@@ -76,12 +76,14 @@ from app.service_message_sender import ServiceMessageSender
 from app.dingtalk_models import DingTalkConversation, DingTalkMessage
 from app.notification import send_macos_notification
 from app.meeting_alignment import (
+    DEFAULT_MEETING_RETRY_DELAY,
     MEETING_DISCOVERY_ACTIVATED_AT_STATE_KEY,
     consume_claimed_meeting_alignment_job,
     consume_meeting_alignment_jobs,
     deliver_ready_meeting_alignment_jobs,
     produce_meeting_alignment_jobs,
     queue_recent_meeting_alignment_replay,
+    reconcile_failed_meeting_receipts,
     recover_meeting_alignment_jobs,
 )
 from app.meeting_alignment_agent import MeetingAlignmentCodexRunner
@@ -3709,13 +3711,21 @@ def run_meeting_delivery_loop(
 ) -> None:
     store = AutoReplyStore(settings.db_path)
     dws = _create_meeting_dws(settings)
+    receipt_cursor = 0
+    next_readback = datetime.now(timezone.utc)
     while True:
         if not settings.dry_run and network_ready():
             try:
+                now = datetime.now(timezone.utc)
+                if now >= next_readback:
+                    receipt_cursor = reconcile_failed_meeting_receipts(
+                        store, dws, after_id=receipt_cursor, limit=5,
+                    )
+                    next_readback = now + DEFAULT_MEETING_RETRY_DELAY
                 deliver_ready_meeting_alignment_jobs(
                     store,
                     dws,
-                    now=datetime.now().astimezone(),
+                    now=now,
                     limit=20,
                 )
                 store.resolve_unresolved_errors_by_kind(

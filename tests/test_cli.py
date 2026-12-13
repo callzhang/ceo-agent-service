@@ -6825,10 +6825,17 @@ def test_meeting_delivery_loop_resolves_service_error_after_successful_cycle(
     store = FakeStore(tmp_path / "worker.sqlite3")
     monkeypatch.setattr(cli, "AutoReplyStore", lambda _path: store)
     monkeypatch.setattr(cli, "_create_meeting_dws", lambda _settings: object())
+    calls = []
+
+    def readback(_store, _dws, *, after_id, limit):
+        calls.append("check prior receipt")
+        assert (after_id, limit) == (0, 5)
+        return 12
+
+    monkeypatch.setattr(cli, "reconcile_failed_meeting_receipts", readback)
     monkeypatch.setattr(
-        cli,
-        "deliver_ready_meeting_alignment_jobs",
-        lambda *_args, **_kwargs: [],
+        cli, "deliver_ready_meeting_alignment_jobs",
+        lambda *_args, **_kwargs: calls.append("run queued delivery"),
     )
 
     with pytest.raises(StopLoop):
@@ -6838,6 +6845,7 @@ def test_meeting_delivery_loop_resolves_service_error_after_successful_cycle(
             network_ready=lambda: True,
         )
 
+    assert calls == ["check prior receipt", "run queued delivery"]
     assert store.resolutions == [
         (
             "meeting_alignment_delivery",

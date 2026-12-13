@@ -993,9 +993,34 @@ class MeetingStoreMixin:
                        "where task_id=? and result_kind='meeting_alignment'", (retained_decision, job_id))
             return self._native_meeting_alignment_job(db, job_id)
 
+    def list_failed_meeting_receipt_candidates(self, *, after_id: int, limit: int) -> list[int]:
+        with self._connect() as db:
+            return [
+                int(row[0])
+                for row in db.execute(
+                    f"""
+                    select task.id from tasks task
+                    join task_results result on result.task_id=task.id and result.result_kind='meeting_alignment'
+                    join task_business_keys identity on identity.task_id=task.id
+                    where task.kind='meeting_alignment' and task.status='failed'
+                      and task.locked_at is null and task.id>? and result.send_result_json='{{}}'
+                      and exists (
+                          select 1 from ({OUTBOUND_POSTFIX_RECEIPT_SQL}) receipt
+                          where receipt.channel='dingtalk' and (
+                              receipt.delivery_key=identity.business_key
+                              or substr(receipt.delivery_key, 1, length(identity.business_key)+8)
+                                   =identity.business_key || ':target:'
+                          )
+                      )
+                    order by task.id limit ?
+                    """,
+                    (after_id, limit),
+                )
+            ]
+
     def restore_confirmed_meeting_delivery(
         self, job: MeetingAlignmentJob, *, key: str, prepared: PreparedOutboundMessage,
-        receipt: dict[str, object], result_json: str,
+        receipt: dict[str, object], result_json: str, settle_delivery_only: bool = False,
     ) -> bool:
         """CAS restore of an already-delivered primary; preserve its exact body."""
         from app.meeting_alignment_delivery import MeetingDeliveryResult
@@ -1074,7 +1099,8 @@ class MeetingStoreMixin:
             changed = update_task_cas(db, task_id=job.id,
                 expected={"status": "failed", "locked_at": None, "updated_at": job.updated_at,
                           "lease_owner": task["lease_owner"], "lease_expires_at": task["lease_expires_at"]},
-                changes={"status": "ready_to_send", "available_at": "", "error": "",
+                changes={"status": "sent" if settle_delivery_only else "ready_to_send",
+                         "available_at": "", "error": "",
                          "updated_at": db.execute("select current_timestamp").fetchone()[0]})
             if changed is None:
                 raise RuntimeError("Meeting Task changed while restoring the confirmed delivery")
