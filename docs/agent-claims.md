@@ -59,9 +59,6 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-prevent-okr-source-failures | Dingteam Ego reader and Python source adapter, external failure catalog, matching tests and docs | Preserve explicit provider sign-in failures in the normal OKR source receipt. | 2026-12-13 |
-| codex-prevent-organizer-rsvp | Calendar event identity projection, calendar response dispatch, focused tests and docs | Apply the existing organizer restriction when DingTalk provides the organizer's exact user ID. | 2026-12-13 |
-| codex-prevent-meeting-recipient-gap | Meeting transcript/producer roster code, focused tests and docs | Preserve exact source user IDs for meeting speakers through directory verification. | 2026-12-13 |
 
 
 
