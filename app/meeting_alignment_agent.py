@@ -191,6 +191,7 @@ class MeetingAlignmentAgent:
         skill_protocol: str = "",
         skill_materials: tuple[ServiceCommandSkillMaterial, ...] = (),
         audit_feedback: MeetingAlignmentAuditFeedback | None = None,
+        previous_candidate: dict[str, Any] | None = None,
         assignee_directory: MeetingAssigneeDirectory | None = None,
     ) -> MeetingAlignmentDecision:
         self._directory_readback = None
@@ -208,6 +209,7 @@ class MeetingAlignmentAgent:
             consumer_prompt=consumer_prompt,
             skill_protocol=skill_protocol,
             audit_feedback=audit_feedback,
+            previous_candidate=previous_candidate,
         )
         managed_skill_protocol = _meeting_decision_skill_protocol(skill_materials)
         compact_prompt = (
@@ -220,6 +222,7 @@ class MeetingAlignmentAgent:
                 consumer_prompt=consumer_prompt,
                 skill_protocol=managed_skill_protocol,
                 audit_feedback=audit_feedback,
+                previous_candidate=previous_candidate,
             )
             if managed_skill_protocol is not None
             else None
@@ -681,6 +684,7 @@ def build_meeting_alignment_prompt(
     consumer_prompt: str = "",
     skill_protocol: str = "",
     audit_feedback: MeetingAlignmentAuditFeedback | None = None,
+    previous_candidate: dict[str, Any] | None = None,
 ) -> str:
     source_json = json.dumps(
         _numbered_meeting_source(source), ensure_ascii=False, separators=(",", ":")
@@ -702,7 +706,7 @@ def build_meeting_alignment_prompt(
 - {MEETING_ORDINARY_FOLLOW_UP_SCOPE}
 - 给已有的钉钉评审邀请填 follow_up_calendar_references，核对议题、时间和参会人，从 follow_up_calendar 选 event_id。标题和时间由服务填入。已约的会议由原邀请承接，把应准备的材料写进群纪要的相应行动，勿另建参会或组织待办。
 - 明确约了后续评审但尚无邀请时，若 follow_up_calendar 已成功读取且覆盖该日期，给唯一核实的项目组织者建一条 organize_meeting 待办，请其安排钉钉会议并邀请相关人。follow_up_calendar=null 或日期未覆盖时，纪要记录待核实的安排。当前用户参加评审与组织评审是不同职责。
-- 有明确交付的工作、确需本人处理的决定分别填 follow_up_todos；参会负责人的 user_id 来自来源名册，姓名由服务带入。明确指派给未参会负责人的普通交付也填 follow_up_todos，kind=delivery，用通讯录 user_id 和 assignment_paragraphs 指向分工原文，标题仅写完成任务所需信息。同一项交付已填待办时，勿再填一条普通跟进私聊。一对一通话仅凭语义确定对方时，把原文中有依据的分工写进普通纪要。{MEETING_TODO_DEADLINE_RULE}标题可直接执行，包含业务对象和交付或决定，勿合并独立事项。跟进只含普通业务信息，人员敏感内容仍走敏感私聊。已有邀请、例行知会及已完成事项无需待办。principal_notification 三项为历史字段，均留空。
+- 有明确交付的工作、确需本人处理的决定分别填 follow_up_todos；参会负责人的 user_id 来自来源名册，姓名由服务带入。明确指派给未参会负责人的普通交付也填 follow_up_todos，kind=delivery，用通讯录 user_id 和 assignment_paragraphs 指向分工原文，标题仅写完成任务所需信息。协调安排与实际交付是不同职责，待办给原文分工的执行人。比如负责人安排同事演示时，演示待办给同事。同一项交付已填待办时，勿再填一条普通跟进私聊。一对一通话仅凭语义确定对方时，把原文中有依据的分工写进普通纪要。{MEETING_TODO_DEADLINE_RULE}标题可直接执行，包含业务对象和交付或决定，勿合并独立事项。跟进只含普通业务信息，人员敏感内容仍走敏感私聊。已有邀请、例行知会及已完成事项无需待办。principal_notification 三项为历史字段，均留空。
 - ordinary_follow_up_messages 只填写有必要单独发送、且会议明确分配的普通行动。参会负责人以来源名册为准。未参会负责人使用通讯录中的稳定 user_id。用 assignment_paragraphs 选择载明分工的逐字稿 paragraph 编号，并在 audit_summary 写清身份核对和为什么总结未覆盖该负责人。普通提醒不得带敏感细节或暗示，无符合项填 []。
 - sensitive_private_messages[].target 必须是 direct，稳定 user_id 必须唯一匹配来源参会人，recipient_evidence 写明具体敏感内容与收件人的参与、决定或后续工作关系。
 {MEETING_SENSITIVE_PRIVATE_SCOPE}
@@ -737,10 +741,16 @@ def build_meeting_alignment_prompt(
     audit_feedback_block = (
         "## Independent Audit feedback for this revision\n"
         + json.dumps(audit_feedback.model_dump(mode="json"), ensure_ascii=False)
-        + "\nApply this requested correction while preserving supported facts and the existing target contract."
+        + "\nApply this requested correction. Preserve other tasks, owners, and calendar links that the current source still supports."
         if audit_feedback is not None
         else ""
     )
+
+    if audit_feedback is not None and previous_candidate:
+        audit_feedback_block += (
+            "\n\n## Previous meeting candidate\n"
+            + json.dumps(previous_candidate, ensure_ascii=False, separators=(",", ":"))
+        )
 
     return f"""你是 Meeting Alignment Agent。你分析已经结束的会议，但不直接发送消息。
 

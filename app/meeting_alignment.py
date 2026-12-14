@@ -1586,6 +1586,10 @@ def _analyze_meeting_job(
     audit_feedback, feedback_cycles = previous_meeting_audit_feedback(
         job.decision_json
     )
+    previous_candidate: dict[str, Any] | None = None
+    if audit_feedback is not None:
+        previous_candidate = json.loads(job.decision_json)
+        previous_candidate.pop("_service_audit", None)
     consumer_prompt = scheduled_consumer.prompt if scheduled_consumer is not None else ""
     if isinstance(previous_error, dict) and previous_error.get("kind") == "meeting_target_revision":
         consumer_prompt += (
@@ -1614,6 +1618,7 @@ def _analyze_meeting_job(
                 else ()
             ),
             audit_feedback=audit_feedback,
+            previous_candidate=previous_candidate,
         )
     except MeetingOrganizerIdentityError as exc:
         if exc.decision is not None:

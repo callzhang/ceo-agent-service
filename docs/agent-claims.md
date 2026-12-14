@@ -59,7 +59,6 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-meeting-revision-draft-20261214 | app/meeting_alignment.py; app/meeting_alignment_agent.py; tests/test_meeting_alignment.py; meeting sections in docs/architecture.md and docs/runtime-mechanism.md; this row | Pass the already saved draft to planning during ordinary audit revisions | 2026-12-14 |
 
 
 

@@ -3112,6 +3112,9 @@ def test_meeting_audit_return_runs_bounded_feedback_revision(tmp_path):
     assert job.status == "sent"
     assert runner.decisions == runner.audits == 2
     assert "recipient disclosure authorization" in runner.prompts[1]
+    assert "## Previous meeting candidate" not in runner.prompts[0]
+    assert "## Previous meeting candidate" in runner.prompts[1]
+    assert json.dumps(first.final_message, ensure_ascii=False) in runner.prompts[1]
     assert "select only an audience supported by the source evidence" in runner.prompts[1]
     assert revised.final_message in job.final_message
     assert meeting_alignment.meeting_decision_audit_is_approved(job.decision_json)
