@@ -2064,6 +2064,7 @@ def test_meeting_todo_reaches_audit_with_assignment_and_deadline_in_different_pa
     assert decision.follow_up_todos[0].title == todo["title"]
     prompt = routed.calls[0]["prompt"]
     assert "核对负责人、行动和实际期限" in prompt
+    assert "已核实的参会负责人直接从完整逐字稿核对，不要求填写 assignment_paragraphs 或 source_excerpt" in prompt
     assert "措辞不同或时区表示等价时无需修订" in prompt
     assert "实际期限缺失、写错或无原文依据时，要求修订" in prompt
     assert "同一段逐字稿内的连续原文" not in prompt
