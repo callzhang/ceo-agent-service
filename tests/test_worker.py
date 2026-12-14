@@ -3383,6 +3383,52 @@ def test_produce_once_fast_path_skips_bare_minutes_link_before_backoff(
     assert codex.calls == []
 
 
+@pytest.mark.parametrize(
+    ("message_type", "content", "include_quote", "should_enqueue"),
+    [
+        ("reply", "我问的是项目 SDK", True, True),
+        ("reply", "我问的是项目 SDK", False, True),
+        ("reply", "  ", True, False),
+        ("file", "[文件]", False, False),
+    ],
+)
+def test_produce_once_routes_dingtalk_quoted_reply_text(
+    tmp_path: Path, monkeypatch, message_type, content, include_quote, should_enqueue,
+):
+    direct = conversation(single_chat=True)
+    row = {
+        "conversationId": direct.open_conversation_id,
+        "messageId": "incoming",
+        "messageType": message_type,
+        "sender": "孙伟",
+        "senderUserId": "sender-user-1",
+        "createTime": "2026-05-13 18:00:00",
+        "text": content,
+    }
+    if include_quote:
+        row["quotedMessage"] = {"messageId": "original", "text": "你说的是哪个 SDK？"}
+    [trigger] = DwsClient.parse_messages(
+        {"contractVersion": "im.message-list.v1", "messages": [row]},
+        conversation_title=direct.title,
+        single_chat=True,
+    )
+    dws = FakeDws([direct], {direct.open_conversation_id: [trigger]})
+    worker = make_worker(tmp_path, dws, FakeCodex([]), monkeypatch)
+
+    assert worker.produce_once() == int(should_enqueue)
+    tasks = worker.store.peek_reply_tasks(limit=2, channel="dingtalk")
+    if not should_enqueue:
+        assert tasks == []
+        return
+    [task] = tasks
+    saved = DingTalkMessage.model_validate_json(task.trigger_message_json)
+    assert saved.open_message_id == "incoming"
+    assert saved.content == content
+    assert saved.quoted_message_id == ("original" if include_quote else None)
+    assert saved.quoted_content == ("你说的是哪个 SDK？" if include_quote else None)
+    assert worker.produce_once() == 0
+
+
 def test_produce_once_fast_path_task_is_claimable_after_backoff(
     tmp_path: Path, monkeypatch
 ):
