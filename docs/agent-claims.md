@@ -14,6 +14,7 @@
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-meeting-receipt-query-20261213 | app/meeting_store.py candidate lookup and tests/test_meeting_confirmed_recovery.py | Replace repeated delivery ledger scan with indexed exact and prefix lookups; preserve current recovery criteria. | 2026-12-13 |
 
 Several agents (Claude Code sessions and Codex) edit this working tree at the
 same time. This file is the shared claim board: it exists so that two agents
