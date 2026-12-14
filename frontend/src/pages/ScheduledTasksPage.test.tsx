@@ -125,7 +125,7 @@ describe("ScheduledTasksPage", () => {
     renderPage();
 
     expect(await screen.findByText("最近：失败")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "查看失败任务" })).toHaveAttribute("href", "/history/tasks/91");
+    expect(await screen.findByRole("link", { name: "查看失败任务" })).toHaveAttribute("href", "/history/tasks/91");
     expect(screen.getByText("失败 1 次")).toBeInTheDocument();
   });
 
