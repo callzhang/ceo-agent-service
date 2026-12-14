@@ -59,7 +59,6 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-semantic-review-docs-20261215 | docs/architecture.md and docs/runtime-mechanism.md (review, meeting and recovery paragraphs); own claim row | Document semantic review and minimal execution checks without changing runtime behavior. | 2026-12-15 |
 
 
 
