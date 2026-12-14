@@ -59,6 +59,7 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-meeting-summary-directory-input-20261213 | app/meeting_alignment_agent.py, focused tests, meeting runtime documentation | Carry the existing directory result into independent Audit for semantic one-to-one summaries. | 2026-12-13 |
 
 
 
