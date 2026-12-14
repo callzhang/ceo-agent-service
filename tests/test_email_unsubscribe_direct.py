@@ -380,6 +380,59 @@ def test_verified_email_posts_once_and_persists_without_opening_ego(tmp_path, mo
     assert "You've unsubscribed." in receipt["result_text"]
 
 
+@pytest.mark.parametrize(
+    ("response", "failure_category"),
+    [(b"Thank you.", "one_click_unverified"), (None, "one_click_response_rejected")],
+)
+def test_uncertain_one_click_post_is_never_resent(tmp_path, monkeypatch, response, failure_category):
+    from app import email_unsubscribe
+    from app.email_browser_profile import EmailBrowserProfile
+    from app.email_unsubscribe import UnsubscribeEntrySource
+    from app.email_unsubscribe_direct import run_unsubscribe_in_dedicated_profile
+
+    operation, task, email_store, _browser = _operation(tmp_path, [])
+    verified = replace(ENTRY, source=UnsubscribeEntrySource.HEADER_ONE_CLICK_HTTPS)
+    operation.resolve_entries = lambda _locator, _reference: (verified,)
+    profile = EmailBrowserProfile(tmp_path / "runtime")
+    sent = []
+
+    class Response:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def read(self, _limit):
+            if response is None:
+                raise TimeoutError("connection lost while reading provider response")
+            return response
+
+    class Provider:
+        def open(self, request, *, timeout):
+            assert request.get_method() == "POST"
+            sent.append(request)
+            return Response()
+
+    monkeypatch.setattr(email_unsubscribe, "build_opener", lambda *handlers: Provider())
+    operation.run_effect = lambda effect, entry, **kwargs: run_unsubscribe_in_dedicated_profile(
+        effect, entry, profile=profile, **kwargs,
+    )
+
+    first = operation.execute(task.id)
+    second = operation.execute(task.id)
+
+    assert first["status"] == second["status"] == "failed"
+    assert first["error"]["code"] == second["error"]["code"] == "email_unsubscribe_outcome_unresolved"
+    assert first["error"]["source_code"] == failure_category
+    assert first["error"]["retryable"] is second["error"]["retryable"] is False
+    assert "operation=post_one_click" in first["evidence"]
+    assert len(sent) == 1
+    assert email_store.get_email_unsubscribe_receipt(ACTION_IDENTITY) is None
+
+
 def _seed(path: Path) -> EmailStore:
     store = EmailStore(path)
     store.create_account(

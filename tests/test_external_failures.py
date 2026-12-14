@@ -92,6 +92,8 @@ def test_terminal_provider_read_failure_is_classified_as_external(error):
         ("EMAIL_PROVIDER_TRANSIENT:ConnectionResetError", False),
         ("failed_browser: category=operation_timeout;operation=open_entry", True),
         ("failed_browser: category=operation_timeout_extra", False),
+        ("failed_browser: category=one_click_response_rejected;operation=post_one_click", False),
+        ("email_unsubscribe_browser_failed: category=one_click_unverified;operation=post_one_click", False),
         ("unsubscribe_operation_rejected:TimeoutError;operation=open_entry", True),
     ],
 )

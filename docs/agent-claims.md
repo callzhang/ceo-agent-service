@@ -59,7 +59,7 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-meeting-assignee-routing-20261214 | app/meeting_alignment_agent.py (ordinary follow-up and TODO planner routing); tests/test_meeting_alignment_agent.py; meeting-related paragraphs in docs/architecture.md and docs/runtime-mechanism.md; this row | Restore the approved ordinary follow-up path when an assignee was absent; preserve the native TODO scope | 2026-12-14 |
+| codex-meeting-assignee-routing-20261214 | app/meeting_alignment_agent.py; app/meeting_alignment_models.py; app/meeting_alignment_delivery.py; app/meeting_follow_up.py; app/schemas/meeting_alignment_decision.schema.json; focused meeting/schema tests; meeting-related paragraphs in docs/architecture.md and docs/runtime-mechanism.md; this row | Use the separately approved native TODO for business deliveries explicitly assigned to verified non-attendees | 2026-12-14 |
 | codex-unsubscribe-one-click-unknown-20261214 | app/email_unsubscribe_direct.py; app/email_unsubscribe_store.py; app/external_failures.py; focused unsubscribe and external-failure tests; unsubscribe paragraphs in docs/architecture.md and docs/runtime-mechanism.md; this row | Keep an unverified one-click POST behind the existing execution fence rather than dispatch again | 2026-12-14 |
 
 

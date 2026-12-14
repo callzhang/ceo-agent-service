@@ -17,6 +17,7 @@ class DirectEmailUnsubscribeStoreMixin:
     def begin_direct_email_unsubscribe_execution(
         self, *, task_id: int, action_identity: str, execution_generation: str,
         input_version: int, input_digest: str, previous_receipt_digest: str = "",
+        one_click: bool = False,
     ) -> str:
         """Fence an external attempt before opening its possibly effective URL."""
         from app.email_unsubscribe_direct import _RETRYABLE_SKIP_OUTCOMES
@@ -48,7 +49,8 @@ class DirectEmailUnsubscribeStoreMixin:
                 )
 
                 if (
-                    not isinstance(previous, dict)
+                    one_click
+                    or not isinstance(previous, dict)
                     or previous.get("state") != "retryable"
                     or previous.get("error_code") not in TRANSIENT_BROWSER_ERROR_CODES
                     or previous.get("task_id") != task_id

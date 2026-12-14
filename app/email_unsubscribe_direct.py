@@ -211,10 +211,11 @@ def _failure(
     *,
     operation: UnsubscribeOperation | None = None,
 ) -> UnsubscribeExecutionResult:
-    return make_unsubscribe_result(
+    post_dispatched = operation is not None and operation.kind is UnsubscribeOperationKind.POST_ONE_CLICK
+    result = make_unsubscribe_result(
         UnsubscribeOutcome.FAILED_BROWSER,
         journal,
-        error_code=browser_failure_code(exc),
+        error_code="email_unsubscribe_outcome_unresolved" if post_dispatched else browser_failure_code(exc),
         error_category=browser_failure_category(exc),
         # An exception outside the modelled browser failures otherwise leaves
         # only the fallback code behind (reply task 384835, 2026-09-25).
@@ -226,6 +227,9 @@ def _failure(
         # records nothing cannot be diagnosed later.
         **browser_failure_observation_fields(exc),
     )
+    if post_dispatched:
+        return replace(result, disposition=replace(result.disposition, retryable=False))
+    return result
 
 
 def run_direct_unsubscribe(
@@ -622,6 +626,7 @@ class DirectEmailUnsubscribeOperation:
                     execution_generation=task.execution_generation, input_version=task.input_version,
                     input_digest=sha256(task.trigger_message_json.encode("utf-8")).hexdigest(),
                     previous_receipt_digest=effect.previous_effect_digest,
+                    one_click=one_click_verified,
                 )
 
             def persist_result(result: UnsubscribeExecutionResult) -> None:

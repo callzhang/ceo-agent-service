@@ -19,7 +19,6 @@ from app.email_unsubscribe import UnsubscribeBrowserFailure
 # session_*_rejected, state_readback_failed, ...) are deliberately absent.
 EXTERNAL_UNSUBSCRIBE_CATEGORIES = (
     UnsubscribeBrowserFailure.FORM_RESPONSE_REJECTED,
-    UnsubscribeBrowserFailure.ONE_CLICK_RESPONSE_REJECTED,
     UnsubscribeBrowserFailure.OPERATION_FAILED,
     UnsubscribeBrowserFailure.OPERATION_TIMEOUT,
     UnsubscribeBrowserFailure.NAVIGATION_TARGET_INVALID,
