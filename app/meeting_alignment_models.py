@@ -212,17 +212,32 @@ MEETING_TODO_DEADLINE_RULE = (
 
 class MeetingFollowUpTodo(StrictModel):
     model_config = ConfigDict(
-        json_schema_extra=lambda schema: _strict_planner_object(schema, "executor_name", "source_excerpt")
+        json_schema_extra=lambda schema: _strict_planner_object(
+            schema, "executor_name", "executor_open_dingtalk_id", "source_excerpt",
+        )
     )
 
     kind: Literal["organize_meeting", "delivery", "decision"]
     title: str = Field(min_length=1, max_length=80)
     executor_user_id: str = Field(min_length=1)
     executor_name: str = ""
+    executor_open_dingtalk_id: str = ""
+    assignment_paragraphs: list[Annotated[int, Field(strict=True, ge=1)]] = Field(
+        default_factory=list,
+        description="未参会交付负责人的分工段落编号，从 1 开始。参会负责人填空数组。",
+    )
     source_excerpt: str = Field(
         default="", description="Optional planner note. The auditor reads the original transcript."
     )
     due: str = Field(default="", description=MEETING_TODO_DEADLINE_RULE)
+
+    @model_serializer(mode="wrap")
+    def omit_unset_directory_evidence(self, handler):
+        payload = handler(self)
+        for key in ("executor_open_dingtalk_id", "assignment_paragraphs"):
+            if not payload[key]:
+                del payload[key]
+        return payload
 
     @field_validator("due")
     @classmethod
@@ -519,6 +534,17 @@ def meeting_ordinary_followup_recipient(
         raise ValueError("non-attendee follow-up requires a verified summary target and directory")
     if not followup.assignment_paragraphs:
         _verify_legacy_assignment_quote(source, followup.assignment_evidence)
+    recipient = meeting_non_attendee_assignee(source, user_id, directory)
+    if summary_target.kind == "group":
+        roster = directory.list_group_member_open_dingtalk_ids(summary_target.conversation_id)
+        if not roster or recipient.open_dingtalk_id in roster:
+            raise ValueError("non-attendee follow-up requires a complete group roster excluding the recipient")
+    return recipient
+
+
+def meeting_non_attendee_assignee(
+    source: MeetingSource, user_id: str, directory: MeetingAssigneeDirectory,
+) -> MeetingParticipant:
     profile = directory.get_user_profile(user_id)
     if profile.user_id.strip() != user_id:
         raise ValueError("ordinary follow-up requires a verified directory user ID")
@@ -527,10 +553,6 @@ def meeting_ordinary_followup_recipient(
         person.open_dingtalk_id.strip() == open_id for person in source.participants
     ):
         raise ValueError("non-attendee follow-up must identify a distinct directory recipient")
-    if summary_target.kind == "group":
-        roster = directory.list_group_member_open_dingtalk_ids(summary_target.conversation_id)
-        if not roster or open_id in roster:
-            raise ValueError("non-attendee follow-up requires a complete group roster excluding the recipient")
     return MeetingParticipant(name=profile.name, user_id=user_id, open_dingtalk_id=open_id)
 
 

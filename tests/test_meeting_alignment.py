@@ -4781,6 +4781,46 @@ def test_reuses_existing_dingtalk_todo_with_verified_executor(tmp_path, monkeypa
     assert meeting_todo_record(store, 42, todo) == {"status": "verified", "task_id": "existing-todo"}
 
 
+def test_native_todo_uses_the_non_attendee_identity_frozen_in_the_approved_candidate(tmp_path):
+    from app.dws_client import DwsUserProfile
+    from app.meeting_alignment_models import MeetingFollowUpTodo
+    from app.meeting_follow_up import deliver_meeting_todos, meeting_todo_record
+
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    todo = MeetingFollowUpTodo(
+        kind="delivery", title="交付测算初稿", executor_user_id="u-c", executor_name="C",
+        executor_open_dingtalk_id="open-c", assignment_paragraphs=[1], source_excerpt="C 交付测算初稿。",
+    )
+    created = []
+    current_profile = DwsUserProfile(name="C", user_id="u-c", open_dingtalk_id="another-account")
+
+    def create_task(**kwargs):
+        created.append(kwargs)
+        return {"taskId": "verified-todo"}
+
+    dws = SimpleNamespace(
+        get_user_profile=lambda _: current_profile,
+        search_todo_tasks=lambda _: [],
+        create_todo_task=create_task,
+        get_todo_task=lambda _: {
+            "result": {"todoDetailModel": {
+                "taskId": "verified-todo", "subject": todo.title, "executorIds": ["u-c"],
+            }},
+        },
+    )
+    with pytest.raises(ValueError, match="executor identity changed"):
+        deliver_meeting_todos(store, dws, 42, [todo])
+    assert created == []
+    assert meeting_todo_record(store, 42, todo) == {}
+
+    current_profile = DwsUserProfile(name="New display name", user_id="u-c", open_dingtalk_id="open-c")
+    deliver_meeting_todos(store, dws, 42, [todo])
+    deliver_meeting_todos(store, dws, 42, [todo])
+
+    assert [request["executor_user_id"] for request in created] == ["u-c"]
+    assert meeting_todo_record(store, 42, todo) == {"status": "verified", "task_id": "verified-todo"}
+
+
 def test_meeting_group_candidates_list_ten_with_their_place_among_all_found():
     read = [{"conversation_id": f"cid-{index}", "title": f"群{index}"} for index in range(12)]
 

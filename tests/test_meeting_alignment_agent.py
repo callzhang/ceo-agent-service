@@ -2302,6 +2302,37 @@ def test_direct_summary_gives_model_a_correction_when_assignee_identity_is_unver
     assert "通讯录唯一匹配" in correction.split("上一次输出：", 1)[0]
 
 
+def test_native_todo_for_assigned_non_attendee_uses_directory_and_original_paragraph():
+    from app.dws_client import DwsUserProfile
+    from app.meeting_alignment_models import TranscriptLine
+
+    class Directory:
+        def get_user_profile(self, user_id):
+            assert user_id == "casey"
+            return DwsUserProfile(name="Casey", user_id="casey", open_dingtalk_id="open-casey")
+
+    paragraph = "Casey will check the device by Monday."
+    meeting = source().model_copy(update={
+        "transcript": [TranscriptLine(speaker_name="Alex", text=paragraph)],
+    })
+    payload = valid_send_decision() | {"follow_up_todos": [{
+        "kind": "delivery", "executor_user_id": "casey", "title": "Check the device by Monday",
+        "assignment_paragraphs": [1], "source_excerpt": "A planner-provided paraphrase",
+    }]}
+    decision = MeetingAlignmentAgent(FakeMeetingCodex(payload)).decide(meeting, assignee_directory=Directory())
+    routed = FakeRoutedMeetingExecution(_audit_result_json())
+    MeetingAlignmentAgent(MeetingAlignmentCodexRunner(routed_execution=routed)).audit(meeting, decision, run_id=9)
+
+    todo, = decision.follow_up_todos
+    assert todo.executor_user_id == "casey"
+    assert todo.executor_name == "Casey"
+    assert todo.executor_open_dingtalk_id == "open-casey"
+    assert todo.source_excerpt == paragraph
+    assert decision.ordinary_follow_up_messages == []
+    audit_input = json.loads(routed.calls[0]["prompt"].split("## Read-only source and candidate\n", 1)[1])
+    assert audit_input["candidate"]["follow_up_todos"] == [todo.model_dump()]
+
+
 def test_principal_followup_validation_names_the_action_and_overrides_conflicting_audit():
     class CorrectionCodex(FakeMeetingCodex):
         def __init__(self):

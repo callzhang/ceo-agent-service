@@ -35,6 +35,7 @@ from app.meeting_alignment_models import (
     meeting_assignment_text,
     meeting_business_direct_recipient,
     meeting_has_unresolved_transcript_counterpart,
+    meeting_non_attendee_assignee,
     meeting_ordinary_followup_recipient,
     meeting_source_direct_recipient,
     meeting_todo_due,
@@ -76,7 +77,7 @@ MEETING_ORDINARY_FOLLOW_UP_SCOPE = (
     "普通跟进不能私发给当前用户或其已核实别名。会议要求同事直接联系当前用户时，"
     "保留会议原文指定的直接联系责任，审核不得要求分身补发普通私信给当前用户。"
     "未参会负责人须有原文明确指派及通讯录唯一匹配。若总结发群，完整群名册须证明未覆盖该负责人；"
-    "若没有合适业务群且总结单聊发给已核验参会人，有必要时可单独给该负责人发普通待办，仅转达任务所需信息。"
+    "若没有合适业务群且总结单聊发给已核验参会人，有必要时通过 ordinary_follow_up_messages 给该负责人发普通跟进私聊，仅转达任务所需信息。"
 )
 MEETING_SENSITIVE_PRIVATE_SCOPE = (
     "Ordinary meeting information goes to the appropriate business group; sensitive information "
@@ -258,7 +259,7 @@ class MeetingAlignmentAgent:
                     decision = decision.model_copy(update={"ordinary_follow_up_messages": followups})
                 if decision.follow_up_todos:
                     decision = decision.model_copy(update={
-                        "follow_up_todos": _source_todo_owners(source, decision.follow_up_todos),
+                        "follow_up_todos": _source_todo_owners(source, decision, assignee_directory),
                     })
                 if decision.follow_up_calendar_references:
                     decision = decision.model_copy(update={
@@ -347,11 +348,13 @@ class MeetingAlignmentAgent:
             "assignment_paragraphs 对应 meeting_source.transcript 的 paragraph 编号，assignment_evidence 是服务从这些段落提取的原文。"
             "从完整会议原文确认确有明确分工。"
             "verified_ordinary_assignees 是服务为同一候选核验的精确通讯录身份。发群时还须核对完整群名册未覆盖该负责人；"
-            "无合适业务群且总结私发给参会人时，只审核给未参会负责人的普通待办，不扩大总结受众。"
+            "无合适业务群且总结私发给参会人时，只审核给未参会负责人的普通跟进私聊，不扩大总结受众。"
             "两种情形都须从会议原文和来源证据判断分工与提醒必要性。"
             "一对一通话的逐字稿只有匿名说话人时，从原始标题和完整上下文判断普通总结的对象，"
             "verified_summary_recipient 是服务已经读取的通讯录姓名和投递账号。结合原会议标题和语义判断是否为通话对象。没有逐字姓名或说话人 ID 本身不构成退回理由。"
-            "逐项审核 follow_up_calendar_references 和 follow_up_todos。根据会议原文、"
+            "逐项审核 follow_up_calendar_references 和 follow_up_todos。未参会负责人只接收明确分给他的普通交付待办。"
+            "结合完整原文检查待办的 assignment_paragraphs、服务提取的 source_excerpt 和服务读回的通讯录身份。"
+            "同一交付通过钉钉待办交代后，移除重复的普通跟进私聊。根据会议原文、"
             "已有钉钉日程的主题、时间及相关人员识别同一跟进会；已有邀请时应关联，删除重复约会待办。"
             "逐条从完整逐字稿核对负责人、行动和实际期限，分工和期限可见于不同段落。"
             "标题或结构化截止时间准确表达实际期限和承诺程度即可。"
@@ -703,7 +706,7 @@ def build_meeting_alignment_prompt(
 - {MEETING_ORDINARY_FOLLOW_UP_SCOPE}
 - 给已有的钉钉评审邀请填 follow_up_calendar_references，核对议题、时间和参会人，从 follow_up_calendar 选 event_id。标题和时间由服务填入。已约的会议由原邀请承接，把应准备的材料写进群纪要的相应行动，勿另建参会或组织待办。
 - 明确约了后续评审但尚无邀请时，若 follow_up_calendar 已成功读取且覆盖该日期，给唯一核实的项目组织者建一条 organize_meeting 待办，请其安排钉钉会议并邀请相关人。follow_up_calendar=null 或日期未覆盖时，纪要记录待核实的安排。当前用户参加评审与组织评审是不同职责。
-- 有明确交付的工作、确需本人处理的决定分别填 follow_up_todos；只填来源名册中唯一核实的负责人 user_id，姓名由服务带入。一对一通话仅凭语义确定对方时，把原文中有依据的分工写进普通纪要。{MEETING_TODO_DEADLINE_RULE}标题可直接执行，包含业务对象和交付或决定，勿合并独立事项。跟进只含普通业务信息，人员敏感内容仍走敏感私聊。已有邀请、例行知会及已完成事项无需待办。principal_notification 三项为历史字段，均留空。
+- 有明确交付的工作、确需本人处理的决定分别填 follow_up_todos；参会负责人的 user_id 来自来源名册，姓名由服务带入。明确指派给未参会负责人的普通交付也填 follow_up_todos，kind=delivery，用通讯录 user_id 和 assignment_paragraphs 指向分工原文，标题仅写完成任务所需信息。同一项交付已填待办时，勿再填一条普通跟进私聊。一对一通话仅凭语义确定对方时，把原文中有依据的分工写进普通纪要。{MEETING_TODO_DEADLINE_RULE}标题可直接执行，包含业务对象和交付或决定，勿合并独立事项。跟进只含普通业务信息，人员敏感内容仍走敏感私聊。已有邀请、例行知会及已完成事项无需待办。principal_notification 三项为历史字段，均留空。
 - ordinary_follow_up_messages 只填写有必要单独发送、且会议明确分配的普通行动。参会负责人以来源名册为准。未参会负责人使用通讯录中的稳定 user_id。用 assignment_paragraphs 选择载明分工的逐字稿 paragraph 编号，并在 audit_summary 写清身份核对和为什么总结未覆盖该负责人。普通提醒不得带敏感细节或暗示，无符合项填 []。
 - sensitive_private_messages[].target 必须是 direct，稳定 user_id 必须唯一匹配来源参会人，recipient_evidence 写明具体敏感内容与收件人的参与、决定或后续工作关系。
 {MEETING_SENSITIVE_PRIVATE_SCOPE}
@@ -978,17 +981,40 @@ def _source_display_target(source: MeetingSource, target: DeliveryTarget | None)
     return target.model_copy(update={"title": matches[0].name}) if len(matches) == 1 else target
 
 
-def _source_todo_owners(source: MeetingSource, todos: list[MeetingFollowUpTodo]) -> list[MeetingFollowUpTodo]:
+def _source_todo_owners(
+    source: MeetingSource, decision: MeetingAlignmentDecision, directory: MeetingAssigneeDirectory | None,
+) -> list[MeetingFollowUpTodo]:
     resolved = []
-    for todo in todos:
-        matches = [person for person in source.participants if person.user_id == todo.executor_user_id]
-        if len(matches) != 1:
-            raise MeetingAlignmentTargetError("follow-up todo requires one verified meeting participant")
+    for index, todo in enumerate(decision.follow_up_todos):
+        user_id = todo.executor_user_id
+        matches = [person for person in source.participants if person.user_id == user_id]
         if todo.kind == "organize_meeting" and (
-            source.follow_up_calendar is None or todo.executor_user_id == source.current_user_id
+            source.follow_up_calendar is None or user_id == source.current_user_id
         ):
             raise MeetingAlignmentTargetError("organizing a follow-up requires a calendar lookup and a project owner")
-        resolved.append(todo.model_copy(update={"executor_name": matches[0].name}))
+        if len(matches) == 1:
+            resolved.append(todo.model_copy(update={
+                "executor_name": matches[0].name, "executor_open_dingtalk_id": "", "assignment_paragraphs": [],
+            }))
+            continue
+        field = f"follow_up_todos[{index}]"
+        if (
+            matches or directory is None or decision.audience_scope != "business" or todo.kind != "delivery"
+            or not source.current_user_id or user_id == source.current_user_id or not todo.assignment_paragraphs
+        ):
+            raise MeetingAlignmentTargetError(
+                f"{field} 需要唯一核实的参会负责人。会议明确指派给未参会人的普通交付可填 "
+                "kind=delivery、通讯录 executor_user_id 和 assignment_paragraphs。"
+            )
+        try:
+            excerpt = meeting_assignment_text(source, todo.assignment_paragraphs)
+            recipient = meeting_non_attendee_assignee(source, user_id, directory)
+        except ValueError as exc:
+            raise MeetingAlignmentTargetError(f"{field}: {exc}") from exc
+        resolved.append(todo.model_copy(update={
+            "executor_name": recipient.name, "executor_open_dingtalk_id": recipient.open_dingtalk_id,
+            "source_excerpt": excerpt,
+        }))
     return resolved
 
 

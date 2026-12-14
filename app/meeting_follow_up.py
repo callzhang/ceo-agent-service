@@ -56,6 +56,13 @@ def deliver_meeting_todos(
         task_id = receipt.get("task_id")
         executor_ids = {todo.executor_user_id}
         if not task_id:
+            if not receipt and todo.executor_open_dingtalk_id:
+                profile = dws.get_user_profile(todo.executor_user_id)
+                if (
+                    profile.user_id.strip() != todo.executor_user_id
+                    or (profile.open_dingtalk_id or "").strip() != todo.executor_open_dingtalk_id
+                ):
+                    raise ValueError("DingTalk TODO executor identity changed since audit")
             matches = set()
             for item in dws.search_todo_tasks(todo.title):
                 if (item.get("subject") or item.get("title")) != todo.title:

@@ -18,6 +18,7 @@ from app.meeting_alignment_models import (
     MeetingSource,
     OrdinaryMeetingFollowUp,
     SensitivePrivateMessage,
+    meeting_assignment_text,
     meeting_business_direct_recipient,
     meeting_ordinary_followup_recipient,
     meeting_source_direct_recipient,
@@ -192,6 +193,14 @@ def deliver_meeting_alignment(
         }
     except ValueError as exc:
         raise MeetingPreDispatchTargetError(f"sensitive_private_messages: {exc}") from exc
+    for index, todo in enumerate(decision.follow_up_todos):
+        if todo.executor_open_dingtalk_id:
+            try:
+                excerpt = meeting_assignment_text(source, todo.assignment_paragraphs)
+            except ValueError as exc:
+                raise MeetingPreDispatchTargetError(f"follow_up_todos[{index}]: {exc}") from exc
+            if excerpt != todo.source_excerpt:
+                raise MeetingPreDispatchTargetError(f"follow_up_todos[{index}]: original assignment changed")
     ordinary_recipients = {}
     for index, item in enumerate(ordinary_followups):
         try:

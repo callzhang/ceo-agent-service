@@ -167,7 +167,7 @@ def test_meeting_planner_schema_declares_all_visible_object_fields_as_required()
             assert all("default" not in prop for prop in node["properties"].values()), name
     assert set(schema["$defs"]["MeetingCalendarReference"]["properties"]) == {"event_id"}
     assert set(schema["$defs"]["MeetingFollowUpTodo"]["properties"]) == {
-        "kind", "title", "executor_user_id", "due",
+        "kind", "title", "executor_user_id", "assignment_paragraphs", "due",
     }
 
 

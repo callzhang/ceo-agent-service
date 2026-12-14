@@ -234,6 +234,15 @@
           "title": "Executor User Id",
           "type": "string"
         },
+        "assignment_paragraphs": {
+          "description": "未参会交付负责人的分工段落编号，从 1 开始。参会负责人填空数组。",
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": "Assignment Paragraphs",
+          "type": "array"
+        },
         "due": {
           "description": "原文给出明确钟点时，due 填有来源依据的带时区 ISO 8601 日期时间。只有日期、星期或‘上班时’等没有明确钟点的表达时，把有依据的期限写入待办标题，due 填空字符串，保留‘争取’等限定词，将期限对应到具体交付，不得编造钟点。没有期限时 due 留空。",
           "title": "Due",
@@ -244,6 +253,7 @@
         "kind",
         "title",
         "executor_user_id",
+        "assignment_paragraphs",
         "due"
       ],
       "title": "MeetingFollowUpTodo",
