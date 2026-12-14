@@ -56,6 +56,8 @@ reverts committed work they did not author.
 
 ## Current claims
 
+| codex-okr-native-source | scripts/dingteam_okr_connector_snapshot.py, tests/test_dingteam_okr_connector_snapshot.py, scoped native OKR source documentation | Authorized DingTalk period, objective and KR collection with exact roster and complete provider paging | 2026-12-14 |
+
 
 
 
