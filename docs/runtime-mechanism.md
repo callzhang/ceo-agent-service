@@ -1560,6 +1560,8 @@ path; their historical dispatch state is not fabricated.
 
 ### Runtime result failure evidence
 
+自动退订仍由当前 ActionPlan 授权。原信提供一键退订声明且所选链接来自该邮件头时，执行器用只读 IMAP 按原消息读取签名所需的字节。有效的 DKIM 签名必须同时覆盖 List-Unsubscribe 和 List-Unsubscribe-Post。验证通过后，执行器向原链接提交标准的一键退订 POST，无需启动浏览器。任务沿用原来的防重复提交记录和回执。原文和链接不复制到任务输入。无法验证签名时，由现有浏览器流程处理。
+
 Unsubscribe forms execute through the exact native submitter selected by the
 audited DOM model. Its selector is included in the control identity alongside
 the form association, method, action and successful controls. The browser runs

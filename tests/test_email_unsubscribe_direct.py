@@ -326,6 +326,60 @@ def test_a_verified_one_click_header_posts_instead_of_opening_a_page() -> None:
     )
 
 
+
+def test_verified_email_posts_once_and_persists_without_opening_ego(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from app import email_ego_page, email_unsubscribe
+    from app.email_browser_profile import EmailBrowserProfile
+    from app.email_unsubscribe import UnsubscribeEntrySource
+    from app.email_unsubscribe_direct import run_unsubscribe_in_dedicated_profile
+
+    operation, task, email_store, _browser = _operation(tmp_path, [])
+    verified = replace(ENTRY, source=UnsubscribeEntrySource.HEADER_ONE_CLICK_HTTPS)
+    operation.resolve_entries = lambda _locator, _reference: (verified,)
+    profile = EmailBrowserProfile(tmp_path / "runtime")
+    sent = []
+
+    class Response:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def read(self, _limit):
+            return b"You've unsubscribed."
+
+    class Provider:
+        def open(self, request, *, timeout):
+            assert request.full_url == PRIVATE_URL
+            assert request.get_method() == "POST"
+            assert request.data == b"List-Unsubscribe=One-Click"
+            assert not request.has_header("Cookie")
+            assert not request.has_header("Authorization")
+            sent.append(request)
+            return Response()
+
+    def unexpected_browser(*_args, **_kwargs):
+        pytest.fail("a verified one-click request does not need Ego Lite")
+
+    monkeypatch.setattr(email_ego_page, "open_ego_unsubscribe_session", unexpected_browser)
+    monkeypatch.setattr(email_unsubscribe, "build_opener", lambda *handlers: Provider())
+    operation.run_effect = lambda effect, entry, **kwargs: run_unsubscribe_in_dedicated_profile(
+        effect, entry, profile=profile, ego_window=True, **kwargs,
+    )
+
+    assert operation.execute(task.id)["status"] == "done"
+    assert operation.execute(task.id)["status"] == "done"
+    assert len(sent) == 1
+    receipt = email_store.get_email_unsubscribe_receipt(ACTION_IDENTITY)
+    assert receipt is not None and receipt["outcome"] == "done"
+    assert "You've unsubscribed." in receipt["result_text"]
+
+
 def _seed(path: Path) -> EmailStore:
     store = EmailStore(path)
     store.create_account(

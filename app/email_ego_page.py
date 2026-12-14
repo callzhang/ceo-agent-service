@@ -6,7 +6,6 @@ from contextlib import ExitStack
 from time import monotonic, sleep
 from types import SimpleNamespace
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from app.email_ego_session import EgoEmailSession
 from app.email_unsubscribe import (
@@ -14,6 +13,7 @@ from app.email_unsubscribe import (
     UnsubscribeBrowserError,
     UnsubscribeBrowserFailure,
     _ChromiumIsolatedWorld,
+    post_one_click_unsubscribe,
 )
 
 
@@ -282,11 +282,6 @@ class _Locator:
             })
 
 
-class _NoOneClickRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
 class EgoUnsubscribeBrowser(PlaywrightUnsubscribeBrowser):
     """Run the existing provider control model on a guarded Ego Lite page."""
 
@@ -308,26 +303,7 @@ class EgoUnsubscribeBrowser(PlaywrightUnsubscribeBrowser):
                 UnsubscribeBrowserFailure.NAVIGATION_TARGET_INVALID,
                 "one-click request changed the approved origin",
             )
-        request = Request(
-            private_url, data=b"List-Unsubscribe=One-Click",
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
-            method="POST",
-        )
-        try:
-            with build_opener(_NoOneClickRedirect()).open(request, timeout=self.timeout_ms / 1000) as response:
-                payload = response.read(1_048_577)
-                if len(payload) > 1_048_576 or not 200 <= response.status < 300:
-                    raise UnsubscribeBrowserError(
-                        UnsubscribeBrowserFailure.ONE_CLICK_RESPONSE_REJECTED,
-                        "one-click provider response rejected",
-                    )
-                visible = payload.decode("utf-8", errors="replace")
-                return visible if visible.strip() else f"List-Unsubscribe POST returned HTTP {response.status}"
-        except OSError:
-            raise UnsubscribeBrowserError(
-                UnsubscribeBrowserFailure.ONE_CLICK_RESPONSE_REJECTED,
-                "one-click provider result was not verified",
-            ) from None
+        return post_one_click_unsubscribe(private_url, timeout_ms=self.timeout_ms)
 
 
 def open_ego_unsubscribe_session(

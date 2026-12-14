@@ -59,7 +59,6 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-automatic-unsubscribe-source-20261213 | app/email_imap_readonly.py, email_source_reader.py, email_unsubscribe_auth.py, email_worker.py, email_unsubscribe_direct.py, email_unsubscribe.py, email_ego_page.py; focused email regression tests, dependency declaration and unsubscribe docs | Derek approved native one-click submission using the existing authorization and an exact original whose DKIM signature covers both headers. Remove the unused browser launch for this transport. | 2026-12-13 |
 
 
 

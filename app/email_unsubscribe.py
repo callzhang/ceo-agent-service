@@ -17,6 +17,7 @@ import json
 import re
 from typing import Callable, Literal, Mapping, Protocol, Sequence
 from urllib.parse import unquote, urlencode, urljoin, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from app.external_retry import MAX_AUTOMATIC_RETRIES
 from app.email_store import (
@@ -1525,6 +1526,56 @@ def confirmation_target_reference(
     return (
         "confirmation-target:"
         + sha256(confirmation_message_identity.encode()).hexdigest()
+    )
+
+
+class _NoOneClickRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def post_one_click_unsubscribe(private_url: str, *, timeout_ms: int) -> str:
+    request = Request(
+        private_url, data=b"List-Unsubscribe=One-Click",
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        method="POST",
+    )
+    try:
+        with build_opener(_NoOneClickRedirect()).open(request, timeout=timeout_ms / 1000) as response:
+            payload = response.read(1_048_577)
+            if len(payload) > 1_048_576 or not 200 <= response.status < 300:
+                raise UnsubscribeBrowserError(
+                    UnsubscribeBrowserFailure.ONE_CLICK_RESPONSE_REJECTED,
+                    "one-click provider response rejected",
+                )
+            visible = payload.decode("utf-8", errors="replace")
+            return visible if visible.strip() else f"List-Unsubscribe POST returned HTTP {response.status}"
+    except OSError:
+        raise UnsubscribeBrowserError(
+            UnsubscribeBrowserFailure.ONE_CLICK_RESPONSE_REJECTED,
+            "one-click provider result was not verified",
+        ) from None
+
+
+def one_click_unsubscribe_observation(
+    effect: EmailUnsubscribeEffect, visible: str,
+) -> UnsubscribeObservation:
+    state = PlaywrightUnsubscribeBrowser._state_from_text(visible)
+    if state not in {UnsubscribePageState.DONE, UnsubscribePageState.ALREADY_UNSUBSCRIBED}:
+        raise UnsubscribeBrowserError(
+            UnsubscribeBrowserFailure.ONE_CLICK_UNVERIFIED,
+            "one-click outcome is unverified",
+        )
+    return UnsubscribeObservation(
+        state=state,
+        state_reference="state-one-click-terminal",
+        receipt=UnsubscribeTerminalReceipt(
+            receipt_id=f"unsubscribe-receipt:{effect.effect_digest[:24]}:one-click",
+            evidence="one-click-provider",
+            entry_reference=effect.entry_reference,
+            effect_digest=effect.effect_digest,
+        ),
+        visible_text=visible,
     )
 
 
@@ -3450,27 +3501,7 @@ class PlaywrightUnsubscribeBrowser:
             submission_receipt: str | None = None
             if operation.kind is UnsubscribeOperationKind.POST_ONE_CLICK:
                 self._validate_navigation_target(private_url)
-                visible = self._post_one_click(private_url)
-                state = self._state_from_text(visible)
-                if state not in {
-                    UnsubscribePageState.DONE,
-                    UnsubscribePageState.ALREADY_UNSUBSCRIBED,
-                }:
-                    raise UnsubscribeBrowserError(
-                        UnsubscribeBrowserFailure.ONE_CLICK_UNVERIFIED,
-                        "one-click outcome is unverified",
-                    )
-                return UnsubscribeObservation(
-                    state=state,
-                    state_reference="state-one-click-terminal",
-                    receipt=UnsubscribeTerminalReceipt(
-                        receipt_id=f"unsubscribe-receipt:{effect.effect_digest[:24]}:one-click",
-                        evidence="one-click-provider",
-                        entry_reference=effect.entry_reference,
-                        effect_digest=effect.effect_digest,
-                    ),
-                    visible_text=visible,
-                )
+                return one_click_unsubscribe_observation(effect, self._post_one_click(private_url))
             if operation.kind is UnsubscribeOperationKind.OPEN_ENTRY:
                 try:
                     self.page.goto(

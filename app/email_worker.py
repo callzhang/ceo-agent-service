@@ -4372,7 +4372,7 @@ def _build_email_unsubscribe_context(settings: object) -> SimpleNamespace:
         extract_unsubscribe_entries,
     )
     from app.email_source_reader import EmailSourceReader
-    from app.email_imap_readonly import ephemeral_body_html
+    from app.email_imap_readonly import ephemeral_body_html, ephemeral_unsubscribe_authentication
     from app.store import AutoReplyStore
 
     from app.email_account_connector import ConnectorPriority
@@ -4397,8 +4397,17 @@ def _build_email_unsubscribe_context(settings: object) -> SimpleNamespace:
         locator: EmailProviderLocator,
         expected_reference: str,
         authentication: UnsubscribeAuthenticationEvidence | None = None,
+        *,
+        read_original_authentication: bool = False,
     ):
-        message = source_reader.read(locator.account_id, locator.stable_message_identity)
+        if read_original_authentication and authentication is None:
+            message = source_reader.read(
+                locator.account_id, locator.stable_message_identity,
+                unsubscribe_reference=expected_reference,
+            )
+            authentication = ephemeral_unsubscribe_authentication(message)
+        else:
+            message = source_reader.read(locator.account_id, locator.stable_message_identity)
         entries = extract_unsubscribe_entries(
             list_unsubscribe=str(message.get("listUnsubscribe") or ""),
             list_unsubscribe_post=str(message.get("listUnsubscribePost") or ""),
@@ -4604,7 +4613,7 @@ def build_direct_email_unsubscribe_operation(settings: object) -> object:
     return DirectEmailUnsubscribeOperation(
         task_store=context.task_store,
         email_store=email_store,
-        resolve_entries=context.resolve_entries,
+        resolve_entries=partial(context.resolve_entries, read_original_authentication=True),
         run_effect=run_effect,
     )
 

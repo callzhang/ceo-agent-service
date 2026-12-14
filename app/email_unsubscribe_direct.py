@@ -21,6 +21,7 @@ from dataclasses import asdict, replace
 from hashlib import sha256
 from datetime import datetime, timezone
 import json
+from types import SimpleNamespace
 
 from app.email_unsubscribe import (
     DEFAULT_UNSUBSCRIBE_BROWSER_TIMEOUT_MS,
@@ -29,6 +30,7 @@ from app.email_unsubscribe import (
     UnsubscribeAuthenticationControlsError,
     UnsubscribeDiscoveredControl,
     UnsubscribeEntry,
+    UnsubscribeEntrySource,
     UnsubscribeExecutionResult,
     UnsubscribeObservation,
     UnsubscribeOperation,
@@ -44,6 +46,8 @@ from app.email_unsubscribe import (
     browser_failure_observation_fields,
     is_unoperable_page,
     make_unsubscribe_result,
+    one_click_unsubscribe_observation,
+    post_one_click_unsubscribe,
     terminal_unsubscribe_result,
 )
 
@@ -81,8 +85,6 @@ def opening_operation(
     covers is answered with the header's POST, which needs no page at all.
     Everything else opens the entry in the locked profile.
     """
-
-    from app.email_unsubscribe import UnsubscribeEntrySource
 
     kind = (
         UnsubscribeOperationKind.POST_ONE_CLICK
@@ -381,6 +383,12 @@ def run_unsubscribe_in_dedicated_profile(
     def open_session() -> tuple[object, object, object, object]:
         if before_open is not None:
             before_open()
+        if opening_operation(entry, one_click_verified=one_click_verified).kind is UnsubscribeOperationKind.POST_ONE_CLICK:
+            def execute_operation(effect, private_url, _operation):
+                visible = post_one_click_unsubscribe(private_url, timeout_ms=timeout_ms)
+                return one_click_unsubscribe_observation(effect, visible)
+
+            return None, None, SimpleNamespace(execute_operation=execute_operation), lambda: None
         if ego_window:
             from app.email_ego_page import open_ego_unsubscribe_session
 
@@ -559,9 +567,6 @@ class DirectEmailUnsubscribeOperation:
             _validate_current_plan(identity, classification, plan)
             entry_reference = _authorized_entry_reference(payload, identity)
             authentication = _authentication_from_payload(payload)
-            one_click_verified = bool(
-                authentication is not None and authentication.one_click_verified
-            )
             try:
                 entries = browser_unsubscribe_entries(
                     tuple(
@@ -589,6 +594,7 @@ class DirectEmailUnsubscribeOperation:
             )
             if entry is None:
                 return _failed_call("unsubscribe_entry_changed")
+            one_click_verified = entry.source is UnsubscribeEntrySource.HEADER_ONE_CLICK_HTTPS
             effect = EmailUnsubscribeEffect(
                 action_identity=action_identity,
                 action_plan_id=str(identity["action_plan_id"]),

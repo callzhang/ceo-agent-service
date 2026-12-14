@@ -51,6 +51,7 @@ _HEADER_FETCH = (
     "IN-REPLY-TO LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED)])"
 )
 _MAX_TEXT_FETCH_BYTES = 64 * 1024
+_MAX_SIGNED_MESSAGE_BYTES = 10 * 1024 * 1024
 IMAP_SOURCE_LOOKUP_TIMEOUT_SECONDS = 8 * 60
 
 
@@ -625,6 +626,7 @@ class ImapReadonlyAdapter:
 
     def fetch_message(
         self, locator: EmailProviderLocator, *, stable_message_identity: str,
+        unsubscribe_reference: str = "",
     ) -> dict[str, object]:
         """Read the full selected body at exact coordinates; never search or write."""
         if locator.account_id != self.account_id:
@@ -651,8 +653,31 @@ class ImapReadonlyAdapter:
             or (locator.rfc_message_id is not None
                 and observed.rfc_message_id != locator.rfc_message_id)):
             raise LookupError("email source identity mismatch")
+        if unsubscribe_reference:
+            self._attach_original_unsubscribe_authentication(message, locator.uid, unsubscribe_reference)
         select_generation()
         return message
+
+    def _attach_original_unsubscribe_authentication(
+        self, message: dict[str, object], uid: int, reference: str,
+    ) -> None:
+        from app.email_unsubscribe_auth import matches_one_click_entry, verify_unsubscribe_authentication
+
+        if not matches_one_click_entry(
+            str(message["listUnsubscribe"]), str(message["listUnsubscribePost"]), reference,
+        ):
+            return
+        uid_bytes = str(uid).encode("ascii")
+        status, records = self.session.uid(
+            "FETCH", uid_bytes, f"(BODY.PEEK[]<0.{_MAX_SIGNED_MESSAGE_BYTES + 1}>)",
+        )
+        _require_ok(status, "IMAP original message fetch failed")
+        _require_exact_fetch_uid(records, uid_bytes)
+        raw = _fetch_payload(records)
+        if len(raw) <= _MAX_SIGNED_MESSAGE_BYTES:
+            evidence = verify_unsubscribe_authentication(raw, reference)
+            if evidence is not None:
+                attach_ephemeral_unsubscribe_authentication(message, evidence)
 
     def fetch_messages(self, requests):
         """Read finite exact originals with native UID sets, retaining no cache.

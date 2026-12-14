@@ -7,6 +7,7 @@ license = "MIT"
 dependencies = [
   "croniter>=6,<7",
   "cryptography>=42",
+  "dkimpy[ed25519]>=1.1.8,<2",
   "fastapi>=0.115",
   "httpx>=0.28,<1",
   "jieba>=0.42",
