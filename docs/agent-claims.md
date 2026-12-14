@@ -56,6 +56,8 @@ reverts committed work they did not author.
 
 ## Current claims
 
+| codex-unsubscribe-semantic-receipt | app/email_unsubscribe.py, app/email_unsubscribe_direct.py, app/email_unsubscribe_page_judge.py, app/email_worker.py, app/email_ego_page.py, focused unsubscribe tests, scoped paragraphs in docs/architecture.md and docs/runtime-mechanism.md | Approved semantic one-click response handling, preserving request and historical deduplication | 2026-12-14 |
+
 
 
 | Owner | Files | What | Since |
