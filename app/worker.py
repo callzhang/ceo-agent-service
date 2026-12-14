@@ -2918,16 +2918,6 @@ class DingTalkAutoReplyWorker:
             )
             for message in context_messages
         ]
-        if trigger.quoted_content:
-            messages.insert(
-                0,
-                AgentContextMessage(
-                    message_id=trigger.quoted_message_id or trigger.open_message_id,
-                    sender="quoted_message",
-                    text=trigger.quoted_content,
-                    create_time=trigger.create_time,
-                ),
-            )
         materials = self._agent_material_references(
             task=task,
             trigger=trigger,
@@ -2945,6 +2935,14 @@ class DingTalkAutoReplyWorker:
             trigger=trigger,
             raw_payload=dict(trigger.raw_payload),
         )
+        if trigger.quoted_content:
+            native_quote = trigger_raw_payload.get("quotedMessage")
+            quote = dict(native_quote) if isinstance(native_quote, dict) else {}
+            if not (quote.get("text") or quote.get("content")):
+                quote["text"] = trigger.quoted_content
+            if trigger.quoted_message_id and not (quote.get("messageId") or quote.get("openMessageId")):
+                quote["messageId"] = trigger.quoted_message_id
+            trigger_raw_payload["quotedMessage"] = quote
         from app.agent_cron.commands import (
             SERVICE_COMMAND_CONSUMER_CONTEXT_KEY,
             ServiceCommandConsumerContext,

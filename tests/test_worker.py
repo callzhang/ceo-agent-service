@@ -3406,7 +3406,13 @@ def test_produce_once_routes_dingtalk_quoted_reply_text(
         "text": content,
     }
     if include_quote:
-        row["quotedMessage"] = {"messageId": "original", "text": "你说的是哪个 SDK？"}
+        row["quotedMessage"] = {
+            "conversationId": direct.open_conversation_id,
+            "messageId": "original",
+            "sender": "Alex",
+            "createTime": "2026-05-13 17:58:00",
+            "text": "你说的是哪个 SDK？",
+        }
     [trigger] = DwsClient.parse_messages(
         {"contractVersion": "im.message-list.v1", "messages": [row]},
         conversation_title=direct.title,
@@ -3426,6 +3432,25 @@ def test_produce_once_routes_dingtalk_quoted_reply_text(
     assert saved.content == content
     assert saved.quoted_message_id == ("original" if include_quote else None)
     assert saved.quoted_content == ("你说的是哪个 SDK？" if include_quote else None)
+    earlier = message(
+        "能介绍一下 SDK 吗？", message_id="earlier", single_chat=True,
+    )
+    context = worker._build_agent_task_context(
+        conversation=direct, task=task, trigger=saved, context_messages=[earlier],
+    )
+    prompt = context.render()
+    original = _prompt_json_section(prompt, "Original trigger")
+    assert original["message_id"] == "incoming"
+    assert original["conversation_id"] == direct.open_conversation_id
+    assert original["text"] == content
+    assert original.get("quoted_message") == row.get("quotedMessage")
+    assert "quotedMessage" not in original["raw_payload"]
+    assert [entry["message_id"] for entry in _prompt_json_section(
+        prompt, "Recent conversation context",
+    )] == ["earlier"]
+    assert _prompt_json_section(prompt, "Task trigger authority")[
+        "reply_target_message_id"
+    ] == "incoming"
     assert worker.produce_once() == 0
 
 
@@ -10925,7 +10950,11 @@ def test_group_mention_sends_signed_reply(tmp_path: Path, monkeypatch):
     assert "你是 Alex 的钉钉自动回复分身" not in prompt
     assert _prompt_json_section(prompt, "Original trigger")["conversation_title"] == 'Friday'
     assert "@Alex Chen(明哥) @晓民 这个怎么处理？" in prompt
-    assert any(item["sender"] == 'quoted_message' for item in _prompt_json_section(prompt, "Recent conversation context"))
+    original = _prompt_json_section(prompt, "Original trigger")
+    assert original["quoted_message"] == {"messageId": "quoted-1", "text": "这个ACL表看一下"}
+    assert all(item["message_id"] != "quoted-1" for item in _prompt_json_section(
+        prompt, "Recent conversation context",
+    ))
     assert "这个ACL表看一下" in prompt
     assert "前面上下文" in prompt
 

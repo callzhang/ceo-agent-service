@@ -270,7 +270,7 @@ Attempt 详情以当前执行结果显示状态。当前没有失败且此前自
 
 ### 失败与人工决策通知
 
-钉钉常规消息轮询和补查按触发消息携带的原生会话 ID 与消息 ID 创建同一 Reply Task。钉钉标记为 `reply` 的引用回复有正文时，按普通文字消息进入处理，同时保留钉钉返回的被引用消息 ID 和正文。被引用内容不可见时仍可处理回复本身，空白引用回复沿用通知过滤。历史别名重复可用 `POST /api/console/history/tasks/{task_id}/reconcile-dingtalk-duplicate`，绑定明确的 `successor_task_id`。要求旧任务无自身执行证据、两条输入的原生触发一致、当前账号能精确读回原消息，以及后续同一候选通过独立 Audit 并有同一 provider 任务当前送达回执。落盘前重查两条任务和回执，在事务内保存对账证据并结清旧任务。原失败 Attempt 保留，入口只读钉钉，不调度发送。对账同时绑定旧任务执行代次和最新 Consumer/Audit Run。启动投影保留同一旧 Run 已核验的结案，仍按新 Run 或新执行代次记录其失败。
+钉钉常规消息轮询和补查按触发消息携带的原生会话 ID 与消息 ID 创建同一 Reply Task。钉钉标记为 `reply` 的引用回复有正文时，按普通文字消息进入处理，以回复为唯一触发和回复目标。钉钉返回的被引用消息 ID、发送者及正文随触发消息一起呈现，保留原始引用关系。近期上下文仅含实际读取的会话消息，被引用原文若出现在实际会话流水中仍保留。被引用内容不可见时仍可处理回复本身，空白引用回复沿用通知过滤。历史别名重复可用 `POST /api/console/history/tasks/{task_id}/reconcile-dingtalk-duplicate`，绑定明确的 `successor_task_id`。要求旧任务无自身执行证据、两条输入的原生触发一致、当前账号能精确读回原消息，以及后续同一候选通过独立 Audit 并有同一 provider 任务当前送达回执。落盘前重查两条任务和回执，在事务内保存对账证据并结清旧任务。原失败 Attempt 保留，入口只读钉钉，不调度发送。对账同时绑定旧任务执行代次和最新 Consumer/Audit Run。启动投影保留同一旧 Run 已核验的结案，仍按新 Run 或新执行代次记录其失败。
 
 `failed` 和 `needs_human` 都使用同一条通用本地通知链路，不按业务频道假定目标是钉钉。通知携带当前
 `attempt_id`，点击通过 `/open-attempt` 打开对应审计详情；若存在已打开的 CEO 页面，由 Service Worker
@@ -1851,7 +1851,7 @@ The general anchor registration conflict checks remain unchanged.
 来源快照中的反馈链接在检查副本中按 Markdown 链接和真实 JSON 容器读取；不要求其他参与者使用本人的外发签名、标签或段落格式。仍严格核对当前配置 host/path/query、生成 token、上下链接同一身份与唯一完整配对，额外未配对 URL 或凭据仍拒绝。只移除已核验 URL 的检查副本，不把来源链接当授权或外部动作回执。当前待发送正文仍要求原始严格格式；原 source_bindings、候选 digest、持久化结果与发送前来源回读比较不变，其他来源字段继续接受原有敏感值、深度和大小检查。确定性的来源结果验证失败记录 runtime_result_source_invalid、stage=result、source=service、retryable=false、session_continuable=false；不归为 CLI/provider 失败并反复恢复同一会话。
 
 钉钉派发前复核历史上下文时，以原会话中的历史消息 ID 序列为准；同一 ID 的卡片展示文字变化不会使候选重跑。
-钉钉候选的 task_context 来源快照与派发前比较使用同一表示：非触发、非明确引用且有消息 ID 的历史消息只保存 message_id；当前触发、明确引用、缺少消息 ID 的记录、附件和其他业务来源保留完整内容，其他渠道不变。Audit 继续读取原任务的完整历史上下文；只有快照实际保存的全文才改为 source_ref，ID-only 历史不生成不存在的正文引用。敏感值、非法链接、深度和大小校验保持原样；触发、引用材料和模型输出中的违规内容仍被拒绝。
+钉钉候选的 task_context 来源快照与派发前比较使用同一表示：有消息 ID 的普通历史消息只保存 message_id；当前触发及其原生引用、缺少消息 ID 的记录、附件和其他业务来源保留完整内容，其他渠道不变。Audit 继续读取原任务的完整历史上下文；只有快照实际保存的全文才改为 source_ref，ID-only 历史不生成不存在的正文引用。敏感值、非法链接、深度和大小校验保持原样；触发、引用材料和模型输出中的违规内容仍被拒绝。
 
 Attempt 详情的 system_execution 按 candidate、review、selection 绑定显示当前及历史阶段、声明顺序、未开始动作、失败/不确定状态和 provider 回执。只有 canonical action ledger 中核验成功的动作计为 verified；Audit approve 和用户选择都不能显示为已经执行。
 
