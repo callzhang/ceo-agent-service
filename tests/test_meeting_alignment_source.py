@@ -315,6 +315,12 @@ class FakeDws:
     def get_current_user_profile(self) -> DwsUserProfile:
         return DwsUserProfile(user_id=self.get_current_user_id())
 
+    def resolve_minutes_speaker_ids(self, union_ids):
+        return {}
+
+    def get_user_profiles(self, user_ids):
+        return []
+
 
 @pytest.mark.parametrize(
     ("open_id", "expected"),
