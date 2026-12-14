@@ -770,7 +770,8 @@ def test_prompt_contains_scheduled_consumer_prompt_and_targeted_skills():
     assert "完整日历 1:1" in prompt
     assert "缺少实质受众证据时明确记录缺口" in prompt
     assert "群不可发送时按参会人规则重新选择" in prompt
-    assert "不得按姓名模糊搜索目标" in prompt
+    assert "用原始通话标题和完整上下文识别对方" in prompt
+    assert "该办法只用于普通总结" in prompt
     assert "只保留 audit_summary 与 confidence" not in prompt
     assert "真实 @" in prompt
     assert "放在对应的任务、问题或信息所在句子中" in prompt
@@ -1044,14 +1045,26 @@ def test_ordinary_transcript_summary_resolves_an_agent_selected_name_through_dir
         queries.append(query)
         return [profile]
 
+    class CapturingCodex(FakeMeetingCodex):
+        def audit(self, *, prompt, run_id):
+            self.audit_input = json.loads(prompt.split("## Read-only source and candidate\n", 1)[1])
+            return MeetingAlignmentAuditResult(outcome="approve", summary="Supported", feedback=None)
+
     directory = SimpleNamespace(search_user_profiles=search, get_user_profile=lambda user_id: profile)
-    decision = MeetingAlignmentAgent(FakeMeetingCodex(send_payload_with_target(target))).decide(
-        meeting, assignee_directory=directory,
-    )
+    codex = CapturingCodex(send_payload_with_target(target))
+    agent = MeetingAlignmentAgent(codex)
+    decision = agent.decide(meeting, assignee_directory=directory)
+    agent.audit(meeting, decision, run_id=1)
     assert queries == ["Kaiqiang"]
     assert decision.target.direct_user_id == "member-1"
     assert decision.target.title == "朱凯强"
 
+    assert codex.audit_input["verified_summary_recipient"] == {
+        "directory_name": "朱凯强", "user_id": "member-1",
+    }
+    assert codex.audit_input["meeting_source"]["title"] == meeting.title
+    agent.audit(meeting, decision.model_copy(update={"final_message": "Changed"}), run_id=2)
+    assert "verified_summary_recipient" not in codex.audit_input
 
 @pytest.mark.parametrize("problem", ["unverified", "missing", "duplicate", "principal"])
 def test_invalid_business_recipient_is_target_failure_not_human_organizer_gap(problem):

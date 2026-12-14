@@ -176,7 +176,7 @@ class MeetingAlignmentAgent:
 
     def __init__(self, codex: MeetingAlignmentCodex):
         self.codex = codex
-        self._assignee_readback: tuple[str, str, list[dict[str, Any]]] | None = None
+        self._directory_readback: tuple[str, str, dict[str, Any]] | None = None
 
     def decide(
         self,
@@ -191,7 +191,7 @@ class MeetingAlignmentAgent:
         audit_feedback: MeetingAlignmentAuditFeedback | None = None,
         assignee_directory: MeetingAssigneeDirectory | None = None,
     ) -> MeetingAlignmentDecision:
-        self._assignee_readback = None
+        self._directory_readback = None
         profile = work_profile_instruction()
         profile_source = (
             "work_profile:sha256:" + hashlib.sha256(profile.encode("utf-8")).hexdigest()
@@ -266,7 +266,7 @@ class MeetingAlignmentAgent:
                             source, decision.follow_up_calendar_references,
                         ),
                     })
-                verified_assignees = _validate_source_aware_target(
+                summary_recipient, verified_assignees = _validate_source_aware_target(
                     source, decision, group_candidates=group_candidates or [],
                     assignee_directory=assignee_directory,
                 )
@@ -299,8 +299,14 @@ class MeetingAlignmentAgent:
                         for item in decision.ordinary_follow_up_messages
                     ],
                 })
-                self._assignee_readback = (
-                    source.meeting_id, meeting_alignment_decision_digest(decision), verified_assignees,
+            readback = {}
+            if summary_recipient is not None:
+                readback["verified_summary_recipient"] = summary_recipient
+            if verified_assignees:
+                readback["verified_ordinary_assignees"] = verified_assignees
+            if readback:
+                self._directory_readback = (
+                    source.meeting_id, meeting_alignment_decision_digest(decision), readback,
                 )
             return decision
         raise RuntimeError("meeting alignment target repair did not return a decision")
@@ -326,10 +332,10 @@ class MeetingAlignmentAgent:
             ],
             "candidate": decision.model_dump(mode="json"),
         }
-        if self._assignee_readback is not None:
-            meeting_id, digest, assignees = self._assignee_readback
+        if self._directory_readback is not None:
+            meeting_id, digest, readback = self._directory_readback
             if meeting_id == source.meeting_id and digest == meeting_alignment_decision_digest(decision):
-                evidence["verified_ordinary_assignees"] = assignees
+                evidence.update(readback)
         prompt = (
             "独立审核以下 Meeting 对外消息候选。规划 Agent 的 audit_summary 只是候选文本，"
             "不是审核结论。请只根据本次会议来源、当前群候选证据与候选内容，核对事实准确性、"
@@ -344,7 +350,7 @@ class MeetingAlignmentAgent:
             "无合适业务群且总结私发给参会人时，只审核给未参会负责人的普通待办，不扩大总结受众。"
             "两种情形都须从会议原文和来源证据判断分工与提醒必要性。"
             "一对一通话的逐字稿只有匿名说话人时，从原始标题和完整上下文判断普通总结的对象，"
-            "按语义核对候选的通讯录姓名和业务关联。没有逐字姓名或说话人 ID 本身不构成退回理由。"
+            "verified_summary_recipient 是服务已经读取的通讯录姓名和投递账号。结合原会议标题和语义判断是否为通话对象。没有逐字姓名或说话人 ID 本身不构成退回理由。"
             "逐项审核 follow_up_calendar_references 和 follow_up_todos。根据会议原文、"
             "已有钉钉日程的主题、时间及相关人员识别同一跟进会；已有邀请时应关联，删除重复约会待办。"
             "逐条从完整逐字稿核对负责人、行动和实际期限，分工和期限可见于不同段落。"
@@ -371,7 +377,7 @@ class MeetingAlignmentAgent:
             + "会议总结中的人员敏感内容必须始终从业务群正文和标题中拆出；即使目标群是 HR 群或参会人匹配度高，也不得把敏感详情放入群消息。普通业务群选群根据群讨论和参会人成员匹配，不逐一核实成员对普通业务内容的披露授权。\n"
             + "Meeting summaries always separate personnel-sensitive content from the business group message. "
             + "Never include sensitive details or indirect hints in the group body or title, even when the group is HR-only or attendee matching is high. "
-            + "Prefer the business group selected from relevant group discussion and attendee-member matching for the sanitized ordinary summary. If complete discovery finds no suitable group, send it by direct message to one source-identified meeting attendee; when there is only one attendee other than the principal, use that attendee, otherwise prefer the attendee most relevant to the discussion. The ordinary direct target may be any source-identified attendee other than the principal. Bind the target to that attendee's stable source user_id and never choose the principal. do not require an explicit owner assignment for the recipient. Do not review each group member's individual disclosure authorization for ordinary business content. "
+            + "Prefer the business group selected from relevant group discussion and attendee-member matching for the sanitized ordinary summary. If complete discovery finds no suitable group, send it by direct message to one source-identified meeting attendee; when there is only one attendee other than the principal, use that attendee, otherwise prefer the attendee most relevant to the discussion. The ordinary direct target may be any source-identified attendee other than the principal. Use the stable delivery account for the selected attendee and do not require an explicit owner assignment for the ordinary summary recipient. Never choose the principal. Do not review each group member's individual disclosure authorization for ordinary business content. "
             + MEETING_BUSINESS_GROUP_SCOPE
             + MEETING_ORDINARY_FOLLOW_UP_SCOPE
             + "The group's recent topics need not repeat this meeting's topic (a project group that discussed annotation statistics fits a meeting about acceptance sampling for the same project). "
@@ -689,7 +695,7 @@ def build_meeting_alignment_prompt(
 - 会议标题只是线索。优先核对会议材料中明确提及或分享的讨论群，再从会议结论、行动项和负责人提炼业务主题与预期受众。审阅下方预置候选，同时使用原文中的中文业务词与英文术语分别搜索 DWS，搜索会议标题和核心议题对应的群消息；必要时按工作线、项目、交付对象或行动负责人交叉搜索。没有预置候选或首次搜索零命中，不等于业务群发现失败。
 - 读取候选群讨论时，按会议和工作线选择明确的 RFC3339 时间范围，使用 `dws chat +chat-messages --group <会话ID> --start <开始> --end <结束> --order asc --page-all --no-reactions --format json`。需要更早的证据时分段读取。当前时间段只有在 `complete=true` 且 `hasMore=false` 时才算读完。
 - 对每个可能的群，核对群内讨论是否涉及同一工作线、行动承接情况，以及参会人与完整群成员的准确匹配。普通业务内容不要求逐一证明群成员的披露授权；普通业务群选群不逐一核实成员披露授权，无需为每个成员单独判断是否适合接收普通业务总结。为每个有效候选写清候选群的来源、业务承接关系、成员匹配和受众证据；排除仅名称相似、成员重合但业务不符的群。多个合理群按本次议题和行动的实际归属排序，不按群规模或搜索顺序决定。不得为完成发送而选择宽泛群。讨论摘录没有时间戳、群是否可发送（服务在投递时核验）都不是选群条件。
-- 在 audit_summary 写清实际内容、近期群讨论、业务承接依据和参会人成员匹配；缺少实质受众证据时明确记录缺口，不猜测接收人。普通业务单聊和敏感私聊都只能显式选择来源中稳定 user_id 唯一匹配的参会人；普通业务单聊不得选择 current_user_id 或其已核验别名，敏感私聊按下述独立规则选择。不得按姓名模糊搜索目标，也不得从发言人推断组织者；群不可发送时按参会人规则重新选择，不私发给组织者兜底。
+- 在 audit_summary 写清实际内容、近期群讨论、业务承接依据和参会人成员匹配；缺少实质受众证据时明确记录缺口，不猜测接收人。普通业务单聊采用上述参会人规则。敏感私聊使用下文的独立规则。从发言人身份推断组织者不可作为投递依据，群不可发送时按参会人规则重新选择。
 - prior_sent_count 只表示同名会议的历史投递次数，不证明本次业务承接或人员匹配，不得仅凭历史投递选群。
 - topic_discussion_evidence 是群内近期消息与本次会议摘要的词项交集线索，必须阅读其具体内容和业务负责人，再判断是否承接本次议题。人员匹配只看 member_precision=匹配参会人数/完整群成员数（3/N），不得使用参会人召回率（3/3）；参考参会名单不完整时保留缺口。准确率不证明业务归属；群成员多不代表更合适。优先选择讨论过同一工作线、负责本次行动且参会人匹配度较高的群。
 - personal 只适用于整场会议均为个人事项，必须返回 audience_scope=personal；只有完整日历 1:1（attendee_evidence=calendar、attendee_roster_complete=true、恰好两名参会人）时，才可以使用 target.kind=direct，目标只能是另一位参会人。
@@ -697,7 +703,7 @@ def build_meeting_alignment_prompt(
 - {MEETING_ORDINARY_FOLLOW_UP_SCOPE}
 - 给已有的钉钉评审邀请填 follow_up_calendar_references，核对议题、时间和参会人，从 follow_up_calendar 选 event_id。标题和时间由服务填入。已约的会议由原邀请承接，把应准备的材料写进群纪要的相应行动，勿另建参会或组织待办。
 - 明确约了后续评审但尚无邀请时，若 follow_up_calendar 已成功读取且覆盖该日期，给唯一核实的项目组织者建一条 organize_meeting 待办，请其安排钉钉会议并邀请相关人。follow_up_calendar=null 或日期未覆盖时，纪要记录待核实的安排。当前用户参加评审与组织评审是不同职责。
-- 有明确交付的工作、确需本人处理的决定分别填 follow_up_todos；只填来源名册中唯一核实的负责人 user_id，姓名由服务带入。{MEETING_TODO_DEADLINE_RULE}标题可直接执行，包含业务对象和交付或决定，勿合并独立事项。跟进只含普通业务信息，人员敏感内容仍走敏感私聊。已有邀请、例行知会及已完成事项无需待办。principal_notification 三项为历史字段，均留空。
+- 有明确交付的工作、确需本人处理的决定分别填 follow_up_todos；只填来源名册中唯一核实的负责人 user_id，姓名由服务带入。一对一通话仅凭语义确定对方时，把原文中有依据的分工写进普通纪要。{MEETING_TODO_DEADLINE_RULE}标题可直接执行，包含业务对象和交付或决定，勿合并独立事项。跟进只含普通业务信息，人员敏感内容仍走敏感私聊。已有邀请、例行知会及已完成事项无需待办。principal_notification 三项为历史字段，均留空。
 - ordinary_follow_up_messages 只填写有必要单独发送、且会议明确分配的普通行动。参会负责人以来源名册为准。未参会负责人使用通讯录中的稳定 user_id。用 assignment_paragraphs 选择载明分工的逐字稿 paragraph 编号，并在 audit_summary 写清身份核对和为什么总结未覆盖该负责人。普通提醒不得带敏感细节或暗示，无符合项填 []。
 - sensitive_private_messages[].target 必须是 direct，稳定 user_id 必须唯一匹配来源参会人，recipient_evidence 写明具体敏感内容与收件人的参与、决定或后续工作关系。
 {MEETING_SENSITIVE_PRIVATE_SCOPE}
@@ -1031,13 +1037,14 @@ def _validate_source_aware_target(
     *,
     group_candidates: list[dict[str, Any]] | None = None,
     assignee_directory: MeetingAssigneeDirectory | None = None,
-) -> list[dict[str, Any]]:
+) -> tuple[dict[str, str] | None, list[dict[str, Any]]]:
     if decision.action != "send":
-        return []
+        return None, []
     target = decision.target
     if target is None and not decision.sensitive_private_messages:
         raise MeetingAlignmentTargetError("send requires an explicit delivery target")
     if decision.audience_scope == "business":
+        summary_recipient = None
         if target is not None and target.kind == "direct":
             if not decision.audit_summary.strip():
                 raise MeetingAlignmentTargetError(
@@ -1048,6 +1055,8 @@ def _validate_source_aware_target(
                     source, target, participant_only=True, directory=assignee_directory,
                 )
                 decision.target = target.model_copy(update={"title": recipient.name})
+                if assignee_directory is not None and meeting_has_unresolved_transcript_counterpart(source):
+                    summary_recipient = {"directory_name": recipient.name, "user_id": recipient.user_id}
             except ValueError as exc:
                 raise MeetingAlignmentTargetError(str(exc)) from exc
         elif target is not None and target.kind != "group":
@@ -1088,7 +1097,7 @@ def _validate_source_aware_target(
                 raise MeetingAlignmentTargetError(
                     "sensitive private target requires recipient evidence"
                 )
-        return ordinary_assignees
+        return summary_recipient, ordinary_assignees
     if (
         source.attendee_evidence != "calendar"
         or not source.attendee_roster_complete
@@ -1131,7 +1140,7 @@ def _validate_source_aware_target(
                 f"participant: expected {counterpart.name!r}, "
                 f"got {target.title!r}"
             )
-    return []
+    return None, []
 
 
 def _canonical_person_name(value: str) -> str:
