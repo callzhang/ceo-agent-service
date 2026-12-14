@@ -59,8 +59,6 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-meeting-semantic-direct-20261213 | app/meeting_alignment_agent.py; app/meeting_alignment_models.py; app/meeting_alignment_delivery.py; focused meeting tests and matching docs | Derek approved semantic ordinary voice follow-up resolution through the directory and existing independent audit. Sensitive recipient rules and delivery deduplication are unchanged. | 2026-12-13 |
-| codex-okr-empty-late-diagnostic-20261213 | scripts/dingteam_okr_login.mjs; browser login regression and runtime docs | Preserve the actual OKR provider diagnostic when a mounted page stays blank after the bounded sign-in wait. | 2026-12-13 |
 
 
 
