@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -4277,6 +4278,26 @@ class DwsClient:
         if len(profiles) != 1:
             raise DwsError(f"expected one current user profile, got {len(profiles)}")
         return profiles[0]
+
+    def resolve_minutes_speaker_ids(self, union_ids: Sequence[str]) -> dict[str, str]:
+        """Read enterprise user IDs for native Minutes speakers using DingTalk's identity API."""
+        if not union_ids:
+            return {}
+        try:
+            token = self._read_dingtalk_app_access_token()
+        except DwsError as exc:
+            if exc.code == "dingtalk_app_credentials_unavailable":
+                return {}
+            raise
+        url = "https://oapi.dingtalk.com/topapi/user/getbyunionid?" + urlencode({"access_token": token})
+        mapped = {}
+        for union_id in dict.fromkeys(union_ids):
+            payload = self._http_json("POST", url, {"unionid": union_id})
+            result = payload.get("result")
+            user_id = result.get("userid") if isinstance(result, dict) else None
+            if payload.get("errcode") == 0 and isinstance(user_id, str) and user_id.strip():
+                mapped[union_id] = user_id.strip()
+        return mapped
 
     def get_user_profiles(self, user_ids: list[str]) -> list[DwsUserProfile]:
         if not user_ids:

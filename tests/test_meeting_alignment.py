@@ -633,6 +633,12 @@ class FakeDws:
         self.info_calls: list[str] = []
         self.profiles: dict[str, list[DwsUserProfile]] = {}
 
+    def resolve_minutes_speaker_ids(self, union_ids):
+        return {}
+
+    def get_user_profiles(self, user_ids):
+        return [self.get_user_profile(user_id) for user_id in user_ids]
+
     def list_minutes_page(
         self, *, limit: int, cursor: str, start: str, end: str
     ) -> dict:
@@ -3997,6 +4003,42 @@ def test_startup_recovery_only_requeues_processing_and_unlocks_ready(tmp_path):
     assert json.loads(ready_after.error)["kind"] == (
         "meeting_alignment_service_startup_requeue"
     )
+
+
+def test_original_minutes_speaker_with_official_identity_is_a_participant_outside_calendar(tmp_path):
+    class RecordedSpeakerDws(ConsumerDws):
+        def get_all_minutes_transcription(self, meeting_id):
+            return {"paragraphs": [
+                {"nickName": "A", "paragraph": "建议全量"},
+                {"nickName": "C from Minutes", "unionId": "minutes-c", "paragraph": "I will follow up."},
+                {"nickName": "C from Minutes", "unionId": "minutes-c", "paragraph": "I will report back."},
+                {"nickName": "Unverified guest", "unionId": "minutes-guest", "paragraph": "I agree."},
+            ]}
+
+        def resolve_minutes_speaker_ids(self, union_ids):
+            assert set(union_ids) == {"minutes-c", "minutes-guest"}
+            return {"minutes-c": "u-c"}
+
+        def get_user_profiles(self, user_ids):
+            assert user_ids == ["u-c"]
+            return [DwsUserProfile(name="C in Directory", user_id="u-c", open_dingtalk_id="open-c")]
+
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    dws = RecordedSpeakerDws()
+    job_id = seed_consumer_job(store, dws)
+    job = store.get_meeting_alignment_job(job_id)
+    evidence = meeting_alignment.CalendarMeetingEvidence.model_validate(
+        json.loads(job.source_json)["calendar_evidence"],
+    )
+    assert "u-c" not in {participant.user_id for participant in evidence.participants}
+
+    source = meeting_alignment.read_meeting_source(dws, job.meeting_id, calendar_evidence=evidence)
+
+    assert [(p.name, p.user_id, p.open_dingtalk_id) for p in source.participants if p.user_id == "u-c"] == [
+        ("C from Minutes", "u-c", "open-c"),
+    ]
+    assert all(p.name != "Unverified guest" for p in source.participants)
+    assert len(source.transcript) == 4
 
 
 def test_startup_recovery_continues_locked_delivery_without_second_send(tmp_path):

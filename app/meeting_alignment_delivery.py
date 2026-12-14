@@ -330,6 +330,9 @@ def deliver_meeting_alignment(
         source,
         dws,
         recent_messages,
+        [MeetingParticipant(name=todo.executor_name, user_id=todo.executor_user_id,
+                            open_dingtalk_id=todo.executor_open_dingtalk_id)
+         for todo in decision.follow_up_todos if todo.executor_open_dingtalk_id],
     )
     final_message = _normalize_leading_mention_roster(
         decision.final_message,
@@ -626,6 +629,7 @@ def _resolve_mentions(
     source: MeetingSource,
     dws: MeetingDeliveryDws,
     recent_messages: list[DingTalkMessage],
+    assigned_participants: list[MeetingParticipant],
 ) -> tuple[list[ResolvedMention], list[str]]:
     resolved: list[ResolvedMention] = []
     unresolved: list[str] = []
@@ -633,7 +637,7 @@ def _resolve_mentions(
     for mention_name in mention_names:
         participants = [
             participant
-            for participant in source.participants
+            for participant in (*source.participants, *assigned_participants)
             if _canonical(participant.name) == _canonical(mention_name)
         ]
         if len(participants) > 1:

@@ -4054,6 +4054,30 @@ def test_get_user_profiles_enriches_missing_titles_from_contact_search():
     ]
 
 
+def test_native_minutes_union_id_uses_official_enterprise_lookup(monkeypatch):
+    client = DwsClient()
+    responses = {
+        "minutes-a": {"errcode": 0, "result": {"userid": "enterprise-a"}},
+        "minutes-guest": {"errcode": 60121, "errmsg": "User not found"},
+    }
+    calls = []
+
+    def read(method, url, payload):
+        assert method == "POST"
+        assert url.startswith("https://oapi.dingtalk.com/topapi/user/getbyunionid?")
+        union_id = payload["unionid"]
+        calls.append(union_id)
+        return responses[union_id]
+
+    monkeypatch.setattr(client, "_read_dingtalk_app_access_token", lambda: "test-app-token")
+    monkeypatch.setattr(client, "_http_json", read)
+
+    assert client.resolve_minutes_speaker_ids(["minutes-a", "minutes-a", "minutes-guest"]) == {
+        "minutes-a": "enterprise-a",
+    }
+    assert calls == ["minutes-a", "minutes-guest"]
+
+
 def test_resolve_message_sender_uses_sender_user_id_without_search():
     client = RecordingDwsClient(payload={})
     msg = make_message("hi")

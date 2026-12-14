@@ -171,6 +171,10 @@ class MeetingSourceDws(Protocol):
 
     def get_current_user_profile(self) -> DwsUserProfile: ...
 
+    def resolve_minutes_speaker_ids(self, union_ids: Sequence[str]) -> dict[str, str]: ...
+
+    def get_user_profiles(self, user_ids: list[str]) -> list[DwsUserProfile]: ...
+
 
 def read_meeting_source(
     dws: MeetingSourceDws,
@@ -220,12 +224,46 @@ def read_meeting_source(
         attendee_evidence=calendar_evidence.source,
         attendee_roster_complete=(calendar_evidence.source == "calendar"),
     )
-    return _append_later_recordings(
+    assembled = _append_later_recordings(
         source,
         dws,
         extra_segment_ids=extra_segment_ids,
         resummary=resummary,
     )
+    if transcription_override is not None:
+        return assembled
+    return _include_verified_minutes_speakers(assembled, dws)
+
+
+def _include_verified_minutes_speakers(source: MeetingSource, dws: MeetingSourceDws) -> MeetingSource:
+    known_user_ids = {person.user_id for person in source.participants if person.user_id}
+    known_names = {person.name.strip().casefold() for person in source.participants if person.user_id}
+    speaker_names = {}
+    union_names = {}
+    for line in source.transcript:
+        name = line.speaker_name.strip()
+        if not name:
+            continue
+        if line.speaker_user_id and line.speaker_user_id not in known_user_ids:
+            speaker_names.setdefault(line.speaker_user_id, name)
+        elif not line.speaker_user_id and line.speaker_union_id and name.casefold() not in known_names:
+            union_names.setdefault(line.speaker_union_id, name)
+    if union_names:
+        for union_id, user_id in dws.resolve_minutes_speaker_ids(list(union_names)).items():
+            if user_id not in known_user_ids:
+                speaker_names.setdefault(user_id, union_names[union_id])
+    if not speaker_names:
+        return source
+    profiles = dws.get_user_profiles(list(speaker_names))
+    participants = list(source.participants)
+    for profile in profiles:
+        if profile.user_id in speaker_names and profile.user_id not in known_user_ids:
+            participants.append(MeetingParticipant(
+                name=speaker_names[profile.user_id], user_id=profile.user_id,
+                open_dingtalk_id=(profile.open_dingtalk_id or "").strip(),
+            ))
+            known_user_ids.add(profile.user_id)
+    return source.model_copy(update={"participants": participants})
 
 
 def _append_later_recordings(

@@ -59,7 +59,6 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-meeting-native-speaker-20261214 | app/meeting_alignment_source.py; app/meeting_alignment_delivery.py; app/meeting_alignment_agent.py; app/dws_client.py (Minutes speaker OpenAPI binding only); focused meeting and DWS tests; meeting sections in docs/architecture.md and docs/runtime-mechanism.md; this row | Apply approved original-meeting participant identities and mentions for source-assigned owners | 2026-12-14 |
 
 
 

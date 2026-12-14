@@ -1296,6 +1296,26 @@ def test_non_participant_mention_is_allowed_when_transcript_assigns_task():
     assert dws.sent[0]["at_open_dingtalk_ids"] == ["open-cao"]
 
 
+def test_non_attendee_with_verified_todo_is_mentioned_without_assignment_keywords():
+    from app.meeting_alignment_models import MeetingFollowUpTodo
+
+    dws = FakeDws()
+    payload = meeting_source().model_dump()
+    payload["transcript"] = [{"speaker_name": "A", "text": "I’ll have Casey give you a thorough demo."}]
+    decision = send_decision(mention_names=["Casey"]).model_copy(update={
+        "follow_up_todos": [MeetingFollowUpTodo(
+            kind="delivery", title="Demonstrate the product", executor_user_id="u-casey",
+            executor_name="Casey", executor_open_dingtalk_id="open-casey", assignment_paragraphs=[1],
+            source_excerpt="I’ll have Casey give you a thorough demo.",
+        )],
+    })
+
+    result = deliver_meeting_alignment(decision, MeetingSource.model_validate(payload), dws)
+
+    assert [m.open_dingtalk_id for m in result.resolved_mentions] == ["open-casey"]
+    assert dws.sent[0]["at_open_dingtalk_ids"] == ["open-casey"]
+
+
 def test_duplicate_canonical_participant_names_are_inherently_ambiguous():
     dws = FakeDws()
     dws.group_member_open_ids.add("open-a-duplicate")
