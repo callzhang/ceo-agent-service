@@ -56,7 +56,7 @@ reverts committed work they did not author.
 
 ## Current claims
 
-| codex-semantic-meeting-and-rsvp-readback | app/meeting_alignment_{agent,delivery,models}.py, meeting decision schema, meeting agent/delivery tests, app/web_api/history_tasks.py, app/reply_task_recovery.py, reply task recovery tests, docs/architecture.md and docs/runtime-mechanism.md scoped paragraphs | Approved meeting mention cleanup and separately scoped read-only organizer RSVP recovery display | 2026-12-14 |
+| codex-semantic-meeting-and-rsvp-readback | app/meeting_alignment.py, app/meeting_alignment_{agent,delivery,models}.py, meeting decision schema, meeting agent/delivery tests, app/web_api/history_tasks.py, app/reply_task_recovery.py, reply task recovery tests, docs/architecture.md and docs/runtime-mechanism.md scoped paragraphs | Approved meeting mention cleanup and separately scoped read-only organizer RSVP recovery display | 2026-12-14 |
 
 
 | Owner | Files | What | Since |
