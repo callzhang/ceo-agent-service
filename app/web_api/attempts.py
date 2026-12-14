@@ -17,7 +17,6 @@ from app.history_actions import (
 )
 from app.web_api.common import json_safe, normalize_display_value
 from app.agent_contracts import parse_persisted_consumer_result
-from app.dingtalk_models import DingTalkConversation
 from app.oa_notification_routing import oa_node_key
 
 
@@ -74,11 +73,10 @@ def build_attempt_trigger(
         return 200, {"title": "Trigger · 审批待办扫描", "text": text}
     if dws_factory is None:
         return 200, unavailable
-    conversation = DingTalkConversation(
-        open_conversation_id=conversation_id, title=source_input["conversation_title"],
-        single_chat=bool(source_input["single_chat"]), unread_point=0,
+    message = dws_factory().read_exact_message_by_id(
+        attempt.trigger_message_id, conversation_title=source_input["conversation_title"],
+        single_chat=bool(source_input["single_chat"]),
     )
-    message = dws_factory().read_message_by_id(conversation, attempt.trigger_message_id)
     if (message is None or message.open_conversation_id != conversation_id
             or message.open_message_id != attempt.trigger_message_id):
         return 200, unavailable

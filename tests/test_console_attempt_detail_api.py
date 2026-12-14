@@ -112,7 +112,7 @@ def test_compacted_oa_scan_trigger_shows_recorded_source_without_chat_read(tmp_p
     )
     store.complete_reply_task(task.id, expected_execution_generation=task.execution_generation)
     assert store.get_reply_attempt(attempt_id).trigger_text == ""
-    monkeypatch.setattr(DwsClient, "read_message_by_id", lambda *_: pytest.fail("unexpected chat read"))
+    monkeypatch.setattr(DwsClient, "read_exact_message_by_id", lambda *_, **__: pytest.fail("unexpected chat read"))
 
     client = TestClient(create_audit_app(store.path))
     detail = client.get(f"/api/console/history/{attempt_id}").json()["item"]
@@ -130,17 +130,35 @@ def test_compacted_oa_scan_trigger_shows_recorded_source_without_chat_read(tmp_p
 def test_compacted_attempt_trigger_loads_exact_native_message_without_rerunning(
     tmp_path, monkeypatch,
 ):
-    from app.dws_client import DwsClient
+    from app.dws_client import DwsClient, DwsError
 
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     attempt_id, task = _compacted_trigger_attempt(store)
     calls = []
 
-    def read_message(_self, conversation, message_id):
-        calls.append((conversation.open_conversation_id, message_id))
-        return DingTalkMessage.model_validate_json(task.trigger_message_json)
+    def read_message(_self, command):
+        calls.append(command[1:])
+        return {
+            "contractVersion": "im.message-list.v1",
+            "complete": True,
+            "messagesComplete": True,
+            "hasMore": False,
+            "failures": [],
+            "messages": [{
+                "conversationId": task.conversation_id,
+                "messageId": task.trigger_message_id,
+                "sender": "Avery",
+                "senderId": "native-sender",
+                "createTime": task.trigger_create_time,
+                "text": task.trigger_text,
+            }],
+        }
 
-    monkeypatch.setattr(DwsClient, "read_message_by_id", read_message)
+    def unresolved_reply_sender(_self, _message):
+        raise DwsError("sender directory lookup failed", code="native_reply_sender_unresolved")
+
+    monkeypatch.setattr(DwsClient, "run_json", read_message)
+    monkeypatch.setattr(DwsClient, "resolve_native_reply_sender", unresolved_reply_sender)
     client = TestClient(create_audit_app(store.path))
     detail = client.get(f"/api/console/history/{attempt_id}").json()["item"]
     assert detail["trigger"]["source_url"] == f"/api/console/history/{attempt_id}/trigger"
@@ -149,7 +167,10 @@ def test_compacted_attempt_trigger_loads_exact_native_message_without_rerunning(
     assert response.status_code == 200
     assert response.json()["item"]["text"] == f"Avery: {task.trigger_text}"
     assert "钉钉" in response.json()["item"]["title"]
-    assert calls == [(task.conversation_id, task.trigger_message_id)]
+    assert calls == [[
+        "chat", "+messages-mget", "--msg-ids", task.trigger_message_id,
+        "--no-reactions", "--no-threads", "--format", "json",
+    ]]
     assert store.get_reply_task(task.id).status == "done"
     assert store.get_reply_task(task.id).input_compacted
     assert store.get_reply_attempt(attempt_id).trigger_text == ""
@@ -162,7 +183,7 @@ def test_compacted_attempt_trigger_reports_source_read_result(tmp_path, monkeypa
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     attempt_id, task = _compacted_trigger_attempt(store)
 
-    def read_message(*_args):
+    def read_message(*_args, **_kwargs):
         if outcome == "provider_error":
             raise DwsError("provider unavailable")
         if outcome == "missing":
@@ -174,7 +195,7 @@ def test_compacted_attempt_trigger_reports_source_read_result(tmp_path, monkeypa
             "content": "" if outcome == "empty" else "Other source",
         })
 
-    monkeypatch.setattr(DwsClient, "read_message_by_id", read_message)
+    monkeypatch.setattr(DwsClient, "read_exact_message_by_id", read_message)
     response = TestClient(create_audit_app(store.path)).get(f"/api/console/history/{attempt_id}/trigger")
     if outcome == "provider_error":
         assert response.status_code == 503
@@ -210,15 +231,15 @@ def test_compacted_trigger_uses_bound_input_native_conversation_not_queue_alias(
     store.complete_reply_task(task.id, expected_execution_generation=task.execution_generation)
     calls = []
 
-    def read_message(_self, conversation, message_id):
-        calls.append((conversation.open_conversation_id, message_id))
+    def read_message(_self, message_id, *, conversation_title, single_chat):
+        calls.append((message_id, conversation_title, single_chat))
         return message
 
-    monkeypatch.setattr(DwsClient, "read_message_by_id", read_message)
+    monkeypatch.setattr(DwsClient, "read_exact_message_by_id", read_message)
     response = TestClient(create_audit_app(store.path)).get(f"/api/console/history/{attempt_id}/trigger")
     assert response.status_code == 200
     assert response.json()["item"]["text"] == "Sender: Original request"
-    assert calls == [("native-conversation", "native-message")]
+    assert calls == [("native-message", "Direct chat", True)]
 
 
 def test_stored_attempt_trigger_never_calls_provider(tmp_path, monkeypatch):
@@ -231,7 +252,7 @@ def test_stored_attempt_trigger_never_calls_provider(tmp_path, monkeypatch):
         trigger_message_id=task.trigger_message_id, trigger_sender=task.trigger_sender,
         trigger_text=task.trigger_text, action="reply", sensitivity_kind="general",
     )
-    monkeypatch.setattr(DwsClient, "read_message_by_id", lambda *_: pytest.fail("unexpected provider read"))
+    monkeypatch.setattr(DwsClient, "read_exact_message_by_id", lambda *_, **__: pytest.fail("unexpected provider read"))
     client = TestClient(create_audit_app(store.path))
     response = client.get(f"/api/console/history/{attempt_id}/trigger")
     assert response.status_code == 200
