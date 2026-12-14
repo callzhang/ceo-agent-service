@@ -318,7 +318,6 @@ class MeetingAlignmentAgent:
         decision: MeetingAlignmentDecision,
         *,
         run_id: int,
-        similar_sessions: list[CodexSessionSearchResult] | None = None,
         group_candidates: list[dict[str, Any]] | None = None,
         consumer_prompt: str = "",
         skill_protocol: str = "",
@@ -326,11 +325,6 @@ class MeetingAlignmentAgent:
         evidence = {
             "meeting_source": _numbered_meeting_source(source),
             "group_candidates": group_candidates or [],
-            "similar_sessions": [
-                item.model_dump(mode="json")
-                if hasattr(item, "model_dump") else item
-                for item in (similar_sessions or [])
-            ],
             "candidate": decision.model_dump(mode="json"),
         }
         if self._directory_readback is not None:

@@ -2231,6 +2231,7 @@ def test_audit_gets_verified_non_attendee_evidence_only_for_exact_candidate(summ
     if summary_kind == "group":
         expected.update(group_conversation_id=decision.target.conversation_id, group_roster_complete=True, group_member=False)
     assert codex.audit_input["verified_ordinary_assignees"] == [expected]
+    assert "similar_sessions" not in codex.audit_input
     assert codex.audit_input["meeting_source"]["transcript"][0]["paragraph"] == 1
     followup = codex.audit_input["candidate"]["ordinary_follow_up_messages"][0]
     assert followup["assignment_evidence"] == paragraph

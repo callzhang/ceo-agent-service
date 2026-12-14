@@ -858,9 +858,6 @@ def _audit_frozen_meeting_candidate(
         source = resolve_meeting_creator_identity(source, dws)
         source = _with_follow_up_calendar(source, dws, now=now)
         group_candidates = _search_meeting_group_candidates(dws, source, store)
-        similar_sessions = _search_similar_meeting_sessions(
-            store, source, embedding_client=None,
-        )
         scheduled_consumer = ServiceCommandConsumerContext.from_payload(
             payload.get(SERVICE_COMMAND_CONSUMER_CONTEXT_KEY)
         )
@@ -869,7 +866,6 @@ def _audit_frozen_meeting_candidate(
             source,
             decision,
             run_id=run_id,
-            similar_sessions=similar_sessions,
             group_candidates=group_candidates,
             consumer_prompt=(
                 scheduled_consumer.prompt if scheduled_consumer is not None else ""
@@ -1889,7 +1885,6 @@ def _analyze_meeting_job(
             source,
             decision,
             run_id=run_id,
-            similar_sessions=similar_sessions,
             group_candidates=group_candidates,
             consumer_prompt=(
                 scheduled_consumer.prompt if scheduled_consumer is not None else ""
