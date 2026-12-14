@@ -59,6 +59,7 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-meeting-todo-audit-scope-20261214 | app/meeting_alignment_agent.py (TODO evidence wording); tests/test_meeting_alignment_agent.py; meeting paragraphs in docs/architecture.md and docs/runtime-mechanism.md; this row | Restore approved full-transcript review for verified attendees and keep selected paragraphs specific to non-attendees | 2026-12-14 |
 
 
 
