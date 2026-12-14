@@ -36,6 +36,7 @@ from app.email_unsubscribe import (
     UnsubscribeObservation,
     UnsubscribeOperationKind,
     UnsubscribeOutcome,
+    UnsubscribePageJudgement,
     UnsubscribePageState,
     UnsubscribeTerminalReceipt,
     TRANSIENT_BROWSER_UNSUBSCRIBE_RETRIES,
@@ -327,7 +328,11 @@ def test_a_verified_one_click_header_posts_instead_of_opening_a_page() -> None:
 
 
 
-def test_verified_email_posts_once_and_persists_without_opening_ego(tmp_path, monkeypatch):
+@pytest.mark.parametrize("http_status, body", [
+    (200, f"Preference disabled for this publication. {PRIVATE_URL}".encode()),
+    (204, b""),
+])
+def test_verified_email_posts_once_and_persists_without_opening_ego(tmp_path, monkeypatch, http_status, body):
     from dataclasses import replace
 
     from app import email_ego_page, email_unsubscribe
@@ -342,7 +347,7 @@ def test_verified_email_posts_once_and_persists_without_opening_ego(tmp_path, mo
     sent = []
 
     class Response:
-        status = 200
+        status = http_status
 
         def __enter__(self):
             return self
@@ -351,7 +356,7 @@ def test_verified_email_posts_once_and_persists_without_opening_ego(tmp_path, mo
             pass
 
         def read(self, _limit):
-            return b"You've unsubscribed."
+            return body
 
     class Provider:
         def open(self, request, *, timeout):
@@ -368,8 +373,17 @@ def test_verified_email_posts_once_and_persists_without_opening_ego(tmp_path, mo
 
     monkeypatch.setattr(email_ego_page, "open_ego_unsubscribe_session", unexpected_browser)
     monkeypatch.setattr(email_unsubscribe, "build_opener", lambda *handlers: Provider())
+    judged = []
+
+    def judge(action_identity, host, text, controls, *, http_status):
+        judged.append((action_identity, http_status))
+        assert host == "news.example.com"
+        assert PRIVATE_URL not in text
+        assert controls == ()
+        return UnsubscribePageJudgement(UnsubscribePageState.DONE, text or f"HTTP status: {http_status}")
+
     operation.run_effect = lambda effect, entry, **kwargs: run_unsubscribe_in_dedicated_profile(
-        effect, entry, profile=profile, ego_window=True, **kwargs,
+        effect, entry, profile=profile, ego_window=True, page_judge=judge, **kwargs,
     )
 
     assert operation.execute(task.id)["status"] == "done"
@@ -377,14 +391,18 @@ def test_verified_email_posts_once_and_persists_without_opening_ego(tmp_path, mo
     assert len(sent) == 1
     receipt = email_store.get_email_unsubscribe_receipt(ACTION_IDENTITY)
     assert receipt is not None and receipt["outcome"] == "done"
-    assert "You've unsubscribed." in receipt["result_text"]
+    assert judged == [(ACTION_IDENTITY, http_status)]
+    assert f"HTTP status: {http_status}" in receipt["result_text"]
+    assert PRIVATE_URL not in receipt["result_text"]
 
 
 @pytest.mark.parametrize(
-    ("response", "failure_category"),
-    [(b"Thank you.", "one_click_unverified"), (None, "one_click_response_rejected")],
+    ("http_status", "response", "failure_category"),
+    [(200, b"Thank you.", "one_click_unverified"),
+     (202, b"You've unsubscribed.", "one_click_unverified"),
+     (200, None, "one_click_response_rejected")],
 )
-def test_uncertain_one_click_post_is_never_resent(tmp_path, monkeypatch, response, failure_category):
+def test_uncertain_one_click_post_is_never_resent(tmp_path, monkeypatch, http_status, response, failure_category):
     from app import email_unsubscribe
     from app.email_browser_profile import EmailBrowserProfile
     from app.email_unsubscribe import UnsubscribeEntrySource
@@ -397,7 +415,7 @@ def test_uncertain_one_click_post_is_never_resent(tmp_path, monkeypatch, respons
     sent = []
 
     class Response:
-        status = 200
+        status = http_status
 
         def __enter__(self):
             return self
@@ -417,8 +435,14 @@ def test_uncertain_one_click_post_is_never_resent(tmp_path, monkeypatch, respons
             return Response()
 
     monkeypatch.setattr(email_unsubscribe, "build_opener", lambda *handlers: Provider())
+    judged = []
+
+    def judge(_action_identity, _host, text, _controls, *, http_status):
+        judged.append(http_status)
+        return UnsubscribePageJudgement(None, text)
+
     operation.run_effect = lambda effect, entry, **kwargs: run_unsubscribe_in_dedicated_profile(
-        effect, entry, profile=profile, **kwargs,
+        effect, entry, profile=profile, page_judge=judge, **kwargs,
     )
 
     first = operation.execute(task.id)
@@ -430,6 +454,9 @@ def test_uncertain_one_click_post_is_never_resent(tmp_path, monkeypatch, respons
     assert first["error"]["retryable"] is second["error"]["retryable"] is False
     assert "operation=post_one_click" in first["evidence"]
     assert len(sent) == 1
+    assert judged == ([http_status] if response is not None else [])
+    if response is not None:
+        assert f"HTTP status: {http_status}" in first["result_text"]
     assert email_store.get_email_unsubscribe_receipt(ACTION_IDENTITY) is None
 
 

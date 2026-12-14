@@ -16,6 +16,7 @@ from html.parser import HTMLParser
 import json
 import re
 from typing import Callable, Literal, Mapping, Protocol, Sequence
+from urllib.error import HTTPError
 from urllib.parse import unquote, urlencode, urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -1470,6 +1471,19 @@ class UnsubscribePageJudgement:
     evidence: str
 
 
+class UnsubscribePageJudge(Protocol):
+    def __call__(
+        self, action_identity: str, host: str, text: str, controls: Sequence[str], *,
+        http_status: int | None = None,
+    ) -> UnsubscribePageJudgement: ...
+
+
+@dataclass(frozen=True)
+class OneClickUnsubscribeResponse:
+    status: int
+    body: str
+
+
 @dataclass(frozen=True)
 class UnsubscribePageDiscovery:
     state: UnsubscribePageState
@@ -1534,7 +1548,7 @@ class _NoOneClickRedirect(HTTPRedirectHandler):
         return None
 
 
-def post_one_click_unsubscribe(private_url: str, *, timeout_ms: int) -> str:
+def post_one_click_unsubscribe(private_url: str, *, timeout_ms: int) -> OneClickUnsubscribeResponse:
     request = Request(
         private_url, data=b"List-Unsubscribe=One-Click",
         headers={"Content-Type": "application/x-www-form-urlencoded"},
@@ -1548,8 +1562,13 @@ def post_one_click_unsubscribe(private_url: str, *, timeout_ms: int) -> str:
                     UnsubscribeBrowserFailure.ONE_CLICK_RESPONSE_REJECTED,
                     "one-click provider response rejected",
                 )
-            visible = payload.decode("utf-8", errors="replace")
-            return visible if visible.strip() else f"List-Unsubscribe POST returned HTTP {response.status}"
+            return OneClickUnsubscribeResponse(response.status, payload.decode("utf-8", errors="replace"))
+    except HTTPError as exc:
+        raise UnsubscribeBrowserError(
+            UnsubscribeBrowserFailure.ONE_CLICK_RESPONSE_REJECTED,
+            "one-click provider response rejected",
+            observation=f"HTTP status: {exc.code}",
+        ) from None
     except OSError:
         raise UnsubscribeBrowserError(
             UnsubscribeBrowserFailure.ONE_CLICK_RESPONSE_REJECTED,
@@ -1557,14 +1576,33 @@ def post_one_click_unsubscribe(private_url: str, *, timeout_ms: int) -> str:
         ) from None
 
 
-def one_click_unsubscribe_observation(
-    effect: EmailUnsubscribeEffect, visible: str,
+def submit_one_click_unsubscribe(
+    effect: EmailUnsubscribeEffect, private_url: str, *,
+    post: Callable[[str], OneClickUnsubscribeResponse], judge: UnsubscribePageJudge | None,
 ) -> UnsubscribeObservation:
-    state = PlaywrightUnsubscribeBrowser._state_from_text(visible)
+    if judge is None:
+        raise UnsubscribeBrowserError(
+            UnsubscribeBrowserFailure.RUNTIME_UNAVAILABLE,
+            "one-click response judge is unavailable",
+        )
+    response = post(private_url)
+    observation, _ = normalize_unsubscribe_result_text(f"HTTP status: {response.status}\n{response.body}")
+    _, _, body = observation.partition("\n")
+    try:
+        judgement = judge(effect.action_identity, urlsplit(private_url).hostname or "", body, (),
+                          http_status=response.status)
+    except Exception as exc:
+        raise UnsubscribeBrowserError(
+            UnsubscribeBrowserFailure.ONE_CLICK_UNVERIFIED,
+            f"one-click response judgement failed: {type(exc).__name__}",
+            observation=observation,
+        ) from None
+    state = judgement.state
     if state not in {UnsubscribePageState.DONE, UnsubscribePageState.ALREADY_UNSUBSCRIBED}:
         raise UnsubscribeBrowserError(
             UnsubscribeBrowserFailure.ONE_CLICK_UNVERIFIED,
             "one-click outcome is unverified",
+            observation=observation,
         )
     return UnsubscribeObservation(
         state=state,
@@ -1575,7 +1613,7 @@ def one_click_unsubscribe_observation(
             entry_reference=effect.entry_reference,
             effect_digest=effect.effect_digest,
         ),
-        visible_text=visible,
+        visible_text=observation,
     )
 
 
@@ -1611,10 +1649,12 @@ class PlaywrightUnsubscribeBrowser:
         clock: Callable[[], datetime] | None = None,
         page_judge: Callable[[str, str, str, Sequence[str]], UnsubscribePageJudgement]
         | None = None,
+        one_click_judge: UnsubscribePageJudge | None = None,
     ) -> None:
         if timeout_ms <= 0:
             raise ValueError("timeout_ms must be positive")
         self.page_judge = page_judge
+        self.one_click_judge = one_click_judge
         self.page = page
         self.timeout_ms = timeout_ms
         self.confirmation_receipt_resolver = confirmation_receipt_resolver
@@ -2672,7 +2712,6 @@ class PlaywrightUnsubscribeBrowser:
             "unsubscribe complete",
             "unsubscribe confirmation complete",
             "subscription cancelled",
-            "list-unsubscribe post returned http 2",
             "退订成功",
             "不会再收到",
         )
@@ -3466,7 +3505,7 @@ class PlaywrightUnsubscribeBrowser:
         self.page.wait_for_timeout(min(self.timeout_ms, 1_000))
         self._raise_if_blocked()
 
-    def _post_one_click(self, private_url: str) -> str:
+    def _post_one_click(self, private_url: str) -> OneClickUnsubscribeResponse:
         isolated = self._context.browser.new_context(accept_downloads=False)
         try:
             response = isolated.request.post(
@@ -3481,15 +3520,11 @@ class PlaywrightUnsubscribeBrowser:
                 raise UnsubscribeBrowserError(
                     UnsubscribeBrowserFailure.ONE_CLICK_RESPONSE_REJECTED,
                     "one-click provider response rejected",
+                    observation=f"HTTP status: {response.status}",
                 )
-            visible = response.text()
-            if not visible.strip():
-                visible = (
-                    f"List-Unsubscribe POST returned HTTP {response.status}"
-                )
+            return OneClickUnsubscribeResponse(response.status, response.text())
         finally:
             isolated.close()
-        return visible
 
     def execute_operation(
         self,
@@ -3501,7 +3536,9 @@ class PlaywrightUnsubscribeBrowser:
             submission_receipt: str | None = None
             if operation.kind is UnsubscribeOperationKind.POST_ONE_CLICK:
                 self._validate_navigation_target(private_url)
-                return one_click_unsubscribe_observation(effect, self._post_one_click(private_url))
+                return submit_one_click_unsubscribe(
+                    effect, private_url, post=self._post_one_click, judge=self.one_click_judge,
+                )
             if operation.kind is UnsubscribeOperationKind.OPEN_ENTRY:
                 try:
                     self.page.goto(
@@ -3696,6 +3733,7 @@ def open_live_unsubscribe_session(
     | None = None,
     page_judge: Callable[[str, str, str, Sequence[str]], UnsubscribePageJudgement]
     | None = None,
+    one_click_judge: UnsubscribePageJudge | None = None,
 ) -> tuple[object, object, object, Callable[[], None]]:
     """Open one isolated page in the dedicated profile and adapt it.
 
@@ -3733,6 +3771,7 @@ def open_live_unsubscribe_session(
             unsubscribe_recipient=unsubscribe_recipient,
             email_otp_resolver=email_otp_resolver,
             page_judge=page_judge,
+            one_click_judge=one_click_judge,
         )
 
         def cleanup() -> None:
@@ -3767,6 +3806,7 @@ def execute_unsubscribe_in_dedicated_profile(
     ]
     | None = None,
     session_manager: object | None = None,
+    one_click_judge: UnsubscribePageJudge | None = None,
 ) -> UnsubscribeExecutionResult | UnsubscribeContinuationResult:
     """Run one unsubscribe effect only in a locked headless profile.
 
@@ -3813,6 +3853,7 @@ def execute_unsubscribe_in_dedicated_profile(
             timeout_ms=timeout_ms,
             connected_recipient=connected_recipient,
             email_otp_resolver=email_otp_resolver,
+            one_click_judge=one_click_judge,
         )
 
     restored_session: _RestoredAuditSession | None = None
@@ -3835,6 +3876,7 @@ def execute_unsubscribe_in_dedicated_profile(
             )
             browser.connected_recipient = connected_recipient.strip()
             browser.email_otp_resolver = email_otp_resolver
+            browser.one_click_judge = one_click_judge
             browser.validate_restored_audit_session(
                 effect,
                 restored_session,

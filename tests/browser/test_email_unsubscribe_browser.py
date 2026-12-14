@@ -50,6 +50,7 @@ from app.email_unsubscribe import (
     UnsubscribeOperationKind,
     UnsubscribeOutcome,
     UnsubscribePageDiscovery,
+    UnsubscribePageJudgement,
     UnsubscribePageState,
     confirmation_target_reference,
     execute_unsubscribe_in_dedicated_profile,
@@ -2036,9 +2037,15 @@ def test_verified_one_click_posts_exact_body_without_cookie(
                 }
             ]
         )
+        judged = []
+
+        def judge(_action_identity, _host, text, controls, *, http_status):
+            judged.append(http_status)
+            assert not controls
+            return UnsubscribePageJudgement(UnsubscribePageState.DONE, text or f"HTTP status: {http_status}")
+
         browser = PlaywrightUnsubscribeBrowser(
-            context.new_page(),
-            timeout_ms=2_000,
+            context.new_page(), timeout_ms=2_000, one_click_judge=judge,
         )
         try:
             result = UnsubscribeExecutor(store, browser, owner=_BROWSER_OWNER).execute(
@@ -2048,6 +2055,8 @@ def test_verified_one_click_posts_exact_body_without_cookie(
             context.close()
 
     assert result.outcome is UnsubscribeOutcome.DONE
+    assert len(judged) == 1
+    assert f"HTTP status: {judged[0]}" in result.result_text
     assert _FixtureHandler.requests == [("POST", "/one-click")]
     assert _FixtureHandler.request_details == [
         {

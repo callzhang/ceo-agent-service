@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 from app.email_ego_session import EgoEmailSession
 from app.email_unsubscribe import (
+    OneClickUnsubscribeResponse,
     PlaywrightUnsubscribeBrowser,
     UnsubscribeBrowserError,
     UnsubscribeBrowserFailure,
@@ -296,7 +297,7 @@ class EgoUnsubscribeBrowser(PlaywrightUnsubscribeBrowser):
         if url != "about:blank":
             self._document_url = self._validate_navigation_target(url)
 
-    def _post_one_click(self, private_url: str) -> str:
+    def _post_one_click(self, private_url: str) -> OneClickUnsubscribeResponse:
         # RFC one-click is a stateless provider POST, independent of browser cookies.
         if _origin(private_url) != self.page.origin:
             raise UnsubscribeBrowserError(

@@ -46,8 +46,8 @@ from app.email_unsubscribe import (
     browser_failure_observation_fields,
     is_unoperable_page,
     make_unsubscribe_result,
-    one_click_unsubscribe_observation,
     post_one_click_unsubscribe,
+    submit_one_click_unsubscribe,
     terminal_unsubscribe_result,
 )
 
@@ -389,8 +389,11 @@ def run_unsubscribe_in_dedicated_profile(
             before_open()
         if opening_operation(entry, one_click_verified=one_click_verified).kind is UnsubscribeOperationKind.POST_ONE_CLICK:
             def execute_operation(effect, private_url, _operation):
-                visible = post_one_click_unsubscribe(private_url, timeout_ms=timeout_ms)
-                return one_click_unsubscribe_observation(effect, visible)
+                return submit_one_click_unsubscribe(
+                    effect, private_url,
+                    post=lambda url: post_one_click_unsubscribe(url, timeout_ms=timeout_ms),
+                    judge=page_judge,
+                )
 
             return None, None, SimpleNamespace(execute_operation=execute_operation), lambda: None
         if ego_window:

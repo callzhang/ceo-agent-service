@@ -60,6 +60,7 @@ from app.email_unsubscribe import (
     ConnectedMailboxOtp,
     EmailOtpChallenge,
     UnsubscribeAuthenticationEvidence,
+    UnsubscribeOperationKind,
     extract_unsubscribe_entries,
 )
 from app.email_unsubscribe_audit import EmailUnsubscribeAuditOperation
@@ -5370,6 +5371,7 @@ def test_build_audited_email_unsubscribe_operation_wires_real_runtime_seams(
     effect = SimpleNamespace(
         account_id="account-1",
         entry_reference=entry.reference,
+        operations=(),
     )
     owner = {"owner_id": "audit", "generation": 1, "lease_token": "lease"}
     assert (
@@ -5390,6 +5392,13 @@ def test_build_audited_email_unsubscribe_operation_wires_real_runtime_seams(
     assert callable(operation.open_user_handoff)
     assert "automatic" not in execution_calls[0][2]
     assert execution_calls[0][2]["executed_prefix_length"] == 0
+    assert execution_calls[0][2]["one_click_judge"] is None
+
+    judge = object()
+    monkeypatch.setattr(module, "_build_email_unsubscribe_page_judge", lambda *_args: judge)
+    effect.operations = (SimpleNamespace(kind=UnsubscribeOperationKind.POST_ONE_CLICK),)
+    operation.execute_effect(effect, (entry,), owner=owner, executed_prefix_length=0)
+    assert execution_calls[1][2]["one_click_judge"] is judge
 
 
 def test_execution_resolves_selected_candidate_before_executing(

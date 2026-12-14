@@ -4439,11 +4439,21 @@ def _build_email_unsubscribe_context(settings: object) -> SimpleNamespace:
     )
 
 
+def _build_email_unsubscribe_page_judge(task_store, workspace):
+    from app.agent_runtime_production import build_production_routed_codex_execution
+    from app.email_unsubscribe_page_judge import build_page_judge
+
+    return build_page_judge(build_production_routed_codex_execution(
+        store=task_store, workspace=Path(workspace), total_timeout_seconds=300.0, idle_timeout_seconds=120.0,
+    ))
+
+
 def build_audited_email_unsubscribe_operation(settings: object) -> object:
     """Build the legacy audited Email unsubscribe operation."""
 
     from app.email_unsubscribe import (
         EmailUnsubscribeEffect,
+        UnsubscribeOperationKind,
         execute_unsubscribe_in_dedicated_profile,
     )
     from app.email_unsubscribe_audit import EmailUnsubscribeAuditOperation
@@ -4476,6 +4486,11 @@ def build_audited_email_unsubscribe_operation(settings: object) -> object:
         connected_recipient = str(account.get("email_address") or "").strip()
         if not connected_recipient:
             raise ValueError("email unsubscribe recipient is unavailable")
+        one_click_judge = (
+            _build_email_unsubscribe_page_judge(task_store, settings.workspace)
+            if any(item.kind is UnsubscribeOperationKind.POST_ONE_CLICK for item in effect.operations)
+            else None
+        )
         return execute_unsubscribe_in_dedicated_profile(
             effect,
             entries,
@@ -4489,6 +4504,7 @@ def build_audited_email_unsubscribe_operation(settings: object) -> object:
                 source_factory,
             ),
             session_manager=browser_session_manager,
+            one_click_judge=one_click_judge,
         )
 
     operation = EmailUnsubscribeAuditOperation(
@@ -4531,25 +4547,16 @@ def build_direct_email_unsubscribe_operation(settings: object) -> object:
 
     from app.email_unsubscribe import EmailUnsubscribeEffect, UnsubscribeEntry
     from email.headerregistry import HeaderRegistry
-    from app.agent_runtime_production import build_production_routed_codex_execution
     from app.email_unsubscribe_direct import (
         DirectEmailUnsubscribeOperation,
         run_unsubscribe_in_dedicated_profile,
     )
-    from app.email_unsubscribe_page_judge import build_page_judge
 
     context = _build_email_unsubscribe_context(settings)
     email_store = context.email_store
     # An Agent reads each page and says what it means; the route order and
     # fallback are the system's, like every other Agent turn.
-    page_judge = build_page_judge(
-        build_production_routed_codex_execution(
-            store=context.task_store,
-            workspace=Path(settings.workspace),
-            total_timeout_seconds=300.0,
-            idle_timeout_seconds=120.0,
-        )
-    )
+    page_judge = _build_email_unsubscribe_page_judge(context.task_store, settings.workspace)
 
     def run_effect(
         effect: EmailUnsubscribeEffect,
