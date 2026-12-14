@@ -13,6 +13,7 @@ from app.store import AutoReplyStore
 from app.meeting_alignment_delivery import (
     MeetingDeliveryError,
     MeetingDeliveryRetry,
+    MeetingPreDispatchTargetError,
     deliver_meeting_alignment as _deliver_meeting_alignment,
 )
 from app.meeting_alignment_models import MeetingAlignmentDecision, MeetingParticipant, MeetingSource
@@ -1843,3 +1844,31 @@ def test_non_attendee_followup_requires_verified_assignment_and_uncovered_recipi
         with pytest.raises(MeetingDeliveryError):
             deliver_meeting_alignment(decision, source, dws)
         assert not dws.sent
+
+
+def test_group_delivery_reuses_approved_account_for_assignee_with_same_display_name():
+    dws = FakeDws()
+    decision = send_decision().model_copy(update={
+        "mention_names": [],
+        "final_message": "Please have <@casey-2> demo the integration. A will attend.",
+        "mention_targets": [MeetingParticipant(name="A", user_id="casey-2", open_dingtalk_id="open-casey")],
+    })
+
+    result = deliver_meeting_alignment(decision, meeting_source(), dws)
+
+    assert result.status == "sent"
+    assert result.resolved_mentions[0].user_id == "casey-2"
+    assert dws.sent[0]["at_open_dingtalk_ids"] == ["open-casey"]
+    assert dws.sent[0]["at_open_dingtalk_names"] == []
+    assert "Please have <@open-casey> demo the integration. A will attend." in dws.sent[0]["text"]
+    assert dws.search_queries == []
+
+
+def test_group_delivery_rejects_unbound_native_mention_before_dispatch():
+    dws = FakeDws()
+    decision = send_decision().model_copy(update={"final_message": "<@unbound> will demo."})
+
+    with pytest.raises(MeetingPreDispatchTargetError, match="no bound account"):
+        deliver_meeting_alignment(decision, meeting_source(), dws)
+
+    assert dws.sent == []

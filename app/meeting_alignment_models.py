@@ -1,5 +1,6 @@
 import json
 import hashlib
+import re
 from datetime import datetime
 from typing import Annotated, Any, Literal, NamedTuple, Protocol, Self
 
@@ -69,11 +70,11 @@ DISTINCT_ORDINARY_FOLLOW_UP_RECIPIENTS_RULE = CrossFieldRule(
 NO_SEND_EMPTY_RULE = CrossFieldRule(
     "skip actions carry nothing to send",
     "action=skip_interview 或 skip_no_content 时，final_message 必须为空串，target 必须是 null，"
-    "mention_names、ordinary_follow_up_messages 和 sensitive_private_messages 都必须是 []；原因写入 audit_summary",
+    "ordinary_follow_up_messages 和 sensitive_private_messages 都必须是 []；原因写入 audit_summary",
 )
 SEND_FINAL_MESSAGE_RULE = CrossFieldRule(
     "send requires final_message",
-    "有普通内容时 final_message 必须非空；仅敏感私聊时 final_message 为空、target=null、mention_names=[]，且 sensitive_private_messages 非空",
+    "有普通内容时 final_message 必须非空；仅敏感私聊时 final_message 为空、target=null，且 sensitive_private_messages 非空",
 )
 SEND_TARGET_RULE = CrossFieldRule(
     "send requires an explicit delivery target",
@@ -155,6 +156,9 @@ def meeting_alignment_rule_for_message(problem: str) -> CrossFieldRule | None:
         if problem.endswith(rule.message):
             return rule
     return None
+
+
+MEETING_MENTION_TOKEN = re.compile(r"<@([^<>\s]+)>")
 
 
 class MeetingParticipant(StrictModel):
@@ -558,7 +562,7 @@ def meeting_non_attendee_assignee(
 
 def _decision_schema_extra(schema: dict[str, Any]) -> None:
     schema["description"] = render_meeting_alignment_cross_field_rules()
-    _strict_planner_object(schema, "trigger_reasons")
+    _strict_planner_object(schema, "trigger_reasons", "mention_names", "mention_targets")
     # The provider rejects a description beside a $ref.
     schema["properties"]["risk"].pop("description", None)
 
@@ -572,7 +576,7 @@ class MeetingAlignmentDecision(StrictModel):
         description=(
             "send=发送会议总结；skip_interview=面试，由 Derek 单独处理，不发送；"
             "skip_no_content=没有可共享的信息量，不发送。skip_* 时 final_message 为空串、"
-            "target 为 null、mention_names 为空数组、sensitive_private_messages 为 []。"
+            "target 为 null、sensitive_private_messages 为 []。"
         )
     )
     audience_scope: Literal["business", "personal"] = Field(
@@ -595,7 +599,8 @@ class MeetingAlignmentDecision(StrictModel):
     key_questions: list[KeyQuestion] = Field(
         description="记录会上仍需要回答的具体问题及负责人，可以为空。"
     )
-    mention_names: list[str]
+    mention_names: list[str] = Field(default_factory=list)
+    mention_targets: list[MeetingParticipant] = Field(default_factory=list)
     target: DeliveryTarget | None = Field(
         description=(
             "有普通内容时必填且不能为 null；只有敏感内容时写 null 并使用 sensitive_private_messages 的目标。group 与 direct 两种形态的字段互斥，但 kind、"
@@ -687,6 +692,24 @@ class MeetingAlignmentDecision(StrictModel):
         description="How complete the evidence needed for this decision is.",
     )
 
+    @model_serializer(mode="wrap")
+    def omit_absent_mention_targets(self, handler):
+        payload = handler(self)
+        if not self.mention_targets:
+            payload.pop("mention_targets", None)
+        return payload
+
+    @property
+    def display_mention_names(self) -> list[str]:
+        return [person.name for person in self.mention_targets] or self.mention_names
+
+    def render_mention_names(self, text: str) -> str:
+        names = {person.user_id: person.name for person in self.mention_targets}
+        names.update({person.open_dingtalk_id: person.name for person in self.mention_targets})
+        return MEETING_MENTION_TOKEN.sub(
+            lambda match: f"@{names[match[1]]}" if match[1] in names else match[0], text,
+        )
+
     def decision_quality(self) -> DecisionQualityResult:
         """Classify this meeting decision with the shared result-quality rules."""
         return classify_decision_quality(
@@ -727,6 +750,7 @@ class MeetingAlignmentDecision(StrictModel):
                 self.final_message.strip()
                 or self.target is not None
                 or self.mention_names
+                or self.mention_targets
                 or self.ordinary_follow_up_messages
                 or self.follow_up_calendar_references
                 or self.follow_up_todos

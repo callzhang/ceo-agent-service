@@ -12,6 +12,7 @@ from app.dws_client import DwsError, DwsUserProfile
 from app.feedback_spike import extract_feedback_link_context, prepare_outgoing_reply_text
 from app.outbound_postfix import PreparedOutboundMessage
 from app.meeting_alignment_models import (
+    MEETING_MENTION_TOKEN,
     DeliveryTarget,
     MeetingAlignmentDecision,
     MeetingParticipant,
@@ -325,24 +326,40 @@ def deliver_meeting_alignment(
                 "target: private target must not be the principal or a verified alias"
             )
 
-    resolved_mentions, unresolved_names = _resolve_mentions(
-        decision.mention_names,
-        source,
-        dws,
-        recent_messages,
-        [MeetingParticipant(name=todo.executor_name, user_id=todo.executor_user_id,
-                            open_dingtalk_id=todo.executor_open_dingtalk_id)
-         for todo in decision.follow_up_todos if todo.executor_open_dingtalk_id],
-    )
-    final_message = _normalize_leading_mention_roster(
-        decision.final_message,
-        resolved_mentions,
-    )
-    mention_ids = [mention.open_dingtalk_id for mention in resolved_mentions]
-    mention_display_names = []
-    for mention in resolved_mentions:
-        embedded_name = _embedded_mention_name(final_message, mention)
-        mention_display_names.append(embedded_name or mention.display_name)
+    if MEETING_MENTION_TOKEN.search(decision.final_message):
+        targets = {person.user_id: person for person in decision.mention_targets}
+        resolved_mentions = []
+        for user_id in dict.fromkeys(MEETING_MENTION_TOKEN.findall(decision.final_message)):
+            person = targets.get(user_id)
+            if person is None or not person.open_dingtalk_id:
+                raise MeetingPreDispatchTargetError(f"Approved meeting mention has no bound account: {user_id}")
+            resolved_mentions.append(ResolvedMention(
+                mention_name=person.name, display_name=person.name, user_id=person.user_id,
+                open_dingtalk_id=person.open_dingtalk_id,
+            ))
+        final_message = MEETING_MENTION_TOKEN.sub(
+            lambda match: (f"<@{targets[match[1]].open_dingtalk_id}>" if target_kind == "group"
+                           else targets[match[1]].name),
+            decision.final_message,
+        )
+        mention_ids = list(dict.fromkeys(mention.open_dingtalk_id for mention in resolved_mentions))
+        mention_display_names = []
+        unresolved_names = []
+    else:
+        resolved_mentions, unresolved_names = _resolve_mentions(
+            decision.mention_names,
+            source,
+            dws,
+            recent_messages,
+            [MeetingParticipant(name=todo.executor_name, user_id=todo.executor_user_id,
+                                open_dingtalk_id=todo.executor_open_dingtalk_id)
+             for todo in decision.follow_up_todos if todo.executor_open_dingtalk_id],
+        )
+        final_message = _normalize_leading_mention_roster(decision.final_message, resolved_mentions)
+        mention_ids = [mention.open_dingtalk_id for mention in resolved_mentions]
+        mention_display_names = [
+            _embedded_mention_name(final_message, mention) or mention.display_name for mention in resolved_mentions
+        ]
     merged_private = next(
         (
             message for message in private_messages

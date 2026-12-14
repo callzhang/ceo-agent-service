@@ -1647,7 +1647,7 @@ def _analyze_meeting_job(
                 target_id=target_id,
                 target_title=target.title if target is not None else "",
                 mentions_json=json.dumps(
-                    exc.decision.mention_names,
+                    exc.decision.display_mention_names,
                     ensure_ascii=False,
                 ),
                 final_message=exc.decision.final_message,
@@ -1971,7 +1971,7 @@ def _analyze_meeting_job(
                     else decision.target.direct_user_id if decision.target else ""
                 ),
                 target_title=decision.target.title if decision.target else "",
-                mentions_json=json.dumps(decision.mention_names, ensure_ascii=False),
+                mentions_json=json.dumps(decision.display_mention_names, ensure_ascii=False),
                 final_message=decision.final_message,
                 error=feedback_error,
                 send_result_json="{}",
@@ -2002,7 +2002,7 @@ def _analyze_meeting_job(
             target_kind=target.kind if target is not None else "",
             target_id=target_id,
             target_title=target.title if target is not None else "",
-            mentions_json=json.dumps(decision.mention_names, ensure_ascii=False),
+            mentions_json=json.dumps(decision.display_mention_names, ensure_ascii=False),
             final_message=decision.final_message,
             error=error,
             send_result_json="{}",
@@ -2047,7 +2047,7 @@ def _analyze_meeting_job(
         target_kind=target.kind if target is not None else "",
         target_id=target_id,
         target_title=target.title if target is not None else "",
-        mentions_json=json.dumps(decision.mention_names, ensure_ascii=False),
+        mentions_json=json.dumps(decision.display_mention_names, ensure_ascii=False),
         final_message=decision.final_message,
         send_result_json="{}",
         error="",
@@ -2296,6 +2296,7 @@ def _write_meeting_summary_to_calendar_or_retry(
         # Only the ordinary summary belongs in the shared calendar, even when
         # ordinary and sensitive content used one direct-message audience.
         summary = decision.final_message.strip()
+    summary = decision.render_mention_names(summary)
     if private_only or evidence.source == "transcript":
         receipt = json.dumps(
             {
@@ -2961,7 +2962,7 @@ def _notify_meeting_sent(job: Any, result: MeetingDeliveryResult) -> None:
         message = decision.final_message or "敏感会议总结已通过私聊发送。"
     send_macos_notification(
         title=f"CEO meeting follow-up: {title}",
-        message=message,
+        message=decision.render_mention_names(message),
         url=dingtalk_conversation_notification_url(conversation_id),
     )
 

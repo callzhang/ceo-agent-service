@@ -2381,3 +2381,36 @@ def test_principal_followup_validation_names_the_action_and_overrides_conflictin
     assert "ordinary_follow_up_messages[0].target" in correction
     assert "保留会议原文指定的直接联系责任" in correction
     assert "校验约束优先于与它冲突的历史审核意见" in correction
+
+
+def test_planner_passes_stable_mention_identity_with_complete_transcript_to_audit():
+    from app.dws_client import DwsUserProfile
+    from app.meeting_alignment_models import MeetingAlignmentAuditResult, TranscriptLine
+
+    class CapturingCodex(FakeMeetingCodex):
+        def audit(self, *, prompt, run_id):
+            self.audit_input = json.loads(prompt.split("## Read-only source and candidate\n", 1)[1])
+            return MeetingAlignmentAuditResult(outcome="approve", summary="Supported", feedback=None)
+
+    class Directory:
+        def get_user_profile(self, user_id):
+            assert user_id == "casey-2"
+            return DwsUserProfile(name="Casey Xu", user_id=user_id, open_dingtalk_id="open-casey")
+
+    payload = valid_send_decision()
+    payload.pop("mention_names", None)
+    payload["final_message"] = "Please have <@casey-2> demo the integration. Avery will attend."
+    paragraph = "Can we have C. Xu demo the integration for the next review? Yes, let's do that."
+    meeting = source().model_copy(update={"transcript": [TranscriptLine(speaker_name="Alex", text=paragraph)]})
+    codex = CapturingCodex(payload)
+    agent = MeetingAlignmentAgent(codex)
+    decision = agent.decide(meeting, assignee_directory=Directory())
+
+    agent.audit(meeting, decision, run_id=1)
+
+    assert codex.audit_input["meeting_source"]["transcript"][0]["text"] == paragraph
+    assert codex.audit_input["candidate"]["mention_targets"] == [
+        {"name": "Casey Xu", "user_id": "casey-2", "open_dingtalk_id": "open-casey"}
+    ]
+    assert decision.mention_names == []
+    assert decision.follow_up_todos == []

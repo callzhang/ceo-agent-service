@@ -4964,3 +4964,21 @@ def test_meeting_todo_timeout_recovers_provider_record_without_another_create(tm
 
     assert provider.create_calls == 1
     assert meeting_todo_record(store, 42, todo) == {"status": "verified", "task_id": "verified-todo"}
+
+
+def test_native_mention_uses_account_in_chat_and_name_in_calendar(tmp_path):
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    dws = ConsumerDws()
+    job_id = seed_consumer_job(store, dws)
+    candidate = consumer_send_decision().model_copy(update={
+        "final_message": "请 <@u-b> 演示上线流程。",
+    })
+
+    consume_meeting_alignment_jobs(store, dws, FakeMeetingRunner(candidate), now=NOW, limit=1)
+
+    job = store.get_meeting_alignment_job(job_id)
+    assert job.status == "sent", job.error
+    assert json.loads(job.mentions_json) == ["B"]
+    assert dws.send_calls[0]["at_open_dingtalk_ids"] == ["open-b"]
+    assert "请 <@open-b> 演示上线流程。" in dws.send_calls[0]["text"]
+    assert "请 @B 演示上线流程。" in dws.calendar_update_calls[0]["description"]

@@ -29,6 +29,8 @@ from app.meeting_alignment_models import (
     MeetingAssigneeDirectory,
     MeetingCalendarReference,
     MeetingFollowUpTodo,
+    MEETING_MENTION_TOKEN,
+    MeetingParticipant,
     MeetingSource,
     meeting_alignment_decision_digest,
     meeting_alignment_rule_for_message,
@@ -92,7 +94,7 @@ MEETING_SENSITIVE_PRIVATE_SCOPE = (
     "when this evidence supports them; do not select them automatically or search by name. "
     "If sensitive conclusions or actions are present but the private summary or its recipient "
     "evidence is missing, return the candidate for a separate private summary and recipient evidence. "
-    "When only sensitive content exists, action=send, target=null, final_message empty, mention_names=[]; "
+    "When only sensitive content exists, action=send, target=null, final_message empty, "
     "send only sensitive_private_messages, without a group placeholder or skip_no_content. "
     "An unresolved recipient is an unresolved delivery, never approval of omission; use the existing "
     "feedback and revision flow without guessing a recipient. "
@@ -276,6 +278,10 @@ class MeetingAlignmentAgent:
                     source, decision, group_candidates=group_candidates or [],
                     assignee_directory=assignee_directory,
                 )
+                decision = decision.model_copy(update={
+                    "mention_names": [],
+                    "mention_targets": _source_mention_targets(source, decision, verified_assignees, assignee_directory),
+                })
             except MeetingAlignmentTargetError as exc:
                 if repair_attempt >= MEETING_SOURCE_TARGET_REPAIR_LIMIT:
                     raise type(exc)(
@@ -346,6 +352,8 @@ class MeetingAlignmentAgent:
             "逐条核对 ordinary_follow_up_messages 的精确收件人、会议分工证据、独立提醒的必要性和正文，"
             "assignment_paragraphs 对应 meeting_source.transcript 的 paragraph 编号，assignment_evidence 是服务从这些段落提取的原文。"
             "从完整会议原文确认确有明确分工。"
+            "群正文的 <@user_id> 由候选的 mention_targets 绑定到钉钉账号。结合完整原文核对每个 @ 与同句任务。"
+            "未参会的人只有在会议明确分配其工作的情况下才 @。姓名写法和分工措辞以语义判断。"
             "verified_ordinary_assignees 是服务为同一候选核验的精确通讯录身份。发群时还须核对完整群名册未覆盖该负责人；"
             "无合适业务群且总结私发给参会人时，普通跟进私聊只传达未参会负责人所需的分工，不扩大总结受众。"
             "两种情形都须从会议原文和来源证据判断分工与提醒必要性。"
@@ -693,7 +701,7 @@ def build_meeting_alignment_prompt(
     target_contract = f"""会议默认须生成并发送一条会议总结（action=send）。只有两种例外，均不发送，Derek 另行处理或无需处理：
 - 面试（候选人面试、招聘面谈）：action=skip_interview，面试由 Derek 单独处理。
 - 没有可共享的信息量：整场会议没有普通或敏感的实质结论、事项或行动，只剩空泛概述时，action=skip_no_content，不要发一条空话。
-不发送时 final_message 为空串、target 为 null、mention_names 为空数组、sensitive_private_messages 为 []，原因写入 audit_summary。
+不发送时 final_message 为空串、target 为 null、sensitive_private_messages 为 []，原因写入 audit_summary。
 {MEETING_BUSINESS_GROUP_SCOPE}
 - 业务内容返回 audience_scope=business，优先选择经过核验的业务群（target.kind=group）。如果完整搜索后没有合适业务群，从来源明确的参会人中选择一人，以 target.kind=direct 发送单聊；多人时优先选与讨论最相关者，不要求会议明确指派其负责决定或行动。使用 DWS 做群发现，以实际内容、业务目的和披露范围选择群；人数和群名称不决定群受众。已有稳定 ID 时直接使用。只有本人和一位账号未标注的通话对象时，用原始通话标题和完整上下文识别对方，在 target.title 写对方姓名或别名供服务查通讯录，direct_user_id 留空。该办法只用于普通总结。不得选择本人或因没有合适群而跳过本可发送的业务总结。
 - 会议标题只是线索。优先核对会议材料中明确提及或分享的讨论群，再从会议结论、行动项和负责人提炼业务主题与预期受众。审阅下方预置候选，同时使用原文中的中文业务词与英文术语分别搜索 DWS，搜索会议标题和核心议题对应的群消息；必要时按工作线、项目、交付对象或行动负责人交叉搜索。没有预置候选或首次搜索零命中，不等于业务群发现失败。
@@ -774,8 +782,7 @@ def build_meeting_alignment_prompt(
 - aligned 议题：简述各方观点，并总结最终结论及对齐原因。
 - unresolved 议题：简述各方观点和理由，提出完成对齐所需的最小集合。可以提出多个问题，但每个问题必须对应不同且不可合并的关键取舍；不要为了显得完整而堆问题。
 - 取舍问题应把“选择什么、牺牲什么、承担什么后果”压缩为可回答的问题；回答最小集合后应能直接导出结论或明确下一步。
-- key_questions.answer_owner_names 必须写真正能回答/拍板的人。mention_names 默认只覆盖参会 owner；如果 owner 不是参会人，只有会议中明确说到这是他的任务、由他负责、交给他确认或跟进时，才可以放进 mention_names 并在 final_message 中真实 @。否则可以在正文里写“需要后续同步某某确认”，但不要把这个非参会人放进 mention_names，也不要写成真实 @。
-- 每个真实 @ 都必须放在对应的任务、问题或信息所在句子中，让收件人直接看到自己需要处理或知晓的内容；禁止在消息开头集中列一排 @ 人员。mention_names 中的每个人都必须在 final_message 的对应位置以 `@姓名` 出现，发送层会在原位置转换成真实钉钉 @，不会自动补到开头。
+- key_questions.answer_owner_names 写真正能回答或拍板的人。群正文在对应行动或问题所在句使用 `<@user_id>`，其中 user_id 来自参会名册或钉钉通讯录。未参会者只有在原文明确分配其工作时才使用这个标记。仅提及某人时正常写姓名。每个真实 @ 都必须放在对应的任务、问题或信息所在句子中，禁止在消息开头集中列一排 @ 人员。服务会补齐显示名。单聊正文用可读姓名。
 - “{principal_display_name()} 的观点输出解读”只能解释 {principal_display_name()} 在会议中明确表达的观点，meeting_evidence 必须引用会议原话或可核验片段。
 - 可以结合工作人格和 memory_recall 找到的历史案例、信息来打比方、举例和补全解释，但不能用历史信息发明或替换 {principal_display_name()} 的立场，也不能让历史材料覆盖会议证据。
 - 使用历史内容时，historical_sources 必须逐项记录来源。未经 memory_recall 核验时，唯一允许的历史来源是服务端注入的工作人格来源 `{work_profile_source}`；不使用历史内容则返回空列表。
@@ -789,7 +796,7 @@ def build_meeting_alignment_prompt(
 
 输出合同：
 - 只输出 MeetingAlignmentDecision JSON，严格遵守下方 schema，不添加字段。
-- action=send 时 audience_scope 必须完整，遵守内容优先于参会人数的目标合同。有普通内容时 final_message 与明确 target 必须完整；仅敏感内容时 target=null、final_message 为空、mention_names=[]，仅 sensitive_private_messages 承载私聊目标和正文。skip_interview / skip_no_content 见目标合同。
+- action=send 时 audience_scope 必须完整，遵守内容优先于参会人数的目标合同。有普通内容时 final_message 与明确 target 必须完整；仅敏感内容时 target=null、final_message 为空，仅 sensitive_private_messages 承载私聊目标和正文。skip_interview / skip_no_content 见目标合同。
 - 没有人员敏感内容时 sensitive_private_messages 必须为 []；只要存在人员敏感内容，就必须生成独立 sensitive_private_messages，每个经核验的收件人一条且只含该人有依据接收的内容；同时有普通信息才生成已脱敏的 final_message，不因业务群成员与敏感内容相关而合并。缺少敏感私聊或收件人依据时继续反馈修订，不能省略后通过。
 
 {render_meeting_alignment_cross_field_rules()}
@@ -990,6 +997,39 @@ def _source_display_target(source: MeetingSource, target: DeliveryTarget | None)
         return target
     matches = [person for person in source.participants if person.user_id.strip() == user_id]
     return target.model_copy(update={"title": matches[0].name}) if len(matches) == 1 else target
+
+
+def _source_mention_targets(
+    source: MeetingSource, decision: MeetingAlignmentDecision, verified_assignees: list[dict[str, Any]],
+    directory: MeetingAssigneeDirectory | None,
+) -> list[MeetingParticipant]:
+    user_ids = dict.fromkeys(MEETING_MENTION_TOKEN.findall(decision.final_message))
+    if not user_ids:
+        return []
+    known_people = [*source.participants, *(
+        MeetingParticipant(name=item["directory_name"], user_id=item["user_id"],
+                           open_dingtalk_id=item["open_dingtalk_id"])
+        for item in verified_assignees
+    ), *(
+        MeetingParticipant(name=todo.executor_name, user_id=todo.executor_user_id,
+                           open_dingtalk_id=todo.executor_open_dingtalk_id)
+        for todo in decision.follow_up_todos if todo.executor_open_dingtalk_id
+    )]
+    targets = []
+    for user_id in user_ids:
+        known = [person for person in known_people if person.user_id == user_id]
+        known_ids = {person.open_dingtalk_id for person in known if person.open_dingtalk_id}
+        if len(known_ids) == 1:
+            targets.append(next(person for person in known if person.open_dingtalk_id))
+            continue
+        if not known_ids and directory is not None:
+            profile = directory.get_user_profile(user_id)
+            if profile.user_id == user_id and profile.open_dingtalk_id:
+                targets.append(MeetingParticipant(name=profile.name, user_id=user_id,
+                                                  open_dingtalk_id=profile.open_dingtalk_id))
+                continue
+        raise MeetingAlignmentTargetError(f"正文 @ 的账号 {user_id} 无法唯一定位。请使用来源或通讯录中的 user_id。")
+    return targets
 
 
 def _source_todo_owners(

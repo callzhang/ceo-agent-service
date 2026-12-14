@@ -919,6 +919,8 @@ meeting job ID 绑定模型、音频 SHA-256、分段时间和完整分块数，
 
 会议 Consumer 补读候选群讨论时，使用带明确起止时间的 DWS 群消息查询，按时间正序读取。需要更早的讨论时分段读取，每段保留真实分页结果及完整性证据。
 
+新会议的群正文在对应行动旁用 `<@user_id>` 引用实际账号。服务用会议来源、已核实的待办负责人或通讯录补全显示名和钉钉投递 ID，并绑定到同一审核候选。独立审核从完整原文判断身份、分工和受众，未参会负责人以原文的明确分工为依据。投递按稳定 ID 转成钉钉原生 @，日历备注和通知显示姓名。已审核在途候选继续读取自己的姓名名单和原投递计划。
+
 Meeting planner 生成的 `audit_summary` 只是候选字段，不是 Audit。每个候选在进入 `ready_to_send` 前必须由独立、model-only（无原生工具或 MCP）的 Audit 调用复核会议来源、群候选证据、准确收件目标、正文事实和披露范围。会议原文明确把后续工作分配给精确收件人时，该分工本身可证明向其分享完成任务所需的简要结论和必要背景；不要求另有逐字发送指示，也不能据此扩大到无关或敏感内容，职位本身不构成授权。运行器传来的 Codex JSONL 先提取最终 assistant 消息；路由器已规范化的纯 JSON 则直接解析，两种输入均执行相同结果模型校验。Audit 结果不含 digest，由服务把被审核候选的 SHA-256 写入 `_service_audit` 元数据与原候选共同保存（旧结果中模型抄写的 digest 须与之相等）；新投递与人工重排入口都要求重新验证该绑定且结果为 `approve`。没有发送回执、没有活动领取，且因候选与既有收件目标绑定冲突失败的旧任务，可由最新 Attempt 通过明确的 audit-only 恢复入口重新读取会议来源并审核原冻结候选；若上一次 Audit 为 `return`，同一入口可在用户明确请求后再次复核。入口要求精确候选 SHA-256，不重新生成或改写目标/正文，并先剥离旧审核封套再解析候选。只有同一候选的新独立 Audit `approve` 才以 CAS 重新进入原投递 worker；`return`、`reject`、Audit 错误或候选变化均保留失败，不触发发送。`return` 携带 rule/observation/requested_revision 并进入反馈修订（上限同 `MAX_CONTENT_FEEDBACK_CYCLES`），新 Consumer revision 使用独立 Meeting run 与 Audit runtime workload；达到上限仍未通过才转 `needs_human`。`reject` 转人工，缺失、无效或摘要不匹配按失败关闭，均不得产生新投递。独立 Audit 的外部依赖暂时不可用时，沿用 Meeting 原有外部依赖退避重试；无效审核结果按失败处理。旧的未审核 `ready_to_send` 记录也会在投递前失败关闭。已存在 provider 回执的只读核实与状态恢复继续沿用原有回执、正文及目标校验，不要求为既成外部效果补造审核。收件人准备绑定仍不可变；新会议投递键按规范化收件目标区分，旧键只有在已绑定目标与本次目标完全一致时才复用，避免跨目标误用回执。重跑与来源恢复仍会拦截已有准备动作；provider 回执与幂等投递保护不变。
 
 定时 Meeting 重放仅重新开启没有结果、也没有已准备钉钉外发动作的失败或 `no_action` 任务。普通、敏感和目标绑定版本的 prepared outbound 即使还没有 provider 回执，也会阻止重放；这些动作由原有投递恢复路径处理，重放不能清除后重新分析其既定动作，也不能改变已绑定收件人。精确指定 Minutes UUID 时，列表中同一 ID 的重复条目只形成一次来源刷新和恢复结果，不把已排队的恢复误报为失败。Console 可从最新失败 Meeting Attempt 显式请求重跑；入口确认 Attempt 仍是该 Task 最新运行后，按精确 Minutes UUID 只读刷新该会议的来源与参会名单，再调用同一受保护重放方法。来源不可用或任务不再符合重放条件时保持原状态。后续重新进入普通 Meeting 分析和独立 Audit，历史 Run 保持不变，不直接发送或跳过原有外发回执门禁。
@@ -2671,7 +2673,7 @@ Stalled recovery also refuses live dispatcher owners, unexpired or unparseable R
 
 普通行动优先写入能送达负责人的群纪要。分工未覆盖到本人时，按本篇会议后续安排创建待办或发送必要的普通私聊。同一负责人有多项独立私聊提醒时合并成一条。独立 Audit 核对实际收件人、分工原文、提醒必要性和正文。总结、普通私聊和敏感私聊各自保存投递回执，依据全部已审动作的回执确认完成。
 
-仅有敏感结论或行动时，Meeting 仍为 `send`，普通 `target=null`、`final_message=""`、`mention_names=[]`，只投递 `sensitive_private_messages`，不生成群占位消息，也不使用 `skip_no_content`。单收件人的既有 `:sensitive` 投递键及回执继续有效；日历回写跳过。混合会议的共享日历只使用普通总结正文，即使两部分合并在同一条单聊中。会议 Skill 的安装文件、不可变修订、运行绑定和定时任务引用须通过现有托管 Skill 设置与正式重启流程一起更新。
+仅有敏感结论或行动时，Meeting 仍为 `send`，普通 `target=null`、`final_message=""`，只投递 `sensitive_private_messages`，不生成群占位消息，也不使用 `skip_no_content`。单收件人的既有 `:sensitive` 投递键及回执继续有效；日历回写跳过。混合会议的共享日历只使用普通总结正文，即使两部分合并在同一条单聊中。会议 Skill 的安装文件、不可变修订、运行绑定和定时任务引用须通过现有托管 Skill 设置与正式重启流程一起更新。
 涉及不同收件人时，候选为每人提供独立私聊、来源身份和内容相关的披露依据，Audit 对完整候选逐条核验。敏感私聊正文不进入系统通知预览；混合会议的通知只取普通正文，仅敏感会议只提示私聊已发送。 对会议中需要本人处理的事项，预览使用与已审核类型对应的固定句子，具体动作和来源理由保留在对应的会议 Attempt。
 
 日历事件详情读取（`dws calendar event get`）返回 `business_error` 且为 `success=false`、`300014 Invalid EventId`、`322000` 或 `Event not exist.` / `Event not exist!`（事件已被删除）（无 developerMessage 的业务码，提供方无法返回该事件，例如已过期的重复日程实例）时，视为该事件详情不可用，`get_calendar_event` 返回空，不记录为服务错误；认证、权限和其他业务码仍按原错误记录。`Event not exist` 的句末句号和感叹号均按同一缺失事件响应处理。
