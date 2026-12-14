@@ -59,6 +59,7 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-meeting-audit-current-evidence-20261214 | app/meeting_alignment_agent.py (audit payload); app/meeting_alignment.py (audit call sites); tests/test_meeting_alignment_agent.py; meeting sections in docs/architecture.md and docs/runtime-mechanism.md; this row | Remove unrelated historical session bodies from the current meeting Audit prompt | 2026-12-14 |
 
 
 
