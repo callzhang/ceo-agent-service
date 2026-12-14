@@ -59,6 +59,7 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-okr-empty-late-diagnostic-20261213 | scripts/dingteam_okr_login.mjs; browser login regression and runtime docs | Preserve the actual OKR provider diagnostic when a mounted page stays blank after the bounded sign-in wait. | 2026-12-13 |
 
 
 
