@@ -14,6 +14,7 @@
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-dingtalk-inbound-quoted-reply-20261214 | app/worker.py (incoming message type), tests/test_worker.py (quoted-reply producer regression), tests/deploy_gate_cases.txt, docs/architecture.md, docs/runtime-mechanism.md | Admit DingTalk quoted replies with text to ordinary message handling. | 2026-12-14 |
 
 Several agents (Claude Code sessions and Codex) edit this working tree at the
 same time. This file is the shared claim board: it exists so that two agents

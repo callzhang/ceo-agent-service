@@ -240,7 +240,7 @@ DWS_TRANSIENT_ERROR_STATE_PREFIX = "dws_transient_error_count:"
 DWS_TRANSIENT_NOTIFY_THRESHOLD = 3
 T = TypeVar("T")
 CALENDAR_ACTION_SEND_STATUS = "calendar"
-TEXT_MESSAGE_TYPES = {"text"}
+TEXT_MESSAGE_TYPES = {"text", "reply"}
 RENDERED_NON_TEXT_PREFIXES = (
     "[文件]",
     "[图片]",
@@ -4961,12 +4961,12 @@ class DingTalkAutoReplyWorker:
 
     @staticmethod
     def _is_system_or_notification_message(message: DingTalkMessage) -> bool:
-        if (
-            message.message_type
-            and message.message_type.lower() not in TEXT_MESSAGE_TYPES
-        ):
+        message_type = (message.message_type or "").lower()
+        if message_type and message_type not in TEXT_MESSAGE_TYPES:
             return True
         content = message.content.strip()
+        if message_type == "reply" and not content:
+            return True
         if DINGTALK_APPROVAL_LINK_PATTERN.search(content):
             return False
         if DingTalkAutoReplyWorker._has_dingtalk_minutes_link(content):
