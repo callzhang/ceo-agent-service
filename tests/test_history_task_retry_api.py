@@ -1,8 +1,13 @@
 from pathlib import Path
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from app.agent_contracts import ConsumerAgentResult
+from app.dws_client import DwsCalendarEvent
+from app.external_action_identity import expected_external_action
+from app.reviewed_candidates import candidate_digest
 from app.store import AgentRole, AutoReplyStore
 from app.web_api.history_tasks import register_history_task_routes
 
@@ -359,3 +364,60 @@ def test_recovery_entry_keeps_unknown_external_effect_out_of_task_retry(tmp_path
     assert response.status_code == 409
     assert response.json()["details"]["current"] == state
     assert store.get_reply_task(task.id).execution_generation == task.execution_generation
+
+
+@pytest.mark.parametrize(
+    ("same_account", "organizer", "response", "show_unavailable"),
+    [(True, True, "accepted", True), (True, True, "tentative", False),
+     (True, False, "accepted", False), (False, True, "accepted", False)],
+)
+def test_uncertain_organizer_rsvp_recovery_only_explains_current_state(
+    tmp_path, monkeypatch, same_account, organizer, response, show_unavailable,
+):
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    task, _ = _failed_retryable_task(store, task_error="external_action_uncertain")
+    task = store.get_reply_task(task.id)
+    candidate = ConsumerAgentResult.model_validate({
+        "outcome": "proposal", "summary": "Update an RSVP",
+        "risk": "low", "confidence": 1.0, "rule_coverage": 1.0, "information_completeness": 1.0,
+        "proposal": {"objective": "Mark tentative", "actions": [{
+            "description": "Mark meeting tentative", "action_identity": "calendar-response",
+            "capability": "dingtalk-calendar", "operation": "respond_calendar_event",
+            "target": {"event_id": "event-1"}, "payload": {"response_status": "tentative"},
+        }], "sourced_facts": [], "authored_judgment": "Original request"},
+        "error": {"code": "", "retryable": False, "authorization_required": False},
+    })
+    action_key = expected_external_action(
+        candidate.proposal.actions[0], action_index=0, business_object_key=task.business_object_key,
+    )["external_action_key"]
+    monkeypatch.setattr(store, "current_reviewed_candidate", lambda *_: {
+        "id": 1, "review_id": 2, "candidate_json": candidate.model_dump_json(),
+        "candidate_digest": candidate_digest(candidate),
+    })
+    monkeypatch.setattr(store, "get_candidate_execution", lambda _: {
+        "id": 1, "review_id": 2, "status": "uncertain",
+    })
+    attempts = [{"action_index": 0, "status": "uncertain", "external_action_key": action_key,
+                 "result_json": '{"calendar_response_principal":"original"}'}]
+    monkeypatch.setattr(store, "list_candidate_action_attempts", lambda _: attempts)
+
+    class ReadOnlyCalendar:
+        def get_current_user_id(self):
+            return "original" if same_account else "other"
+
+        def get_calendar_event(self, event_id):
+            assert same_account
+            assert event_id == "event-1"
+            return DwsCalendarEvent(event_id=event_id, organizer_details={"self": organizer},
+                                    self_response_status=response)
+
+    app = FastAPI()
+    register_history_task_routes(app, lambda: store, dws_factory=ReadOnlyCalendar)
+    url = f"/api/console/recovery/reply-task/{task.id}"
+    result = TestClient(app).get(url).json()["item"]
+
+    assert result["status"] == "failed"
+    assert result["operations"] == []
+    assert ("组织者当前无法" in result["reason"]) is show_unavailable
+    assert store.get_reply_task(task.id).error == "external_action_uncertain"
+    assert attempts[0]["status"] == "uncertain"

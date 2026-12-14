@@ -305,6 +305,8 @@ Reply Task 启动时的 pre-Agent orphan recovery 只接管 Agent 执行通道�
 回复类 Attention 以当前 Reply Task 的状态为准。当前任务为失败时显示一个任务条目，进入该任务的 History 详情查看执行记录；任务等待重试、正在处理或已结束时，旧的失败 Attempt 留在 History。没有当前 Task 的历史 Attempt 也只在 History 查询。对于同一定时 Agent task，Attention 只统计最新的已派发 run：较早 run 的失败 Reply task、失败 Attempt 及绑定该 run 的读取错误仅保留在 History，不再作为当前 Attention；当 `scheduled-task-run:<id>` 已无法关联到现存 run 时，其读取错误也仅保留在 History。与 occurrence 关联的 `scheduled_task_execution_unavailable` 事件，如果同一 occurrence 已派发的 Reply task 当前为 `done` 或 `skipped`，即由该 task 终态覆盖；按相同 event ID 绑定，不依赖可能因写入顺序差异而倒置的时间戳。其他旧事件需后续已派发 run 的 Reply task 终态覆盖。最新 run 失败时仍显示其失败。未派发触发和其他 scheduled task 的成功均不覆盖当前状态。
 回复类历史任务 `GET /api/console/recovery/reply-task/{id}` 提供当前状态、执行代及允许的恢复操作。`retry_current_input` 在 POST 中绑定显示的执行代和来源 Run，复用原任务重试及事务内 CAS。旧代请求或重复操作返回 409 和当前状态。成功后原 Run 保留，新执行回到原队列。
 
+对于当前执行代唯一待核实的钉钉日历回复，恢复预览检查原审核动作、保存的动作记录和钉钉当前账号。该账号读回同一日程仍为组织者，且实际回复不同于原请求时，预览展示当前不可执行的原因。读取失败或结果吻合时仍用原待核实说明。此读取保留原任务、回执、提醒与恢复操作。
+
 原 Attempt 的 OA 恢复接口 `/api/console/recovery/reply-attempt/{id}` 使用已审核候选、review、执行代及原动作 Attempt 绑定只读核对。提供方仍不明确时保留原状态。查证退回后按原结案逻辑补记回执。
 
 从失败 Attempt 手动重跑时，Consumer 与 Audit 的上下文必须带入来源代次的结构化 Audit 反馈；

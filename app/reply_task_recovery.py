@@ -7,10 +7,58 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
-from app.store import AutoReplyStore, NATIVE_REPLY_TASK_CURRENT_SQL, _utc_store_time
+from app.agent_contracts import parse_persisted_consumer_result
+from app.dws_client import DwsClient, DwsError
+from app.external_action_identity import expected_external_action
+from app.reviewed_candidates import candidate_digest
+from app.store import AutoReplyStore, NATIVE_REPLY_TASK_CURRENT_SQL, ReplyTask, _utc_store_time
 from app.current_publication_sources import publication_receipt_sources, publication_delivery_sources
 from app.reply_task_deferral import _lease_active, _pid_alive
 from app.task_lifecycle_storage import claim_projection
+
+
+def organizer_calendar_response_unavailable(
+    store: AutoReplyStore, task: ReplyTask, dws: DwsClient,
+) -> bool:
+    """Read the current feasibility of an uncertain calendar response without settling it."""
+    approved = store.current_reviewed_candidate(task.id, task.execution_generation)
+    if approved is None:
+        return False
+    execution = store.get_candidate_execution(approved["id"])
+    if execution is None or execution["status"] != "uncertain" or execution["review_id"] != approved["review_id"]:
+        return False
+    try:
+        candidate = parse_persisted_consumer_result(approved["candidate_json"])
+        plan = candidate.proposal
+        if plan is None or candidate_digest(candidate) != approved["candidate_digest"]:
+            return False
+        pending = [item for item in store.list_candidate_action_attempts(execution["id"])
+                   if item["status"] != "verified"]
+        if len(pending) != 1 or pending[0]["status"] != "uncertain":
+            return False
+        attempt = pending[0]
+        index = attempt["action_index"]
+        if not 0 <= index < len(plan.actions):
+            return False
+        action = plan.actions[index]
+        if (action.capability, action.operation) != ("dingtalk-calendar", "respond_calendar_event"):
+            return False
+        key = expected_external_action(
+            action, action_index=index, business_object_key=task.business_object_key or f"reply-task:{task.id}",
+        )["external_action_key"]
+        event_id = action.target.get("event_id")
+        expected = action.payload.get("response_status")
+        observed = json.loads(attempt["result_json"])
+        principal = observed.get("calendar_response_principal") if isinstance(observed, dict) else None
+        if not (attempt["external_action_key"] == key and event_id and expected and principal):
+            return False
+        if dws.get_current_user_id() != principal:
+            return False
+        event = dws.get_calendar_event(event_id)
+    except (DwsError, ValueError):
+        return False
+    return bool(event is not None and event.event_id == event_id and event.is_organized_by(principal)
+                and event.self_response_status and event.self_response_status != expected)
 
 
 def _stalled_run_id(

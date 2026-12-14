@@ -2665,6 +2665,8 @@ Runtime result persistence and native-result recovery use the same typed-result 
 
 The common recovery API (`POST /api/console/recovery/reply-task/{task_id}`) and `python -m app.reply_task_recovery --db <db> --task-id <id> --execution-generation <generation> --apply` share one atomic recovery transaction. They require the exact processing task/generation and the existing stale threshold for Task lock, business Run and active native runtime progress, reject persisted external actions/effects/receipts, then reuse the normal requeue transition and close only unfinished runtime records as real failures. Candidates, completed/failed history and generation are retained; the normal Consumer/Audit/System path makes the next decision. No other task is claimed and the deployment quiet gate is unchanged. History also exposes this operation through the common recovery panel. Its preview uses the same eligibility query, and the write transaction checks the previewed latest Run as well as the current generation.
 
+回复任务的恢复页可只读说明一次历史日历回复当前是否可执行。任务须仍为失败，原执行仍有唯一未核实的日历回复，并对应当前已审核候选。同一钉钉账号读回同一日程，确认自己是组织者且当前回复与原请求不同，页面显示「组织者当前无法修改自己的出席状态」。原尝试继续显示未确认，保留已完成动作回执和当前提醒。
+
 Stalled recovery also refuses live dispatcher owners, unexpired or unparseable Run/runtime leases, and missing dispatcher ownership history. These checks run inside the same immediate transaction as the task/generation transition.
 
 普通行动优先写入能送达负责人的群纪要。分工未覆盖到本人时，按本篇会议后续安排创建待办或发送必要的普通私聊。同一负责人有多项独立私聊提醒时合并成一条。独立 Audit 核对实际收件人、分工原文、提醒必要性和正文。总结、普通私聊和敏感私聊各自保存投递回执，依据全部已审动作的回执确认完成。

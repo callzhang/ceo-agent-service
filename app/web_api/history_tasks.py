@@ -19,7 +19,11 @@ from app.agent_reported_error import (
     PROVIDER_RISK_REJECTION_RERUN_BLOCK_REASON,
     is_provider_risk_rejection,
 )
-from app.reply_task_recovery import preview_stalled_reply_task, recover_stalled_reply_task
+from app.reply_task_recovery import (
+    organizer_calendar_response_unavailable,
+    preview_stalled_reply_task,
+    recover_stalled_reply_task,
+)
 from app.store import AgentRole, AutoReplyStore, ReplyTask
 from app.web_api.common import json_safe, normalize_display_value, snapshot_at
 from app.web_api.recovery import recovery_error
@@ -323,8 +327,16 @@ def register_history_task_routes(app: FastAPI, store_factory: Any, *, dws_factor
         task = store.get_reply_task(task_id)
         if task is None:
             return recovery_error("not_found", "任务不存在。", status=404)
+        choice = _reply_task_recovery_choice(store, task)
+        if (
+            task.status == "failed" and task.error == "external_action_uncertain" and dws_factory is not None
+            and organizer_calendar_response_unavailable(store, task, dws_factory())
+        ):
+            choice = ReplyTaskRetry(
+                "钉钉日程的组织者当前无法修改自己的出席状态。原操作结果仍未确认，已完成动作的回执已保留。"
+            )
         return {
-            "item": _reply_task_recovery_state(task, _reply_task_recovery_choice(store, task)),
+            "item": _reply_task_recovery_state(task, choice),
             "meta": {"snapshot_at": snapshot_at()},
         }
 
