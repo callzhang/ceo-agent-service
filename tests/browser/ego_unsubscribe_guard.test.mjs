@@ -230,9 +230,9 @@ test("keeps the page open after a cancelled background interception without reco
 });
 
 test("still closes the page when interception of a document or a live background request fails", async () => {
-  for (const [resourceType, message] of [
-    ["Document", "Invalid InterceptionId."],
-    ["XHR", "Browser transport closed"],
+  for (const [resourceType, message, code] of [
+    ["Document", "Invalid InterceptionId.", "document_interception_failed"],
+    ["XHR", "Browser transport closed", "resource_interception_failed"],
   ]) {
     const page = fakePage();
     const cdp = page.cdp;
@@ -245,9 +245,21 @@ test("still closes the page when interception of a document or a live background
     try {
       page.queue.push(paused("failed", entry, resourceType));
       await waitForCall(page, ([method]) => method === "close");
-      assert.throws(() => guard.readSignals(), /guard stopped/);
+      assert.throws(() => guard.readSignals(), {code});
     } finally {
       await guard.close();
     }
+  }
+});
+
+test("reports the event stream failure without exposing the underlying diagnostic", async () => {
+  const page = fakePage();
+  page.events = async () => { throw new Error(entry); };
+  const guard = await installEgoUnsubscribeGuard(page, entry);
+  try {
+    await waitForCall(page, ([method]) => method === "close");
+    assert.throws(() => guard.readSignals(), {code: "event_stream_failed", message: "Ego unsubscribe browser guard stopped"});
+  } finally {
+    await guard.close();
   }
 });

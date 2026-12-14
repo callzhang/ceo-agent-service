@@ -1,5 +1,7 @@
 import os
 
+import pytest
+
 from app.email_ego_session import EgoEmailSession
 
 
@@ -23,6 +25,8 @@ with socket.socket(socket.AF_UNIX) as link:
                 response = {"ok": True, "value": "opened"}
             elif message["op"] == "dispatchNavigation":
                 response = {"ok": True, "value": "scheduled"}
+            elif message["op"] == "readSignals":
+                response = {"ok": False, "errorCode": "document_interception_failed", "debug": "synthetic-private-token"}
             else:
                 assert message["op"] == "close"
                 response = {"ok": True}
@@ -35,6 +39,9 @@ with socket.socket(socket.AF_UNIX) as link:
     url = "https://newsletter.example/optout?ref=synthetic-private-token"
     with EgoEmailSession(entry=url, executable=runner, timeout=5) as session:
         assert session.dispatch_navigation(url) == "scheduled"
+        with pytest.raises(RuntimeError) as error:
+            session.read_signals()
+        assert str(error.value) == "Ego Lite session could not complete readSignals (document_interception_failed)"
         endpoint = session.endpoint
         assert endpoint.is_socket()
     assert not endpoint.exists()

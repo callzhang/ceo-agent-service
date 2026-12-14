@@ -80,6 +80,7 @@ export async function installEgoUnsubscribeGuard(page, entry) {
   let navigation = 0;
   let ready = true;
   let blockedNavigation = false;
+  let failureCode = "event_stream_failed";
   const receipts = [];
 
   let pageClosed;
@@ -114,6 +115,8 @@ export async function installEgoUnsubscribeGuard(page, entry) {
               // Chromium can cancel a background request before we process its pause.
               // An expired interception has no request to release and yields no receipt.
               if (resourceType !== "Document" && error?.message === "Invalid InterceptionId.") continue;
+              failureCode = resourceType === "Document"
+                ? "document_interception_failed" : "resource_interception_failed";
               throw error;
             }
             if (sameOrigin && responseStatusCode === 204 && receipts.length < 32) {
@@ -131,7 +134,11 @@ export async function installEgoUnsubscribeGuard(page, entry) {
   guard.catch(() => {}); // Report closure failure to the owning call through close().
 
   function assertActive() {
-    if (!active) throw new Error("Ego unsubscribe browser guard stopped");
+    if (!active) {
+      const error = new Error("Ego unsubscribe browser guard stopped");
+      error.code = failureCode;
+      throw error;
+    }
   }
 
   return {

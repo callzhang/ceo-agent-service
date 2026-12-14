@@ -55,8 +55,8 @@ try {
       }
       const value = await execute(request);
       channel.write(JSON.stringify({ ok: true, value }) + "\n");
-    } catch {
-      channel.write('{"ok":false}\n');
+    } catch (error) {
+      channel.write(JSON.stringify({ok: false, errorCode: error?.code}) + "\n");
     }
   }
 } finally {

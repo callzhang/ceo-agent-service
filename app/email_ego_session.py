@@ -18,6 +18,7 @@ _SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 class EgoSession:
     runner_name = ""
     max_reply_bytes = 2 * 1024 * 1024
+    diagnostic_codes: tuple[str, ...] = ()
     def __init__(
         self,
         *,
@@ -86,7 +87,11 @@ class EgoSession:
             raise RuntimeError("Ego Lite session returned no complete browser result")
         response = json.loads(frame)
         if not isinstance(response, dict) or response.get("ok") is not True:
-            raise RuntimeError(f"Ego Lite session could not complete {operation}")
+            code = response.get("errorCode") if isinstance(response, dict) else None
+            message = f"Ego Lite session could not complete {operation}"
+            if code in self.diagnostic_codes:
+                message += f" ({code})"
+            raise RuntimeError(message)
         return response.get("value")
 
     def __exit__(self, exception_type, exception, _traceback) -> None:
@@ -106,6 +111,9 @@ def ego_workspace_lock():
 
 class EgoEmailSession(EgoSession):
     runner_name = "ego_unsubscribe_session.mjs"
+    diagnostic_codes = (
+        "event_stream_failed", "document_interception_failed", "resource_interception_failed",
+    )
 
     def __init__(self, *, entry: str, **kwargs):
         super().__init__(**kwargs)
