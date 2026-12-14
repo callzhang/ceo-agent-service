@@ -59,7 +59,6 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-unsubscribe-one-click-link-20261213 | app/email_classification_reader.py; app/web_api/email.py; Email reading UI and associated tests; runtime docs | Open the original unsubscribe page directly from the email detail, using the existing endpoint. | 2026-12-13 |
 
 
 

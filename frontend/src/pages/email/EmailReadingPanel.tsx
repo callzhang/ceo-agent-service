@@ -100,6 +100,10 @@ export function EmailReadingPanel(props: Props) {
         </div>
         {!!item.mailbox_actions?.length && <p className="email-mailbox-actions" aria-label="邮箱动作">邮箱动作：{item.mailbox_actions.map((action, index) => <span key={index} className={`email-mailbox-action ${action.status}`}>{index > 0 && "；"}{ACTION_TYPE_LABELS[action.type] || action.type}{" "}{ACTION_STATUS_LABELS[action.status] || action.status}{action.status === "failed" && action.retriable !== undefined && (action.retriable ? "，会重试" : "，不会重试")}{action.error && `：${action.error}`}{action.retry_note && `（${action.retry_note}）`}</span>)}</p>}
         <div className="email-reading-actions">
+          {detail?.unsubscribe_entry?.available && <a
+            href={`/api/console/email/classifications/${encodeURIComponent(item.id)}/unsubscribe-entry?navigate=true`}
+            target="_blank" rel="noopener noreferrer"
+          >打开退订页</a>}
           {editable && <form aria-label="分类确认" onSubmit={event => {event.preventDefault(); props.onSave();}}>
             <label className="filter-select email-select email-select-field"><span className="sr-only">选择分类</span><span className="filter-control-shell"><select aria-label="选择分类" value={props.category || ""} disabled={saving || loading} onChange={event => props.onCategory(event.target.value)}><option value="" disabled>选择类别</option>{props.options.map(option => <option key={option.category_key} value={option.category_key}>{option.display_name}</option>)}</select></span></label>
             <button type="submit" className="primary-button" disabled={!props.category || saving || loading}>{saving ? "正在保存…" : "保存修改"}</button>
@@ -114,7 +118,7 @@ export function EmailReadingPanel(props: Props) {
       </header>
       <section aria-label="处理记录" className="email-reading-body email-reading-activity">
         <h3>处理记录 · {events.length}</h3>
-        <ObservabilityDetails key={item.id} events={events} classificationId={item.id} entry={detail?.unsubscribe_entry}/>
+        <ObservabilityDetails key={item.id} events={events}/>
         <RecoveryPanel url={`/api/console/recovery/email-classification/${item.id}`}
           enabled={hasBlockedMailAction && !saving} onChange={props.onRecoveryChanged}/>
         {provider && <p aria-label="邮箱观察事实" role="region" className="email-provider-state">邮箱文件夹：{String(provider.provider_folder_name || provider.category_key || "未知")} · 原始信号：{rawSignals}</p>}

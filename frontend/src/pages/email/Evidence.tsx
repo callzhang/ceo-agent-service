@@ -1,6 +1,5 @@
 import { Link } from "react-router-dom";
-import { useEffect, useState } from "react";
-import { getEmailUnsubscribeEntryUrl, type EmailClassificationItem, type EmailObservabilityEvent } from "../../api/console";
+import type { EmailClassificationItem, EmailObservabilityEvent } from "../../api/console";
 import { localTime } from "./shared";
 function actionPlanEvidence(row: EmailClassificationItem) {
   const plan = row.action_plan;
@@ -86,31 +85,6 @@ export function unsubscribeStateLabel(state: {status: string; outcome?: string |
   return {text: actionResultLabel(event), tone: success ? "success" : failed ? "failure" : "pending", reason};
 }
 
-function UnsubscribeEvidence({ event, classificationId, entry }: { event: EmailObservabilityEvent; classificationId: string; entry?: {available: boolean; reason: string | null} }) {
-  const [entryUrl, setEntryUrl] = useState("");
-  const [loading, setLoading] = useState(entry?.available !== false);
-  const [error, setError] = useState("");
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    if (entry?.available === false) { setLoading(false); return; }
-    const controller = new AbortController();
-    setLoading(true); setError("");
-    getEmailUnsubscribeEntryUrl(classificationId, controller.signal)
-      .then(url => { if (!controller.signal.aborted) { setEntryUrl(url); setLoading(false); } })
-      .catch(() => { if (!controller.signal.aborted) { setError("退订地址暂不可用。"); setLoading(false); } });
-    return () => controller.abort();
-  }, [classificationId, entry?.available, attempt]);
-  return <>
-    {!!event.attempt_ids?.length && <div className="email-unsubscribe-attempts">{event.attempt_ids.map(id => <Link key={id} to={`/attempts/${id}`}>查看处理过程 · Attempt #{id} ↗</Link>)}</div>}
-    <div className="email-unsubscribe-entry"><span>退订链接</span>
-      {entry?.available === false ? <p>没有保存退订地址：当前记录没有可验证的退订地址。</p>
-        : loading ? <p role="status">正在读取退订链接…</p>
-        : error ? <p role="alert">{error} <button type="button" onClick={() => setAttempt(value => value + 1)}>重试</button></p>
-        : <a className="email-unsubscribe-url" href={entryUrl} target="_blank" rel="noopener noreferrer" aria-label="退订入口地址">{entryUrl}</a>}
-    </div>
-  </>;
-}
-
 function pageText(value: string) {
   return value.replace(/\u00a0/g, " ").replace(/[ \t]+\n/g, "\n").replace(/\n{2,}/g, "\n").trim();
 }
@@ -125,7 +99,7 @@ function Fact({ name, children }: { name: string; children: string | number | un
   return <><dt>{name}</dt><dd title={String(children)}>{children}</dd></>;
 }
 
-export function ObservabilityDetails({ events, classificationId, entry }: { events: EmailObservabilityEvent[]; classificationId: string; entry?: {available: boolean; reason: string | null} }) {
+export function ObservabilityDetails({ events }: { events: EmailObservabilityEvent[] }) {
   if (!events.length) return <p className="email-reading-empty">暂无外部处理记录。</p>;
   const newestFirst = [...events].sort((left, right) => eventTime(right).localeCompare(eventTime(left)));
   return <div className="email-observability-list">{newestFirst.map((event,index) => {
@@ -138,7 +112,7 @@ export function ObservabilityDetails({ events, classificationId, entry }: { even
       <div className="email-event-heading"><span className={success ? "email-event-icon success" : failed ? "email-event-icon failure" : "email-event-icon"}>{success ? "✓" : failed ? "!" : "—"}</span><h3>{actionResultLabel(event)}</h3>{recordedAt && <time>{localTime(recordedAt)}</time>}</div>
       <div className="email-event-body">
         {reason && <p className="email-event-reason">{reason}</p>}
-        {event.kind === "unsubscribe" && <UnsubscribeEvidence event={event} classificationId={classificationId} entry={entry}/>}
+        {event.kind === "unsubscribe" && !!event.attempt_ids?.length && <div className="email-unsubscribe-attempts">{event.attempt_ids.map(id => <Link key={id} to={`/attempts/${id}`}>查看处理过程 · Attempt #{id} ↗</Link>)}</div>}
         {event.error && <p role="alert" className="email-event-error">{event.error}</p>}
         {event.summary && <p className="email-event-reason">{event.summary}</p>}
         {text && <pre className="email-page-text" aria-label="页面原文">{text}</pre>}

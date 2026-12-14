@@ -990,16 +990,6 @@ export function getEmailClassification(id: string, signal?: AbortSignal) {
   });
 }
 
-export function getEmailUnsubscribeEntryUrl(id: string, signal?: AbortSignal) {
-  return request<unknown>(`/api/console/email/classifications/${id}/unsubscribe-entry`, { signal }).then((value) => {
-    const payload = asRecord(value);
-    if (payload.ok !== true || typeof payload.entry_url !== "string" || !payload.entry_url) {
-      throw new Error("invalid unsubscribe entry response");
-    }
-    return payload.entry_url;
-  });
-}
-
 export function confirmEmailClassification(
   id: string,
   category: string,

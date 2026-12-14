@@ -1,8 +1,11 @@
 """Source-backed Console classification view; originals stay request-local."""
 
 import imaplib
+from collections.abc import Mapping
 
 from app.email_classifier_contracts import EmailClassificationStatus
+from app.email_imap_readonly import ephemeral_body_html
+from app.email_unsubscribe import browser_unsubscribe_entries, extract_unsubscribe_entries
 
 
 _SOURCE_SEARCH_BATCH_SIZE = 50
@@ -10,6 +13,13 @@ _SOURCE_SEARCH_BATCH_SIZE = 50
 
 class EmailClassificationReadError(LookupError):
     """A complete source-backed classification response could not be read."""
+
+
+def planned_unsubscribe_reference(classification: Mapping[str, object]) -> str:
+    plan = classification.get("action_plan") or {}
+    selection = (plan.get("action_parameters") or {}).get("unsubscribe") or {}
+    reference = selection.get("candidate_reference")
+    return reference if isinstance(reference, str) else ""
 
 
 class EmailClassificationReader:
@@ -132,3 +142,18 @@ class EmailClassificationReader:
                 "email classification changed during source read"
             )
         return {**rows[0], **message}
+
+    def unsubscribe_entry_url(self, classification_id: int) -> str | None:
+        row = self.store.get_classification(classification_id)
+        if row is None or not (reference := planned_unsubscribe_reference(row)):
+            return None
+        try:
+            message = self.message_reader.read(*self._key(row))
+        except (LookupError, OSError, ValueError, imaplib.IMAP4.error) as exc:
+            raise EmailClassificationReadError("email original unavailable") from exc
+        entries = browser_unsubscribe_entries(extract_unsubscribe_entries(
+            list_unsubscribe=str(message.get("listUnsubscribe") or ""),
+            body_text=str(message.get("markdownBody") or message.get("textBody") or ""),
+            body_html=ephemeral_body_html(message),
+        ))
+        return next((entry.private_url for entry in entries if entry.reference == reference), None)

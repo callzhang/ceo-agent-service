@@ -18,8 +18,7 @@
 .email-drawer-content { min-width: 0; overflow-wrap: anywhere; }
 .email-body-text, .email-detail-drawer pre, .email-config-editor pre, .email-training pre { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; font-size: 13px; max-width: 100%; }
 .email-body-text { line-height: 1.72; font-size: 14px; }
-.email-unsubscribe-attempts, .email-unsubscribe-entry { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
-.email-unsubscribe-entry input { flex: 1 1 260px; min-width: 0; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.email-unsubscribe-attempts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
 .email-unsubscribe-attempts a { font-size: 13px; }
 .email-candidate-distribution { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 .email-candidate-distribution h3 { margin: 0 0 10px; }
@@ -126,7 +125,6 @@
 .email-classification-details h3, .email-reading-body > h3, .email-technical h3 { margin: 0 0 8px; font-size: 13px; }
 .email-technical h4 { margin: 0 0 6px; font-size: 12px; }
 .email-reading-activity { border-bottom: 1px solid var(--line); }
-.email-unsubscribe-url { display: block; margin: 4px 0; padding: 8px 10px; border-radius: 6px; background: var(--surface-muted); font-size: 12px; overflow-wrap: anywhere; word-break: break-all; user-select: all; }
 .email-classification-details .email-candidate-distribution { margin-top: 12px; padding-top: 10px; }
 .email-candidate-row { display: grid; grid-template-columns: minmax(65px, 1fr) 2fr 48px; align-items: center; gap: 8px; margin: 10px 0; }
 /* The fill's width is the value, so it must be a block filling the track (not a flex child with a zero basis). */
@@ -240,10 +238,6 @@
 .email-kv dt { font-weight: 650; }
 .email-kv dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .email-steps { margin: 0; padding-left: 18px; font-size: 11px; color: var(--ink-soft); }
-.email-unsubscribe-entry { display: grid; gap: 4px; font-size: 12px; }
-.email-unsubscribe-entry > span { font-weight: 650; color: var(--ink-soft); }
-.email-unsubscribe-url { margin: 0; font-size: 11px; line-height: 1.45; max-height: 96px; overflow: auto; }
-.email-unsubscribe-entry button { justify-self: start; padding: 3px 12px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface); font-size: 12px; font-weight: 650; cursor: pointer; }
 .email-unsubscribe-attempts a { font-size: 12px; }
 .email-provider-state { margin: 14px 0 0; padding: 8px 0 0; border-top: 1px dashed var(--line); font-size: 12px; color: var(--ink-soft); }
 .email-reading-body .email-body-text { font-size: 14px; line-height: 1.75; }
@@ -253,8 +247,6 @@
 .email-reading-actions .email-select-field select { min-width: 132px; border: 0; background: transparent; }
 .email-unsubscribe-attempts { margin: 0; }
 .email-reading-activity .email-reading-empty { padding: 0; margin: 0 0 4px; font-size: 13px; }
-.email-unsubscribe-url { text-decoration: none; color: var(--accent); }
-a.email-unsubscribe-url:hover { text-decoration: underline; }
 
 .email-list-filters { display:flex; align-items:center; flex-wrap:wrap; gap:6px; font-size:12px; }
 .email-multi-filter { position:relative; }

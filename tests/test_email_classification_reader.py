@@ -354,3 +354,32 @@ def test_full_source_scan_batch_is_independent_of_page_size(limit):
     # A small results page must not multiply source leases beyond that bound.
     assert len(reads) <= 11
     assert max(map(len, reads)) <= 50
+
+
+@pytest.mark.parametrize("offer_original", [True, False])
+def test_unsubscribe_page_can_be_opened_from_the_original_without_a_receipt(offer_original):
+    from app.email_classification_reader import EmailClassificationReader
+    from app.email_unsubscribe import unsubscribe_entry_reference
+
+    original = "https://provider.example/unsubscribe/fixture"
+    other = "https://provider.example/unsubscribe/other"
+    row = {
+        "account_id": "account",
+        "stable_message_identity": "message",
+        "action_plan": {"action_parameters": {"unsubscribe": {
+            "candidate_reference": unsubscribe_entry_reference(original),
+        }}},
+    }
+    calls = []
+
+    def read(account, identity):
+        calls.append((account, identity))
+        return {"listUnsubscribe": f"<{other}>, <{original}>" if offer_original else f"<{other}>"}
+
+    reader = EmailClassificationReader(
+        SimpleNamespace(get_classification=lambda classification_id: row),
+        message_reader=SimpleNamespace(read=read),
+    )
+
+    assert reader.unsubscribe_entry_url(7) == (original if offer_original else None)
+    assert calls == [("account", "message")]

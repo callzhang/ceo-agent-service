@@ -2836,6 +2836,13 @@ def test_email_unsubscribe_entry_url_requires_explicit_verified_receipt(
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
     assert response.json() == {"ok": True, "entry_url": fixture.entry_url}
+    opened = fixture.client.get(
+        f"/api/console/email/classifications/{fixture.classification_id}/unsubscribe-entry?navigate=true",
+        follow_redirects=False,
+    )
+    assert opened.status_code == 303
+    assert opened.headers["location"] == fixture.entry_url
+    assert opened.headers["referrer-policy"] == "no-referrer"
 
     with fixture.store._connect(foreign_keys=False) as db:
         source_rowid = db.execute(
