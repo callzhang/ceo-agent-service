@@ -28,11 +28,6 @@ from app.wechat.reply_drafts import reply_drafts_for_tasks
 _CHUNK = 500
 
 
-class StalledRecoveryInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    execution_generation: str = Field(min_length=1)
-
-
 class DuplicateDingTalkRecoveryInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     successor_task_id: int = Field(gt=0)
@@ -374,18 +369,6 @@ def register_history_task_routes(app: FastAPI, store_factory: Any, *, dws_factor
             },
             "meta": {"snapshot_at": snapshot_at()},
         }
-
-    @app.post("/api/console/history/tasks/{task_id}/recover-stalled")
-    def console_history_task_recover_stalled(task_id: int, binding: StalledRecoveryInput):
-        try:
-            task = recover_stalled_reply_task(store_factory(), task_id,
-                expected_execution_generation=binding.execution_generation)
-        except ValueError as exc:
-            return JSONResponse({"ok": False, "code": "stalled_task_recovery_not_allowed",
-                                 "message": str(exc)}, status_code=409)
-        return {"item": {"task_id": task.id, "status": task.status,
-                         "execution_generation": task.execution_generation},
-                "meta": {"snapshot_at": snapshot_at()}}
 
     @app.post("/api/console/history/tasks/{task_id}/reconcile-dingtalk-duplicate")
     def console_reconcile_dingtalk_duplicate(task_id: int, binding: DuplicateDingTalkRecoveryInput):

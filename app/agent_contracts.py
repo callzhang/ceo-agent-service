@@ -354,18 +354,17 @@ class ProposedAction(BaseModel):
         return self
 
 
-# Static fields validated when a new action is proposed, and when an older
-# action reaches a handler. Reading a persisted proposal does not apply these
-# newer admission rules.
+# Fields outside the ProposedAction schema that new proposals and older
+# approved actions must supply before use.
 _ACTION_REQUIRED_STRINGS = {
     ("dingtalk-oa", "revert_task"): (
-        ("oa_revert_parameters_missing", ("target.target_activity_id", "payload.revert_action", "payload.remark")),
+        ("oa_revert_parameters_missing", ("payload.revert_action", "payload.remark")),
     ),
     ("dingtalk-oa", "comment"): (
-        ("oa_comment_parameters_invalid", ("target.process_instance_id", "payload.content")),
+        ("oa_comment_parameters_invalid", ("payload.content",)),
     ),
     ("dingtalk-doc", "create_document"): (
-        ("document_creation_parameters_invalid", ("target.name", "payload.content")),
+        ("document_creation_parameters_invalid", ("target.name",)),
     ),
     ("dingtalk-doc", "create_doc_comment"): (
         ("document_comment_parameters_invalid", ("target.node_id", "payload.content")),

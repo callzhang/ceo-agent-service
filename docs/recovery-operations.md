@@ -25,7 +25,7 @@
 | 入口 | 调用方与作用 | 保留依据 |
 | --- | --- | --- |
 | `POST /api/console/history/tasks/{id}/retry` | 维护调用。原入参包含邮件退订恢复和早期系统层失败重处理，可能创建新执行代 | 通用入口覆盖了明确可重试的输入失败。邮件退订及旧执行兼容仍有专门的判断和测试 |
-| `POST /api/console/history/tasks/{id}/recover-stalled`、`app.reply_task_recovery` | 维护调用和命令行。以指定 Task 及执行代恢复符合条件的停滞运行 | 通用入口已复用同一事务并绑定最新 Run。维护调用仍有兼容参数及独立用例 |
+| `app.reply_task_recovery` | 本机命令行。以指定 Task 及执行代恢复符合条件的停滞运行 | History 通过通用恢复接口使用同一事务，并绑定预览时的最新 Run |
 | `POST /api/console/history/{id}/retry` | 维护调用。按原动作或准确的本人回复 ID 读取并结算。部分快照允许在已完成任务中补记旧事实 | 通用入口覆盖绑定单一原钉钉动作的核对及已有微信投递记录。微信本人回复、钉钉无动作审核和历史终态维护仍由专用命令处理 |
 | `POST /api/console/history/tasks/{id}/reconcile-dingtalk-duplicate` | 维护调用。用明确的后继任务和实际送达回执关闭同一触发的旧重复任务 | 需要同时绑定两个任务及后续证据，单对象恢复预览无等价 |
 | `continue-after-move-readback` | 邮件维护调用。指定原 MOVE 并追加当前不可变计划版本 | 通用入口支持有受阻动作的交互恢复。旧维护调用覆盖已分批执行的历史计划，可按原回执再次精确定位 |
