@@ -59,10 +59,6 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-unsubscribe-store-20261213 | app/store.py direct unsubscribe execution marker methods; new app/email_unsubscribe_store.py; docs/store-layout.md | Move the existing transactional marker lifecycle into its email domain without changing retry or write behavior. | 2026-12-13 |
-| codex-lean-finish-20261213 | app/agent_contracts.py; app/web_api/history_tasks.py; tests/test_stalled_reply_recovery.py; scripts/backfill_follow_up_todo_ids.py; affected tests and runtime/recovery/spec docs | Remove redundant schema validation and recovery entries whose callers and production data have migrated. | 2026-12-13 |
-| codex-okr-live-auth-20261213 | Dingteam Ego source/login path, app/external_failures.py and Attention diagnostics, focused tests and runtime docs | Diagnose the live login loop and surface native sign-in failures through the existing Console contract. | 2026-12-13 |
-| codex-unsubscribe-live-diagnostics-20261213 | scripts/ego_unsubscribe_guard.mjs, scripts/ego_unsubscribe_session.mjs, app/email_ego_session.py and focused regressions/runtime docs | Preserve read-only browser diagnostic evidence for the original attempt; verify current provider state without replay. | 2026-12-13 |
 
 
 
