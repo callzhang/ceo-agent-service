@@ -1006,11 +1006,14 @@ class MeetingStoreMixin:
                       and task.locked_at is null and task.id>? and result.send_result_json='{{}}'
                       and exists (
                           select 1 from ({OUTBOUND_POSTFIX_RECEIPT_SQL}) receipt
-                          where receipt.channel='dingtalk' and (
-                              receipt.delivery_key=identity.business_key
-                              or substr(receipt.delivery_key, 1, length(identity.business_key)+8)
-                                   =identity.business_key || ':target:'
-                          )
+                          where receipt.channel='dingtalk'
+                            and receipt.delivery_key=identity.business_key
+                          union all
+                          select 1 from ({OUTBOUND_POSTFIX_RECEIPT_SQL}) receipt
+                          where receipt.channel='dingtalk'
+                            -- The ':' byte before ';' bounds the entire ':target:' prefix.
+                            and receipt.delivery_key>=identity.business_key || ':target:'
+                            and receipt.delivery_key<identity.business_key || ':target;'
                       )
                     order by task.id limit ?
                     """,

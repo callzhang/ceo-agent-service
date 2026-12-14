@@ -320,6 +320,29 @@ def test_console_continues_original_calendar_after_exact_scoped_delivery_readbac
     assert reads == [receipt]
 
 
+@pytest.mark.parametrize(("suffix", "matches"), [
+    ("", True),
+    (":target:direct:staff", True),
+    (":target;direct:staff", False),
+    (":targets:direct:staff", False),
+    ("2:target:direct:staff", False),
+])
+def test_failed_meeting_receipt_candidates_match_only_the_original_delivery_key(tmp_path, suffix, matches):
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    job_id = store.upsert_meeting_alignment_job(
+        meeting_id="receipt-prefix", title="Meeting", source_json="{}", participants_json="[]",
+        ended_at="2026-10-12T00:10:00Z", eligible_at="2026-10-12T00:10:00Z", status="failed",
+    )
+    key = store.get_meeting_delivery_key(job_id) + suffix
+    store.prepare_outbound_postfix("dingtalk", key, "Meeting notes", "", feedback_base_url="")
+    store.record_outbound_postfix_receipt(
+        "dingtalk", key, {"result": {"openTaskId": "receipt"}}, operation="send_message",
+    )
+
+    assert store.list_failed_meeting_receipt_candidates(after_id=0, limit=5) == ([job_id] if matches else [])
+    assert store.list_failed_meeting_receipt_candidates(after_id=job_id, limit=5) == []
+
+
 @pytest.mark.parametrize(
     ("state", "approved", "body_changed", "calendar_done", "expected"),
     [
