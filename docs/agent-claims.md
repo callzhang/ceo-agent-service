@@ -59,6 +59,7 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-meeting-planner-history-excerpt-20261214 | app/meeting_alignment_agent.py (planning history excerpts); tests/test_meeting_alignment_agent.py; meeting sections in docs/architecture.md and docs/runtime-mechanism.md; this row | Bound supplemental history in the planner while retaining full current evidence | 2026-12-14 |
 
 
 
