@@ -48,7 +48,7 @@ test("avoids retaining a duplicate of the same active login page", async () => {
   }), false);
 });
 
-function delayedDingteamPage({returnedToLogin = false, placeholderAfterClick = false} = {}) {
+function delayedDingteamPage({returnedToLogin = false, placeholderAfterClick = false, shellStaysBlank = false} = {}) {
   const startup = {mounted: false, url: entry};
   const lane = [startup, {mounted: false, url: login}];
   const calls = [];
@@ -77,11 +77,15 @@ function delayedDingteamPage({returnedToLogin = false, placeholderAfterClick = f
         current = lane.shift();
       }
     },
-    evaluate: async (_callback, selectors) => selectors.direct,
+    evaluate: async (_callback, argument) => typeof argument === "string"
+      ? current.url === argument + "/web/okr" && current.mounted
+      : argument.direct,
     click: async selector => {
       calls.push(selector);
-      lane.push({mounted: placeholderAfterClick, placeholder: placeholderAfterClick, url: entry}, returnedToLogin
-        ? {mounted: false, url: login} : {mounted: true, url: entry});
+      lane.push({mounted: placeholderAfterClick, placeholder: placeholderAfterClick, url: entry});
+      if (!shellStaysBlank) {
+        lane.push(returnedToLogin ? {mounted: false, url: login} : {mounted: true, url: entry});
+      }
     },
   };
 }
@@ -101,5 +105,11 @@ test("a callback that returns to DingTalk keeps the native login open", async ()
 test("an empty mounted shell does not swallow a second native login page", async () => {
   const page = delayedDingteamPage({returnedToLogin: true, placeholderAfterClick: true});
   assert.equal(await openDingteam(page, entry), "login_required");
+  assert.equal(page.calls.length, 1);
+});
+
+test("a mounted shell that stays blank can still report the provider's read result", async () => {
+  const page = delayedDingteamPage({placeholderAfterClick: true, shellStaysBlank: true});
+  assert.equal(await openDingteam(page, entry), "arrived");
   assert.equal(page.calls.length, 1);
 });

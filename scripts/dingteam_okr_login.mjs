@@ -6,14 +6,23 @@ export function isDingteamLogin(url) {
   return new URL(url).origin === loginOrigin;
 }
 
+async function waitForAppOrLogin(page, origin) {
+  try {
+    await page.waitForFunction(expected => location.origin !== expected ||
+      Boolean(document.getElementById("root-master")?.innerText.trim()), origin, {timeout: 12_000});
+  } catch (error) {
+    // A blank mounted app can still answer the actual provider read. Use that
+    // response when the page neither renders content nor redirects to login.
+    const mounted = await page.evaluate(expected => location.origin === expected &&
+      Boolean(document.getElementById("root-master")?.firstElementChild), origin);
+    if (!mounted) throw error;
+  }
+}
+
 export async function openDingteam(page, entryUrl) {
   const origin = new URL(entryUrl).origin;
   await page.goto(entryUrl, {timeout: 35_000});
-  // Dingteam loads its runtime before the app finishes the native sign-in.
-  // A mounted shell can be empty even after the callback, then return to login.
-  const readyOrRedirected = (expected) => location.origin !== expected ||
-    Boolean(document.getElementById("root-master")?.innerText.trim());
-  await page.waitForFunction(readyOrRedirected, origin, {timeout: 12_000});
+  await waitForAppOrLogin(page, origin);
   if (!isDingteamLogin(await page.url())) return "arrived";
 
   const selectors = {direct: directLogin, avatar: signedInAvatar};
@@ -32,7 +41,7 @@ export async function openDingteam(page, entryUrl) {
     const current = await page.url();
     if (isDingteamLogin(current)) return "login_required";
     if (new URL(current).origin !== origin) throw error;
-    await page.waitForFunction(readyOrRedirected, origin, {timeout: 12_000});
+    await waitForAppOrLogin(page, origin);
     return isDingteamLogin(await page.url()) ? "login_required" : "arrived";
   }
   const oneClick = await page.evaluate(findOneClick, selectors);
@@ -48,7 +57,7 @@ export async function openDingteam(page, entryUrl) {
     if (isDingteamLogin(await page.url())) return "login_required";
     throw error;
   }
-  await page.waitForFunction(readyOrRedirected, origin, {timeout: 12_000});
+  await waitForAppOrLogin(page, origin);
   return isDingteamLogin(await page.url()) ? "login_required" : "arrived";
 }
 
