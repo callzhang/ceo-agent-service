@@ -59,6 +59,7 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-meeting-source-qa-20261214 | tests/test_meeting_alignment_source.py; this row | Align source-reader test doubles with the verified Minutes participant interface | 2026-12-14 |
 
 
 
