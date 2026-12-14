@@ -98,7 +98,7 @@ DIRECT_TARGET_NO_GROUP_FIELDS_RULE = CrossFieldRule(
 )
 DIRECT_TARGET_TITLE_RULE = CrossFieldRule(
     "direct target without a stable user id requires title",
-    "仅个人完整日历 1:1 暂无稳定 user_id 时需要填写另一位参会人姓名",
+    "完整日历 1:1 或名册缺少另一方账号的一对一通话，可先填写对方姓名，服务从通讯录解析账号",
 )
 PRIVATE_MESSAGE_BUSINESS_SCOPE_RULE = CrossFieldRule(
     "sensitive private message requires business scope",
@@ -322,12 +322,12 @@ class DeliveryTarget(StrictModel):
     )
     direct_user_id: str = Field(
         description=(
-            "收件人的稳定 user_id；group 形态必须写空字符串，direct 形态写对方在"
-            "来源里的真实 user_id；业务私信必须非空；普通总结单聊不得是当前用户或其已核验别名，敏感私聊可按具体内容明确选择当前用户；"
-            "只有个人完整日历 1:1 名册解析不出 user_id 时才写空字符串。"
+            "收件人的真实 user_id；group 形态写空字符串。个人完整日历 1:1 或普通一对一通话"
+            "缺少账号时可先在 title 写对方姓名，由服务查通讯录。实际投递时业务私信必须非空；"
+            "普通总结单聊不得是当前用户或其别名，敏感私聊使用来源里的稳定 ID。"
         )
     )
-    title: str = Field(default="", description="服务按 ID 填显示名。只有无稳定 ID 的个人日历 1:1 需要填写参会人姓名。")
+    title: str = Field(default="", description="服务按 ID 填显示名。没有稳定 ID 的一对一总结可提供对方姓名用于通讯录查询。")
     candidates: list[TargetCandidate] = Field(
         description="提供群候选的业务承接证据，通过 conversation_id 选择。direct 形态填空数组。"
     )
@@ -425,11 +425,23 @@ def meeting_business_direct_recipient(
     target: DeliveryTarget,
     *,
     participant_only: bool = False,
+    directory: "MeetingAssigneeDirectory | None" = None,
 ) -> MeetingParticipant:
     """Ordinary business fallback addresses another source-identified attendee."""
     if target.direct_user_id.strip() == source.current_user_id.strip():
         raise ValueError("private target must not be the principal")
-    recipient = meeting_source_direct_recipient(source, target, participant_only=participant_only)
+    if directory is not None and meeting_has_unresolved_transcript_counterpart(source):
+        user_id = target.direct_user_id.strip()
+        if target.kind != "direct" or not user_id:
+            raise ValueError("business direct target requires an explicit stable user_id")
+        profile = directory.get_user_profile(user_id)
+        if profile.user_id != user_id:
+            raise ValueError("business direct target requires a valid directory user_id")
+        recipient = MeetingParticipant(
+            name=profile.name, user_id=user_id, open_dingtalk_id=profile.open_dingtalk_id or "",
+        )
+    else:
+        recipient = meeting_source_direct_recipient(source, target, participant_only=participant_only)
     principal = [
         person for person in source.participants
         if person.user_id.strip() == source.current_user_id.strip()
@@ -442,8 +454,20 @@ def meeting_business_direct_recipient(
     return recipient
 
 
+def meeting_has_unresolved_transcript_counterpart(source: MeetingSource) -> bool:
+    return (
+        source.attendee_evidence == "transcript"
+        and len(source.participants) == 2
+        and bool(source.current_user_id.strip())
+        and {participant.user_id.strip() for participant in source.participants}
+        == {"", source.current_user_id.strip()}
+    )
+
+
 class MeetingAssigneeDirectory(Protocol):
     def get_user_profile(self, user_id: str) -> DwsUserProfile: ...
+
+    def search_user_profiles(self, query: str) -> list[DwsUserProfile]: ...
 
     def list_group_member_open_dingtalk_ids(self, conversation_id: str) -> set[str]: ...
 

@@ -1029,6 +1029,30 @@ def test_business_direct_identity_error_is_typed_and_preserves_decision():
     assert not isinstance(raised.value, MeetingOrganizerIdentityError)
 
 
+def test_ordinary_transcript_summary_resolves_an_agent_selected_name_through_directory():
+    target = {"kind": "direct", "conversation_id": "", "direct_user_id": "", "title": "Kaiqiang", "candidates": []}
+    meeting = source().model_copy(update={
+        "title": "与朱凯强的语音通话",
+        "attendee_evidence": "transcript", "attendee_roster_complete": False,
+        "participants": [source().participants[0], MeetingParticipant(name="发言人", user_id="")],
+    })
+    from app.dws_client import DwsUserProfile
+    profile = DwsUserProfile(user_id="member-1", name="朱凯强", open_dingtalk_id="open-1")
+    queries = []
+
+    def search(query):
+        queries.append(query)
+        return [profile]
+
+    directory = SimpleNamespace(search_user_profiles=search, get_user_profile=lambda user_id: profile)
+    decision = MeetingAlignmentAgent(FakeMeetingCodex(send_payload_with_target(target))).decide(
+        meeting, assignee_directory=directory,
+    )
+    assert queries == ["Kaiqiang"]
+    assert decision.target.direct_user_id == "member-1"
+    assert decision.target.title == "朱凯强"
+
+
 @pytest.mark.parametrize("problem", ["unverified", "missing", "duplicate", "principal"])
 def test_invalid_business_recipient_is_target_failure_not_human_organizer_gap(problem):
     payload = summary_payload()

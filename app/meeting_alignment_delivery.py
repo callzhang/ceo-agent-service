@@ -175,6 +175,7 @@ def deliver_meeting_alignment(
     direct_user_id = ""
     direct_open_dingtalk_id = ""
     target_title = source.title
+    business_recipient = None
     private_messages = decision.sensitive_private_messages
     ordinary_followups = decision.ordinary_follow_up_messages
     if target is None and not private_messages:
@@ -217,8 +218,8 @@ def deliver_meeting_alignment(
             )
         if target.kind == "direct":
             try:
-                meeting_business_direct_recipient(
-                    source, target, participant_only=True
+                business_recipient = meeting_business_direct_recipient(
+                    source, target, participant_only=True, directory=dws,
                 )
             except ValueError as exc:
                 raise MeetingDeliveryError(str(exc)) from exc
@@ -273,7 +274,7 @@ def deliver_meeting_alignment(
             target_id = target.conversation_id
             target_title = conversation.title
     else:
-        counterpart = _direct_target_participant(source, target)
+        counterpart = business_recipient or _direct_target_participant(source, target)
         direct_open_dingtalk_id = counterpart.open_dingtalk_id.strip()
         if counterpart.user_id:
             if target.direct_user_id != counterpart.user_id:

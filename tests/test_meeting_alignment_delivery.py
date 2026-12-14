@@ -15,7 +15,7 @@ from app.meeting_alignment_delivery import (
     MeetingDeliveryRetry,
     deliver_meeting_alignment as _deliver_meeting_alignment,
 )
-from app.meeting_alignment_models import MeetingAlignmentDecision, MeetingSource
+from app.meeting_alignment_models import MeetingAlignmentDecision, MeetingParticipant, MeetingSource
 from app.outbound_postfix import compose_outbound_postfix
 
 
@@ -826,6 +826,28 @@ def test_business_summary_direct_delivery_to_meeting_attendee():
     assert len(dws.sent) == 1
     assert dws.sent[0]["user_id"] == "u-a"
     assert dws.sent[0]["conversation_id"] is None
+    assert dws.search_queries == []
+
+
+def test_approved_transcript_summary_sends_using_the_resolved_directory_id():
+    class DirectoryDws(FakeDws):
+        def get_user_profile(self, user_id):
+            assert user_id == "u-a"
+            return DwsUserProfile(user_id="u-a", name="Alex", open_dingtalk_id="open-a")
+
+    dws = DirectoryDws()
+    original = meeting_source()
+    meeting = original.model_copy(update={
+        "attendee_evidence": "transcript", "attendee_roster_complete": False,
+        "participants": [original.participants[0], MeetingParticipant(name="Speaker", user_id="")],
+    })
+    payload = send_decision(target="direct", mention_names=[]).model_dump()
+    payload["audience_scope"] = "business"
+    result = deliver_meeting_alignment(MeetingAlignmentDecision.model_validate(payload), meeting, dws)
+
+    assert result.status == "sent"
+    assert result.target_id == "u-a"
+    assert [item["user_id"] for item in dws.sent] == ["u-a"]
     assert dws.search_queries == []
 
 

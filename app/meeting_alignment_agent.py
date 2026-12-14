@@ -34,6 +34,7 @@ from app.meeting_alignment_models import (
     meeting_alignment_rule_for_message,
     meeting_assignment_text,
     meeting_business_direct_recipient,
+    meeting_has_unresolved_transcript_counterpart,
     meeting_ordinary_followup_recipient,
     meeting_source_direct_recipient,
     meeting_todo_due,
@@ -237,6 +238,9 @@ class MeetingAlignmentAgent:
                     ],
                 })
             try:
+                if decision.audience_scope == "business" and decision.target is not None:
+                    target = _resolve_transcript_summary_name(source, decision.target, assignee_directory)
+                    decision = decision.model_copy(update={"target": target})
                 if decision.ordinary_follow_up_messages:
                     followups = []
                     for followup in decision.ordinary_follow_up_messages:
@@ -339,6 +343,8 @@ class MeetingAlignmentAgent:
             "verified_ordinary_assignees 是服务为同一候选核验的精确通讯录身份。发群时还须核对完整群名册未覆盖该负责人；"
             "无合适业务群且总结私发给参会人时，只审核给未参会负责人的普通待办，不扩大总结受众。"
             "两种情形都须从会议原文和来源证据判断分工与提醒必要性。"
+            "一对一通话的逐字稿只有匿名说话人时，从原始标题和完整上下文判断普通总结的对象，"
+            "按语义核对候选的通讯录姓名和业务关联。没有逐字姓名或说话人 ID 本身不构成退回理由。"
             "逐项审核 follow_up_calendar_references 和 follow_up_todos。根据会议原文、"
             "已有钉钉日程的主题、时间及相关人员识别同一跟进会；已有邀请时应关联，删除重复约会待办。"
             "逐条从完整逐字稿核对负责人、行动和实际期限，分工和期限可见于不同段落。"
@@ -679,7 +685,7 @@ def build_meeting_alignment_prompt(
 - 没有可共享的信息量：整场会议没有普通或敏感的实质结论、事项或行动，只剩空泛概述时，action=skip_no_content，不要发一条空话。
 不发送时 final_message 为空串、target 为 null、mention_names 为空数组、sensitive_private_messages 为 []，原因写入 audit_summary。
 {MEETING_BUSINESS_GROUP_SCOPE}
-- 业务内容返回 audience_scope=business，优先选择经过核验的业务群（target.kind=group）。如果完整搜索后没有合适业务群，从来源明确的参会人中选择一人，以 target.kind=direct 发送单聊；若只有一位非当前用户参会人则发给该人，多人时优先选与讨论最相关者，不要求会议明确指派其负责决定或行动。direct_user_id 必须是来源中稳定匹配的参会人 user_id，不能是当前用户。不得因为没有合适群而返回 no_action。使用 DWS 做群发现，以实际内容、业务目的和披露范围选择群；人数和群名称不决定群受众。
+- 业务内容返回 audience_scope=business，优先选择经过核验的业务群（target.kind=group）。如果完整搜索后没有合适业务群，从来源明确的参会人中选择一人，以 target.kind=direct 发送单聊；多人时优先选与讨论最相关者，不要求会议明确指派其负责决定或行动。使用 DWS 做群发现，以实际内容、业务目的和披露范围选择群；人数和群名称不决定群受众。已有稳定 ID 时直接使用。只有本人和一位账号未标注的通话对象时，用原始通话标题和完整上下文识别对方，在 target.title 写对方姓名或别名供服务查通讯录，direct_user_id 留空。该办法只用于普通总结。不得选择本人或因没有合适群而跳过本可发送的业务总结。
 - 会议标题只是线索。优先核对会议材料中明确提及或分享的讨论群，再从会议结论、行动项和负责人提炼业务主题与预期受众。审阅下方预置候选，同时使用原文中的中文业务词与英文术语分别搜索 DWS，搜索会议标题和核心议题对应的群消息；必要时按工作线、项目、交付对象或行动负责人交叉搜索。没有预置候选或首次搜索零命中，不等于业务群发现失败。
 - 读取候选群讨论时，按会议和工作线选择明确的 RFC3339 时间范围，使用 `dws chat +chat-messages --group <会话ID> --start <开始> --end <结束> --order asc --page-all --no-reactions --format json`。需要更早的证据时分段读取。当前时间段只有在 `complete=true` 且 `hasMore=false` 时才算读完。
 - 对每个可能的群，核对群内讨论是否涉及同一工作线、行动承接情况，以及参会人与完整群成员的准确匹配。普通业务内容不要求逐一证明群成员的披露授权；普通业务群选群不逐一核实成员披露授权，无需为每个成员单独判断是否适合接收普通业务总结。为每个有效候选写清候选群的来源、业务承接关系、成员匹配和受众证据；排除仅名称相似、成员重合但业务不符的群。多个合理群按本次议题和行动的实际归属排序，不按群规模或搜索顺序决定。不得为完成发送而选择宽泛群。讨论摘录没有时间戳、群是否可发送（服务在投递时核验）都不是选群条件。
@@ -999,6 +1005,26 @@ def _source_calendar_references(
     return resolved
 
 
+def _resolve_transcript_summary_name(
+    source: MeetingSource,
+    target: DeliveryTarget,
+    directory: MeetingAssigneeDirectory | None,
+) -> DeliveryTarget:
+    if (
+        target.kind != "direct" or target.direct_user_id.strip() or directory is None
+        or not meeting_has_unresolved_transcript_counterpart(source)
+    ):
+        return target
+    profiles = {
+        profile.user_id: profile for profile in directory.search_user_profiles(target.title)
+        if profile.user_id.strip()
+    }
+    if len(profiles) != 1:
+        raise MeetingAlignmentTargetError("通话对方姓名未能定位唯一的钉钉账号")
+    profile = next(iter(profiles.values()))
+    return target.model_copy(update={"direct_user_id": profile.user_id, "title": profile.name})
+
+
 def _validate_source_aware_target(
     source: MeetingSource,
     decision: MeetingAlignmentDecision,
@@ -1018,9 +1044,10 @@ def _validate_source_aware_target(
                     "business direct target requires a recipient rationale"
                 )
             try:
-                meeting_business_direct_recipient(
-                    source, target, participant_only=True
+                recipient = meeting_business_direct_recipient(
+                    source, target, participant_only=True, directory=assignee_directory,
                 )
+                decision.target = target.model_copy(update={"title": recipient.name})
             except ValueError as exc:
                 raise MeetingAlignmentTargetError(str(exc)) from exc
         elif target is not None and target.kind != "group":
