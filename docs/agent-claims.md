@@ -59,7 +59,6 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-meeting-owner-notification-20261214 | app/meeting_alignment_agent.py (ordinary delivery contract); tests/test_meeting_alignment_agent.py; meeting sections in docs/architecture.md and docs/runtime-mechanism.md; this row | Apply Derek’s directive to notify an explicitly assigned ordinary owner who is outside the summary audience | 2026-12-14 |
 
 
 

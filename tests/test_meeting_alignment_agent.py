@@ -2203,6 +2203,7 @@ def test_planner_and_audit_treat_group_coverage_as_sufficient_for_ordinary_actio
     )
     for prompt in (planner_prompt, routed.calls[0]["prompt"]):
         assert "群总结能送达负责人且已写清负责人和行动时，一条群消息就够了" in prompt
+        assert "明确分工的交付负责人不在总结受众内时，给实际负责人创建钉钉待办" in prompt
         assert "仅在有独立提醒需要的具体证据时才单独私信" in prompt
         assert "同一负责人的多项独立提醒合成一条" in prompt
         assert "普通跟进不能私发给当前用户" in prompt
