@@ -10,9 +10,9 @@ export async function openDingteam(page, entryUrl) {
   const origin = new URL(entryUrl).origin;
   await page.goto(entryUrl, {timeout: 35_000});
   // Dingteam loads its runtime before the app finishes the native sign-in.
-  // During this time the OKR root is empty and the page may still redirect.
+  // A mounted shell can be empty even after the callback, then return to login.
   const readyOrRedirected = (expected) => location.origin !== expected ||
-    Boolean(document.getElementById("root-master")?.firstElementChild);
+    Boolean(document.getElementById("root-master")?.innerText.trim());
   await page.waitForFunction(readyOrRedirected, origin, {timeout: 12_000});
   if (!isDingteamLogin(await page.url())) return "arrived";
 

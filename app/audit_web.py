@@ -3315,6 +3315,10 @@ def _reply_task_attention_diagnostics(raw: str, task_error: str) -> dict[str, st
     diagnostic = source_code if isinstance(source_code, str) and source_code.strip() else code
     if not isinstance(diagnostic, str) or not diagnostic.strip():
         return {"error": task_error}
+    operator = source_operator_action(diagnostic)
+    if operator is not None:
+        code, instruction = operator
+        return {"error": task_error, "error_code": code, "root_cause": instruction}
     source = data.get("source")
     source = source.strip() if isinstance(source, str) else ""
     summary = data.get("reported_summary")

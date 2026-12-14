@@ -48,7 +48,7 @@ test("avoids retaining a duplicate of the same active login page", async () => {
   }), false);
 });
 
-function delayedDingteamPage({returnedToLogin = false} = {}) {
+function delayedDingteamPage({returnedToLogin = false, placeholderAfterClick = false} = {}) {
   const startup = {mounted: false, url: entry};
   const lane = [startup, {mounted: false, url: login}];
   const calls = [];
@@ -64,7 +64,9 @@ function delayedDingteamPage({returnedToLogin = false} = {}) {
           argument, URL, location: new URL(current.url),
           performance: {getEntriesByType: () => [{name: runtime}]},
           document: {
-            getElementById: id => id === "root-master" && current.mounted ? {firstElementChild: {}} : null,
+            getElementById: id => id === "root-master" && current.mounted
+              ? {firstElementChild: {}, innerText: current.placeholder ? "" : "我的OKR"}
+              : null,
             querySelectorAll: selector => selector.includes(".module-confirm")
               ? [{getClientRects: () => [1]}] : [],
           },
@@ -78,7 +80,7 @@ function delayedDingteamPage({returnedToLogin = false} = {}) {
     evaluate: async (_callback, selectors) => selectors.direct,
     click: async selector => {
       calls.push(selector);
-      lane.push({mounted: false, url: entry}, returnedToLogin
+      lane.push({mounted: placeholderAfterClick, placeholder: placeholderAfterClick, url: entry}, returnedToLogin
         ? {mounted: false, url: login} : {mounted: true, url: entry});
     },
   };
@@ -92,6 +94,12 @@ test("a loaded script waits out the native sign-in before the OKR app mounts", a
 
 test("a callback that returns to DingTalk keeps the native login open", async () => {
   const page = delayedDingteamPage({returnedToLogin: true});
+  assert.equal(await openDingteam(page, entry), "login_required");
+  assert.equal(page.calls.length, 1);
+});
+
+test("an empty mounted shell does not swallow a second native login page", async () => {
+  const page = delayedDingteamPage({returnedToLogin: true, placeholderAfterClick: true});
   assert.equal(await openDingteam(page, entry), "login_required");
   assert.equal(page.calls.length, 1);
 });

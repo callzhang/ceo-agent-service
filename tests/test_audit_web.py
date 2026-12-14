@@ -11417,7 +11417,13 @@ def test_attention_skips_all_typed_unsubscribe_failures(tmp_path: Path):
         ).fetchone()[0] == 7
 
 
-def test_attention_shows_an_expired_dingteam_okr_login_as_an_operator_action(tmp_path: Path):
+@pytest.mark.parametrize(("code", "instruction"), [
+    ("okr_headless_session_expired", "请重新登录 Dingteam，再继续读取 OKR。"),
+    ("okr_ego_login_required", "请在 Ego Lite 完成叮当 OKR 网页登录，再继续读取 OKR。"),
+])
+def test_attention_shows_an_expired_dingteam_okr_login_as_an_operator_action(
+    tmp_path: Path, code: str, instruction: str,
+):
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     task = store.ensure_reply_task(
         conversation_id="cid-okr",
@@ -11431,16 +11437,16 @@ def test_attention_shows_an_expired_dingteam_okr_login_as_an_operator_action(tmp
     with store._connect() as db:
         _set_task_fields(db, "reply_tasks", task.id, {
             "status": "failed",
-            "error": "okr_headless_session_expired: dedicated Dingteam session requires login",
+            "error": f"{code}: Dingteam session requires login",
         })
 
     rows = audit_web_module._queue_attention_rows(store)
 
     (item,) = [row for row in rows if row["category"] == "Reply task"]
     assert item["id"] == str(task.id)
-    assert item["error_code"] == "okr_headless_session_expired"
-    assert item["root_cause"] == "请重新登录 Dingteam，再继续读取 OKR。"
-    assert item["error"].startswith("okr_headless_session_expired:")
+    assert item["error_code"] == code
+    assert item["root_cause"] == instruction
+    assert item["error"].startswith(f"{code}:")
     with store._connect() as db:
         assert db.execute(
             f"select count(*) from ({REPLY_TASK_SQL}) where status='failed'"
@@ -11551,7 +11557,7 @@ def test_service_component_catalog_lists_runtime_attempt_reclaim(tmp_path: Path)
     assert "runtime-attempt-reclaim" in names
 
 
-@pytest.mark.parametrize('source_code', ['provider_risk_rejected', 'provider_rejected_risk'])
+@pytest.mark.parametrize('source_code', ['provider_risk_rejected', 'provider_rejected_risk', 'okr_ego_login_required'])
 def test_failed_reply_attention_uses_current_generation_agent_diagnostics(tmp_path, source_code):
     from tests.test_reviewed_orchestration import setup
     store, task, _ = setup(tmp_path)
@@ -11564,9 +11570,13 @@ def test_failed_reply_attention_uses_current_generation_agent_diagnostics(tmp_pa
     rows = audit_web_module._queue_attention_rows(store)
     [row] = [r for r in rows if r['category'] == 'Reply task']
     assert row['error_code'] == source_code
-    assert 'agent' in row['error']
-    assert 'Agent 说明' in row['error']
-    assert '尚未取得外部执行回执' in row['error']
+    if source_code == "okr_ego_login_required":
+        assert row["root_cause"] == "请在 Ego Lite 完成叮当 OKR 网页登录，再继续读取 OKR。"
+        assert row["error"] == "agent_reported_failure"
+    else:
+        assert 'agent' in row['error']
+        assert 'Agent 说明' in row['error']
+        assert '尚未取得外部执行回执' in row['error']
     assert len([r for r in rows if r['category']=='Reply task']) == 1
     assert store.get_reply_task(task.id) == before
 

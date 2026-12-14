@@ -28,6 +28,7 @@ EXTERNAL_UNSUBSCRIBE_CATEGORIES = (
 
 _OPERATOR_SOURCE_REMEDIES = {
     "okr_headless_session_expired": "请重新登录 Dingteam，再继续读取 OKR。",
+    "okr_ego_login_required": "请在 Ego Lite 完成叮当 OKR 网页登录，再继续读取 OKR。",
     "okr_authorization_required": "请恢复 Dingteam 的 OKR 读取权限，再继续处理。",
 }
 _OPERATOR_SOURCE_FORMS = tuple((code, ":") for code in _OPERATOR_SOURCE_REMEDIES)
