@@ -12,7 +12,7 @@
 | 运行与审核 | Run、独立审核与候选选择 | `app/agent_run_store.py` 负责回复 Agent 的 Run、Attempt 读取与租约、会话写入。`LogicalRunStoreMixin` 和 `ReviewedCandidateStoreMixin` 各自负责专业 Run 和审核候选。结果采纳和跨领域写事务保留在 `AutoReplyStore` |
 | 动作与回执 | Action 和不可变回执 | `app/outbound_message_store.py` 负责准备及投递回执。共享动作生命周期和 `app/action_storage.py` 保存业务动作，Store 保留跨任务和动作的事务 |
 | 会议 | Meeting Task、结果和 Run | `app/meeting_store.py` 负责查询、领取、释放、修订、回执恢复和结果写入。准备消息和发送回执仍归共享动作存储 |
-| 邮件 | 邮件分类、动作计划、账号和观察记录 | `app/email_store.py` 使用原连接池，调用独立邮件及动作存储 |
+| 邮件 | 邮件分类、动作计划、账号和观察记录 | `app/email_store.py` 调用独立邮件及动作存储。`app/email_unsubscribe_store.py` 使用共享事务保存原任务的退订执行记录，并按外部回执结算 |
 | 调度 | 调度定义、实例、配置快照与执行引用 | `app/scheduled_task_store.py` 负责定义、配置快照、实例写入和查询。跨任务的条件创建和回复派发保留在 `AutoReplyStore` |
 | 错误与设置 | Error Action、组件健康和配置 | `app/service_state_store.py` 负责 Error、组件健康和状态读取。跨任务故障结案与状态写入的通用重试仍从 `AutoReplyStore` 进入 |
 | 安装向导 | 安装步骤状态和动作日志 | `app/setup_wizard_store.py` 按原接口读写步骤和日志。 |
