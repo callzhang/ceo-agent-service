@@ -115,6 +115,20 @@ describe("ScheduledTasksPage", () => {
     expect(screen.getByText("#11")).toBeInTheDocument();
   });
 
+  it("shows a linked task failure even when dispatch succeeded without an Attempt", async () => {
+    const failedRun = { ...run, execution_status: "failed" };
+    const failedTask = { ...task, recent_run: failedRun };
+    setup([failedTask], { scheduled_task: failedTask, items: [failedRun],
+      meta: { snapshot_at: "now", page_size: 20, next_cursor: "", has_more: false },
+    });
+
+    renderPage();
+
+    expect(await screen.findByText("最近：失败")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "查看失败任务" })).toHaveAttribute("href", "/history/tasks/91");
+    expect(screen.getByText("失败 1 次")).toBeInTheDocument();
+  });
+
   it("states when a Trigger did not produce an Attempt", async () => {
     renderPage();
 
@@ -325,6 +339,7 @@ describe("ScheduledTasksPage", () => {
   });
 
   it("shows a compact master-detail with readable schedule and execution state", async () => {
+    setup([{ ...task, recent_run: { ...run, execution_status: "done" } }]);
     renderPage();
     expect(await screen.findByRole("heading", { name: "定时任务" })).toBeInTheDocument();
     const list = screen.getByRole("region", { name: "定时任务列表" });

@@ -1558,6 +1558,8 @@ does not create a dispatch or bypass authorization. Existing failed generations
 without this new boundary still require the formal evidence-based recovery
 path; their historical dispatch state is not fabricated.
 
+定时任务列表和运行记录展示已关联回复任务的当前状态。派发成功后，仍以原任务的待执行、执行中、成功或失败为准。失败记录提供原任务链接，包括尚未生成 Attempt 的失败。
+
 ### Runtime result failure evidence
 
 自动退订仍由当前 ActionPlan 授权。原信提供一键退订声明且所选链接来自该邮件头时，执行器用只读 IMAP 按原消息读取签名所需的字节。有效的 DKIM 签名必须同时覆盖 List-Unsubscribe 和 List-Unsubscribe-Post。验证通过后，执行器向原链接提交标准的一键退订 POST，无需启动浏览器。任务沿用原来的防重复提交记录和回执。原文和链接不复制到任务输入。无法验证签名时，由现有浏览器流程处理。

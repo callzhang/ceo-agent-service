@@ -355,6 +355,21 @@ class ScheduledTaskStoreMixin:
             ).fetchall()
         return tuple(self._scheduled_task_run_from_row(row) for row in rows)
 
+    def scheduled_reply_execution_statuses(
+        self, runs: Sequence[ScheduledTaskRun],
+    ) -> dict[str, str]:
+        ids = {run.execution_id for run in runs
+               if run.execution_kind == "reply_task" and run.dispatch_status == "dispatched"}
+        if not ids:
+            return {}
+        placeholders = ",".join("?" for _ in ids)
+        with self._connect() as db:
+            rows = db.execute(
+                f"select id, status from tasks where kind='reply' and id in ({placeholders})",
+                tuple(ids),
+            ).fetchall()
+        return {str(row["id"]): str(row["status"]) for row in rows}
+
     def list_scheduled_task_run_attempts(
         self,
         run_ids: Sequence[int],

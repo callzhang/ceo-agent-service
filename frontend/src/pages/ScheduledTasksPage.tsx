@@ -87,13 +87,6 @@ function timeLabel(value: string | null) {
   return Number.isNaN(date.valueOf()) ? value : date.toLocaleString("zh-CN", { hour12: false });
 }
 
-function runStatusLabel(status: ScheduledTaskRun["dispatch_status"]) {
-  if (status === "pending") return "等待执行";
-  if (status === "dispatched") return "已完成";
-  if (status === "skipped") return "已跳过";
-  return "失败";
-}
-
 function boundedCronStep(field: string, maximum: number) {
   const parts = field.split("/");
   if (parts.length !== 2 || parts[0] !== "*" || !/^\d+$/.test(parts[1])) return null;
@@ -214,7 +207,7 @@ function TaskListItem({ task, selected, onSelect }: { task: ScheduledTask; selec
     <small>{task.description}</small>
     <span>{task.schedule_description}</span>
     <small>下次：{timeLabel(task.next_run_at)}</small>
-    <small>最近：{task.recent_run ? runStatusLabel(task.recent_run.dispatch_status) : "尚未运行"}</small>
+    <small>最近：{task.recent_run ? runStatus(task.recent_run).label : "尚未运行"}</small>
   </button>;
 }
 
@@ -287,13 +280,21 @@ function runTimeLabel(value: string | null) {
   return `${date.getMonth() + 1}/${date.getDate()} ${time}`;
 }
 
-function runStatus(entry: RunHistoryEntry): { label: string; tone: RunTone } {
-  if (entry.idle) return { label: "无新内容", tone: "neutral" };
-  const { run } = entry;
+function runStatus(run: ScheduledTaskRun): { label: string; tone: RunTone } {
+  if (runTriggeredNothing(run)) return { label: "无新内容", tone: "neutral" };
   if (run.dispatch_status === "pending") return { label: "等待执行", tone: "progress" };
   if (run.dispatch_status === "skipped") return { label: "已跳过", tone: "neutral" };
-  if (run.dispatch_status === "failed") return { label: "失败", tone: "danger" };
-  if (run.attempts.length > 0 || run.execution_kind !== "service_command") return { label: "已触发 Agent", tone: "success" };
+  if (run.dispatch_status === "failed" || run.execution_status === "failed") return { label: "失败", tone: "danger" };
+  if (run.execution_kind === "reply_task") {
+    switch (run.execution_status) {
+      case "done": return { label: "已完成", tone: "success" };
+      case "skipped": return { label: "已跳过", tone: "neutral" };
+      case "pending": return { label: "等待执行", tone: "progress" };
+      case "processing": return { label: "执行中", tone: "progress" };
+      case "needs_human": return { label: "待本人处理", tone: "warning" };
+    }
+  }
+  if (run.attempts.length > 0 || run.execution_kind !== "service_command") return { label: "已触发 Agent", tone: "neutral" };
   return { label: "有新内容", tone: "success" };
 }
 
@@ -316,7 +317,7 @@ function RunCounters({ counters }: { counters: RunCounter[] }) {
 
 function RunHistoryRow({ entry }: { entry: RunHistoryEntry }) {
   const { run } = entry;
-  const status = runStatus(entry);
+  const status = runStatus(run);
   const summary = run.result_summary?.trim() || "";
   const counters = runCounters(summary);
   const merged = entry.count > 1;
@@ -338,7 +339,8 @@ function RunHistoryRow({ entry }: { entry: RunHistoryEntry }) {
           {!counters.some(isWorkCounter) && summary && !counters.length && <span className="scheduled-task-run-summary">{summary}</span>}
           {run.attempts.length > 0 && <span className="scheduled-task-attempt-links">{run.attempts.map((attempt) => <Link key={attempt.id} to={`/attempts/${attempt.id}`}>Attempt #{attempt.id}{" "}<span className={`status-badge status-${ATTEMPT_STATUS_TONES[attempt.status] || "neutral"}`}>{ATTEMPT_STATUS_LABELS[attempt.status] || attempt.status}</span></Link>)}</span>}
           {run.dispatch_status === "dispatched" && agentRun && run.attempts.length === 0 && <span className="scheduled-task-run-muted">未产生 Attempt</span>}
-          {run.skip_or_error_reason && <RunReason reason={run.skip_or_error_reason} failed={run.dispatch_status === "failed"} />}
+          {run.execution_kind === "reply_task" && status.tone === "danger" && run.execution_id && <Link to={`/history/tasks/${run.execution_id}`}>查看失败任务</Link>}
+          {run.skip_or_error_reason && <RunReason reason={run.skip_or_error_reason} failed={status.tone === "danger"} />}
         </>}
     </div>
     <button type="button" className="scheduled-task-run-technical" aria-expanded={technicalOpen} aria-controls={technicalId} onClick={() => setTechnicalOpen((open) => !open)}>技术详情</button>
@@ -354,8 +356,8 @@ function RunHistoryRow({ entry }: { entry: RunHistoryEntry }) {
 function RunHistory({ runs, latestAttemptRun, hasMore, loading, onMore }: { runs: ScheduledTaskRun[]; latestAttemptRun: ScheduledTaskRun | null; hasMore: boolean; loading: boolean; onMore: () => void }) {
   const entries = coalescedRunHistory(runs, latestAttemptRun);
   const total = entries.reduce((sum, entry) => sum + entry.count, 0);
-  const active = entries.filter((entry) => !entry.idle && entry.run.dispatch_status !== "failed").length;
-  const failed = entries.filter((entry) => entry.run.dispatch_status === "failed").length;
+  const active = entries.filter((entry) => !entry.idle && runStatus(entry.run).tone !== "danger").length;
+  const failed = entries.filter((entry) => runStatus(entry.run).tone === "danger").length;
   return <section className="scheduled-task-history" aria-labelledby="scheduled-task-history-title">
     <div className="scheduled-task-section-heading"><h3 id="scheduled-task-history-title">运行记录</h3>{total > 0 && <span>最近 {total} 次 · 有动作 {active} 次{failed > 0 && <> · <span className="scheduled-task-history-failed">失败 {failed} 次</span></>}</span>}</div>
     {entries.length === 0 ? <p className="scheduled-task-empty-copy">尚无运行记录。</p> : <ol>{entries.map((entry) => <RunHistoryRow key={`${entry.idle ? "idle" : "run"}:${entry.run.id}`} entry={entry} />)}</ol>}

@@ -59,7 +59,6 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-scheduled-execution-status-20261213 | app/scheduled_task_store.py, app/web_api/scheduled_tasks.py, Schedule Console API, UI and focused tests/docs | Show the linked business Task status for a scheduled run instead of representing dispatch as completion. | 2026-12-13 |
 
 
 
