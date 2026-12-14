@@ -97,6 +97,7 @@ MEETING_SENSITIVE_PRIVATE_SCOPE = (
     "feedback and revision flow without guessing a recipient. "
 )
 MEETING_ALIGNMENT_AUDIT_EVENT_LIMIT = 200
+MEETING_HISTORY_EXCERPT_CHARS = 1200
 MEETING_RUNTIME_CAPABILITIES = frozenset(
     {
         "structured_output",
@@ -805,13 +806,16 @@ def _similar_sessions_prompt_block(
         return "（无）"
     lines = []
     for index, session in enumerate(sessions, start=1):
+        excerpt = session.summary_text[:MEETING_HISTORY_EXCERPT_CHARS].rstrip()
+        if len(session.summary_text) > MEETING_HISTORY_EXCERPT_CHARS:
+            excerpt += "…"
         lines.append(
             "\n".join(
                 [
                     f"{index}. session_id: {session.session_id}",
                     f"   title: {session.title}",
                     f"   source: {session.source_type}:{session.source_id}",
-                    f"   summary: {session.summary_text}",
+                    f"   summary: {excerpt}",
                     f"   codex_url: /codex/{session.session_id}",
                 ]
             )

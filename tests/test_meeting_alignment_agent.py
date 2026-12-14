@@ -2151,6 +2151,27 @@ def test_todo_due_preserves_the_verified_zoned_timestamp():
     assert args[args.index("--due") + 1] == due
 
 
+def test_planner_keeps_current_transcript_and_only_an_excerpt_of_similar_history():
+    from app.meeting_alignment_models import TranscriptLine
+    from app.store import CodexSessionSearchResult
+
+    past = CodexSessionSearchResult(
+        session_id="past-meeting", title="Earlier project review", source_type="meeting",
+        source_id="42", summary_text="Decision from past meeting. " + "历史正文" * 15000 + "unrelated tail",
+        fts_text="",
+    )
+    current = "Current decision. " + "本次逐字稿" * 15000 + "current tail"
+    meeting = source().model_copy(update={"transcript": [TranscriptLine(speaker_name="Alex", text=current)]})
+    prompt = build_meeting_alignment_prompt(
+        meeting, work_profile="", work_profile_source="test", similar_sessions=[past],
+    )
+
+    assert "Decision from past meeting." in prompt
+    assert "/codex/past-meeting" in prompt
+    assert "unrelated tail" not in prompt
+    assert current in prompt
+
+
 def test_planner_and_audit_compare_group_purpose_with_whole_meeting_summary():
     decision = MeetingAlignmentDecision.model_validate(valid_send_decision())
     routed = FakeRoutedMeetingExecution(_audit_result_json())
