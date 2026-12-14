@@ -14,7 +14,6 @@
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-dingtalk-nested-quote-20261214 | app/worker.py (Agent context), app/agent_context.py (trigger rendering), tests/test_worker.py, tests/test_reviewed_sources.py, docs/architecture.md, docs/runtime-mechanism.md | Bind a received quote to its trigger in the model input and keep the real conversation timeline. | 2026-12-14 |
 
 Several agents (Claude Code sessions and Codex) edit this working tree at the
 same time. This file is the shared claim board: it exists so that two agents
