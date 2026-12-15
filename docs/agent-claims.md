@@ -62,6 +62,7 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-handoff-attempt-status | app/web_api/attempts.py action presentation; tests/test_attention_attempt_links.py handoff assertions; related status documentation | Make Attempt action state agree with a live operator handoff while retaining run and reminder records. | 2026-12-14 |
 
 
 
