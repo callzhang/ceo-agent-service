@@ -5,6 +5,8 @@
 
 # Concurrent agent file claims
 
+| codex-attempt-failure-readout-20261215 | `app/attempt_what_happened.py`, `app/web_api/attempts.py` generic failed label, `app/audit_web.py::_agent_failure_reason_text`, focused Console regression, architecture/runtime diagnostic paragraphs | Reuse the current run's recorded explanation and remove generic retry advice from failed Attempt text. Presentation only. | 2026-12-15 |
+
 
 
 
