@@ -62,6 +62,7 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-native-json-extraction | app/native_agent_output.py; tests/test_native_consumer_output.py; corresponding paragraphs in docs/architecture.md and docs/runtime-mechanism.md | Restore lossless extraction of a single native result, using the existing robust-json dependency. | 2026-12-14 |
 
 
 
