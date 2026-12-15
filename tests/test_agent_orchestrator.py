@@ -473,7 +473,7 @@ def test_audit_reject_requires_changed_replacement(tmp_path):
     assert handler.calls == []
 
 
-def test_uncertain_dingtalk_send_returns_to_consumer_for_receipt_followup(tmp_path):
+def test_uncertain_dingtalk_send_keeps_executor_error_without_reviewing_again(tmp_path):
     store, task, context = task_and_context(tmp_path)
     proposal = ConsumerAgentResult.model_validate({
         **candidate().model_dump(mode="python"),
@@ -491,9 +491,8 @@ def test_uncertain_dingtalk_send_returns_to_consumer_for_receipt_followup(tmp_pa
             "authored_judgment": "Supported",
         },
     })
-    no_action = candidate(outcome="no_action")
-    consumer = ScriptedConsumer(store, proposal, *(no_action for _ in range(3)))
-    audit = ScriptedAudit(store, *("approve" for _ in range(4)))
+    consumer = ScriptedConsumer(store, proposal)
+    audit = ScriptedAudit(store, "approve")
 
     class UncertainOnce(VerifiedHandler):
         def dispatch(self, action, *, action_key, candidate):
@@ -518,21 +517,8 @@ def test_uncertain_dingtalk_send_returns_to_consumer_for_receipt_followup(tmp_pa
     assert result.error.code == "external_action_uncertain"
     assert store.get_reply_task(task.id).status == "processing"
     assert len(handler.calls) == 1
-    assert len(consumer.calls) == 4
-    followup = consumer.calls[1]
-    assert followup[1] == 1
-    assert followup[3] is not None
-    assert "could not verify" in followup[3].observation
-    assert "dws" in followup[3].requested_revision
-    assert "do not resend until you know" in followup[3].requested_revision
-    assert "never claim a send you did not see" in followup[3].requested_revision.lower()
-    uncertain_receipts = [
-        receipt for receipt in followup[4].prior_receipts
-        if receipt.operation == "dingtalk_message_delivery_verification"
-    ]
-    assert len(uncertain_receipts) == 1
-    assert uncertain_receipts[0].completed is False
-    assert all(call[3] is not None for call in consumer.calls[2:])
+    assert len(consumer.calls) == len(audit.calls) == 1
+    assert result.execution_result.error.code == "external_action_uncertain"
 
 
 @pytest.mark.parametrize("code", ["codex_provider_capacity_exhausted", "runtime_provider_unreachable"])
