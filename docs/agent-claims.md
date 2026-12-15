@@ -62,7 +62,6 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
-| codex-dingtalk-native-reply-footer | app/dws_client.py native quote readback; tests/test_native_reply_reconciliation.py; matching runtime and architecture docs | Match the exact approved callback footer when DingTalk retains it after reflowing the paragraph break. | 2026-12-14 |
 
 
 

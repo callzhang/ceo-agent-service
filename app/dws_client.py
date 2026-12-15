@@ -3760,13 +3760,13 @@ class DwsClient:
     ) -> dict[str, Any] | None:
         """Return a delivery proof only for one exact original-target readback.
 
-        The provider may omit the service feedback callback suffix when it
-        renders a reply. Compare the authored message body while preserving
-        the callback text in the stored outbound receipt.
+        The provider may omit the approved feedback suffix or retain it with
+        a different line break. Keep the original delivered text in the receipt.
         """
         from app.feedback_spike import message_body_without_feedback_callbacks
 
         authored_body = message_body_without_feedback_callbacks(text)
+        approved_footer = text[len(authored_body):].strip()
         mention = f"@{trigger.sender_name}"
         authored_start = authored_body.lstrip()
         already_mentions_trigger_sender = (
@@ -3786,11 +3786,18 @@ class DwsClient:
             conversation.open_conversation_id, trigger.create_time, end_time,
         )
         expected_body = "".join(expected_message_body.split())
+        normalized_footer = "".join(approved_footer.split())
+
+        def expected_rendered_body(content: str) -> str:
+            if content.rstrip().endswith(approved_footer):
+                return expected_body + normalized_footer
+            return expected_body
+
         matches = [
             message for message in messages
             if message.open_conversation_id == conversation.open_conversation_id
             and message.quoted_message_id == trigger.open_message_id
-            and "".join(message.content.split()) == expected_body
+            and "".join(message.content.split()) == expected_rendered_body(message.content)
             and not message.is_recalled()
             and self.is_current_user_message(message)
         ]
@@ -3819,7 +3826,7 @@ class DwsClient:
             "".join(message.content.split()).encode("utf-8")
         ).hexdigest()
         expected_digest = hashlib.sha256(
-            expected_body.encode("utf-8")
+            expected_rendered_body(message.content).encode("utf-8")
         ).hexdigest()
         return {
             "success": True,
