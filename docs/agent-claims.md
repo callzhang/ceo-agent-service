@@ -5,8 +5,6 @@
 
 # Concurrent agent file claims
 
-| codex-principal-handoff-autonomy-20261215 | `ci/shared-skills/ceo-message-triage/SKILL.md` generic handoff section only, its manifest source hash, architecture/runtime handoff paragraphs, and focused release regression | Clarify the user-approved generic handoff rule so Consumer prepares the work and hands off only the residual principal-only action. Scope publication to the one managed Skill. | 2026-12-15 |
-
 
 
 

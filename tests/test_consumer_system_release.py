@@ -68,6 +68,18 @@ def test_repository_consumer_release_manifest_tracks_every_source_digest():
 
 
 
+def test_principal_handoff_rule_starts_with_the_applicable_workflow():
+    root = Path(__file__).resolve().parents[1]
+    triage = (root / "ci/shared-skills/ceo-message-triage/SKILL.md").read_text()
+    rule = triage.split("### Important action reserved for the principal", 1)[1].split("###", 1)[0]
+    direction, handoff = rule.split("Use `handoff_principal`", 1)
+
+    assert "finish the work it delegates to the Agent" in direction
+    assert "draft preparation" in direction
+    assert "remaining" in handoff
+    assert "genuinely requires the principal's own judgment or authority" in handoff
+
+
 def _skill(name: str, marker: bool, suffix: str) -> bytes:
     metadata = "metadata:\n  managed_by: ceo-agent-service\n" if marker else ""
     return (
