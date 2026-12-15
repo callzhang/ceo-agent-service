@@ -1548,10 +1548,22 @@ class _NoOneClickRedirect(HTTPRedirectHandler):
         return None
 
 
+ONE_CLICK_USER_AGENT = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
+)
+
+
 def post_one_click_unsubscribe(private_url: str, *, timeout_ms: int) -> OneClickUnsubscribeResponse:
     request = Request(
         private_url, data=b"List-Unsubscribe=One-Click",
-        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        headers={
+            "Content-Type": "application/x-www-form-urlencoded",
+            # urllib's default "Python-urllib" agent is refused with 403 by the
+            # mail providers' unsubscribe endpoints (four of five failures on
+            # 2026-12-14/15 were 403).
+            "User-Agent": ONE_CLICK_USER_AGENT,
+        },
         method="POST",
     )
     try:

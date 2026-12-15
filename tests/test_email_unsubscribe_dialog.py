@@ -68,3 +68,34 @@ def test_script_button_inside_a_form_is_a_standalone_confirmation(chrome):
         assert any(b.control.kind == "form" for b in bindings)
     finally:
         page.close()
+
+
+def test_one_click_post_does_not_announce_itself_as_python_urllib(monkeypatch):
+    from app import email_unsubscribe as module
+
+    seen = {}
+
+    class Response:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self, limit):
+            return b"ok"
+
+    class Opener:
+        def open(self, request, timeout):
+            seen["headers"] = dict(request.header_items())
+            seen["data"] = request.data
+            return Response()
+
+    monkeypatch.setattr(module, "build_opener", lambda *handlers: Opener())
+
+    module.post_one_click_unsubscribe("https://example.test/u", timeout_ms=1000)
+
+    assert seen["headers"]["User-agent"].startswith("Mozilla/5.0")
+    assert seen["data"] == b"List-Unsubscribe=One-Click"
