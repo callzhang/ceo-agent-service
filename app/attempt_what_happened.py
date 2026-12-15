@@ -230,15 +230,13 @@ def stopped_because(runs: Sequence[Any]) -> dict[str, str]:
             }
         if detail:
             return {"kind": "rule", "code": code, "sentence": detail}
-        # A turn that reports its own failure carries a `source_code` and no
-        # written detail. Saying the code back is still specific; saying
-        # nothing is what made this page unreadable.
         source_code = str(payload.get("source_code") or "").strip()
         if source_code:
+            reported_summary = str(payload.get("reported_summary") or "").strip()
             return {
                 "kind": "agent",
                 "code": source_code,
-                "sentence": AGENT_REASON_SENTENCES.get(source_code, source_code),
+                "sentence": reported_summary or AGENT_REASON_SENTENCES.get(source_code, source_code),
             }
         return {"kind": "unknown", "code": code, "sentence": ""}
     return {"kind": "none", "code": "", "sentence": ""}

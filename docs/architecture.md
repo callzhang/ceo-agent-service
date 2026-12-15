@@ -489,7 +489,8 @@ key 是 `manual:<attempt 编号>`；该 attempt 在反馈到达之后又有一�
 失败 Reply task 的 Attention 诊断读取该任务当前执行代的最新 run，展示原始 `source_code`
 （没有时使用 `code`）、来源与明确标注为「Agent 说明」的 `reported_summary`。旧代或无法
 解析的诊断不替换任务自己的错误。展示这些字段不证明外部操作已执行，不改变拒绝、重试、
-人工决定或任务状态。
+人工决定或任务状态。失败 Attempt 的诊断也展示已记录的 Agent 说明，供操作者看到具体卡点。
+页面状态只说明处理未完成，当前可用操作由各自入口展示。
 
 定时 Agent task 的 Attention 以同一 scheduled task 最新的已派发 run 为当前状态。较早 run 的失败 Reply task 和绑定它的失败 Reply Attempt 继续保留在 History，但不增加 Attention；最新 run 失败时仍显示其失败记录。与 occurrence 关联的 `scheduled_task_execution_unavailable` 事件，如果同一 occurrence 已派发的 Reply task 当前为 `done` 或 `skipped`，即视为已被该 task 终态覆盖；比较同一事件 ID，避免 task 终态写入与错误事件写入相差数秒时留下陈旧 Attention。其他旧事件仍要求后续已派发 run 的 Reply task 终态覆盖。`scheduled-task-run:<id>` 读取错误若已无法关联到现存 run，也只保留在 History，不增加 Attention。尚未派发的触发不覆盖当前 run，pending/processing/needs_human 本身仍不构成 Attention。
 

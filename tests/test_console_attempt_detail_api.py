@@ -1799,6 +1799,12 @@ def test_attempt_detail_api_keeps_old_metrics_while_current_generation_is_pendin
 @pytest.mark.parametrize('error,refused', [
     ({'code': 'provider_risk_rejected', 'retryable': False}, True),
     ({'code': 'agent_reported_failure', 'source_code': 'provider_risk_rejected'}, True),
+    ({
+        'code': 'operation_unavailable',
+        'source': 'agent',
+        'source_code': 'operation_unavailable',
+        'reported_summary': '已定位原会议。录制接口找不到录制件，当前任务无法读取独立摘要。',
+    }, False),
     ({'code': 'source_read_failed', 'detail': 'provider_risk_rejected'}, False),
     ({'code': 'source_read_failed', 'nested': {'code': 'provider_risk_rejected'}}, False),
     (['provider_risk_rejected'], False),
@@ -1846,7 +1852,15 @@ def test_failed_attempt_rerun_presentation_uses_structured_historical_refusal(
         assert '此入口不能重放历史候选' in item['status']['message']
         assert item['actions']['rerun_block_reason'] == item['status']['message']
     else:
-        assert item['status']['message'] == '这次处理没有完成，可重新处理当前事项。'
+        assert item['status']['message'] == '这次处理没有完成。'
+    if isinstance(error, dict) and 'reported_summary' in error:
+        assert item['what_happened']['stopped_because'] == {
+            'kind': 'agent',
+            'code': 'operation_unavailable',
+            'sentence': error['reported_summary'],
+        }
+        assert error['reported_summary'] in item['failure_reason']
+        assert '重试或反馈' not in item['failure_reason']
     status, html = render_attempt_detail(store, attempt_id)
     assert status == 200
     assert (f'>{expected_label}</button>' in html) is (not refused)

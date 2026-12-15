@@ -141,7 +141,7 @@ def _status_message(
     if status == "failed":
         if rerun_block_reason:
             return rerun_block_reason, False
-        return "这次处理没有完成，可重新处理当前事项。", False
+        return "这次处理没有完成。", False
     if attention is not None:
         return "系统正在处理这条事项。", False
     return f"当前状态：{status or '未提供'}。", False

@@ -11371,11 +11371,6 @@ def _agent_failure_reason_text(
         reported_summary = (
             str(error.get("reported_summary") or "") if isinstance(error, dict) else ""
         )
-        effect = (
-            "历史候选不能直接重放；请通过正式流程提交新候选并重新审核"
-            if risk_rejected
-            else "按普通失败流程重试或反馈"
-        )
         safe_detail = detail.strip() or reported_summary.strip()
         if not safe_detail or safe_detail.startswith("处理未完成，失败代码："):
             safe_detail = _failure_code_explanation(
@@ -11385,7 +11380,10 @@ def _agent_failure_reason_text(
             AgentRole.CONSUMER: "生成回复阶段",
             AgentRole.AUDIT: "执行审计阶段",
         }.get(run.role, "Agent 执行阶段")
-        lines.append(f"{stage}：{safe_detail.rstrip('。；; ')}；{effect}。")
+        safe_detail = safe_detail.rstrip("。；; ")
+        if risk_rejected:
+            safe_detail += "；历史候选不能直接重放；请通过正式流程提交新候选并重新审核"
+        lines.append(f"{stage}：{safe_detail}。")
     if not lines:
         stored_summary = attempt.audit_summary.strip()
         stored_code = (attempt.send_error or attempt.codex_reason).strip()

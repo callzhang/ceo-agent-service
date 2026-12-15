@@ -89,6 +89,8 @@ History 的只读 `retry` 可显式绑定 `action_attempt_id` 和当前 `executi
 否则 `code`，并展示来源及「Agent 说明」`reported_summary`。因此已保存的
 `provider_risk_rejected` 不会只剩通用 `agent_reported_failure`；这些诊断不是外部效果证明。
 旧代或无法解析的诊断不替换任务错误；读取不修改状态或恢复边界。
+Attempt 停止原因的 `sentence` 优先使用本次失败已有的 `reported_summary`，没有说明时回退到错误码的解释。
+通用失败文案只说明处理未完成。重跑等操作由现有操作入口展示，运行时拒绝仍显示具体处理方式。
 
 日报的 task-bound `consumer_document_write` 回执除报告文档和 provider 写入结果外，还原样返回
 已从目标知识库完整目录解析出的 `folder` 元数据。Consumer 使用其中 provider 实际提供的
