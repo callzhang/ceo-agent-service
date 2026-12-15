@@ -568,9 +568,9 @@ def _action_links(
     sent_reply: Any,
     rerun: RerunPresentation,
     *,
+    display_status: str,
     rerun_block_reason: str = "",
     reassess_current_oa: bool = False,
-    oa_open_after_review: bool = False,
 ) -> dict[str, Any]:
     from app.audit_web import _sent_reply_has_recall_target
 
@@ -580,7 +580,7 @@ def _action_links(
         and str(getattr(attempt, "action", "") or "").strip().lower()
         == "direct_unsubscribe"
     )
-    terminal = not oa_open_after_review and status in {
+    terminal = display_status.strip().lower() in {
         "done", "sent", "skipped", "completed", "commented", "calendar", "document", "reacted",
     }
     dingtalk_url = ""
@@ -1768,9 +1768,9 @@ def build_attempt_detail(
         },
         "actions": _action_links(
             attempt, agent_sessions, reply_task, sent_reply, rerun,
+            display_status=display_status,
             rerun_block_reason=rerun_block_reason,
             reassess_current_oa=reassess_current_oa,
-            oa_open_after_review=oa_open_after_review,
         ),
         "agent_sessions": agent_sessions,
         "runtime_attempts": runtime_attempts,

@@ -2287,6 +2287,8 @@ Consumer 的业务核心输出统一为 `action/reason/target/payload/evidence_r
 
 普通钉钉任务确认原邮件仍待本人审批或回复、且当前任务不能回复原邮件时，可用 `handoff_email_approval` 经现有审核流程生成控制台「待本人处理」。待办绑定原钉钉触发消息，原邮件作为判断证据。会话与邮件仍各自保留原业务状态。 通过已绑定的邮件或会议纪要核对办结时，设备端模型选择原文段落。服务回读核实来源版本并保存该段原文，只关闭同一事项的当前本地提醒。
 
+Attempt 详情的操作区使用与状态标签相同的当前展示状态。审核通过的本人交接如果仍有待办，状态和操作区都提示需要处理，Agent 的内部运行结果仍在处理历史中保留。
+
 对于钉钉消息生产或补查生成的任务，手动重跑时，新执行代按原生产任务当前绑定的 Skill 重新冻结快照。原始钉钉消息、来源调度记录和原提示词继续保留。原生 Consumer 使用与结构化动作定义一致的已提交 JSON Schema。
 
 Purpose 等待在业务动作成功完成或经审核 no_action 后关闭活动调度；原次数和期限保留，显式重新等待同一回执也不清零。恢复旧候选时省略不存在的 purpose_output 元数据，保持原候选字节及摘要。字段、动作表、JSON 示例和计数边界见 [Consumer purpose 输出与权限重试](consumer-purpose-output.md)；发布证据见 [验证记录](archive/records/consumer-purpose-actions-validation.md)。

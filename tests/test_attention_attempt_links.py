@@ -346,6 +346,10 @@ def test_operator_handoff_only_leaves_current_unsent_request_in_attention(tmp_pa
             assert row['status'] == 'pending'
             _, detail = build_attempt_detail(store, stored.id)
             assert detail['status']['raw'] == 'pending'
+            assert detail['operator_reminder']['open']
+            assert not detail['actions']['terminal']
+            assert detail['actions']['action_label'] == '需要处理'
+            assert not detail['actions']['can_rerun']
             assert detail['delivery'] is None
         return
     attempt = store.finalize_orchestrated_reply_task(
@@ -371,6 +375,7 @@ def test_operator_handoff_only_leaves_current_unsent_request_in_attention(tmp_pa
             assert status == 200
             assert detail['status']['raw'] == 'pending'
             assert detail['status']['message'] == '待本人处理。请在原邮件中审阅并回复审批意见。'
+            assert not detail['actions']['terminal']
             assert detail['delivery'] is None
     else:
         assert rows == []
@@ -594,6 +599,7 @@ def test_manual_reminder_close_and_undo_preserve_attempts_and_new_work(tmp_path)
         assert reminder_events(record.resolution)[0]["message"] == "Handled in person"
     status, detail = build_attempt_detail(store, newest)
     assert status == 200 and detail["operator_reminder"]["can_undo"]
+    assert detail["actions"]["terminal"]
     with pytest.raises(ValueError):
         store.change_operator_reminder(failure)
 
