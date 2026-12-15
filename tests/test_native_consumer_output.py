@@ -17,8 +17,12 @@ from app.native_agent_output import (
 
 
 def _event(value):
+    return _text_event(json.dumps(value, ensure_ascii=False))
+
+
+def _text_event(text):
     return json.dumps({"type": "item.completed", "item": {
-        "type": "agent_message", "text": json.dumps(value, ensure_ascii=False),
+        "type": "agent_message", "text": text,
     }}, ensure_ascii=False)
 
 
@@ -416,6 +420,37 @@ def test_native_consumer_rejects_malformed_suffix_instead_of_salvaging_it():
     native = _consumer()
     with pytest.raises(ResultParseError):
         parse_native_output(_event(native)[:-2] + "}")
+
+
+@pytest.mark.parametrize("prefix", [
+    pytest.param("已查看报销依据，以下是拟处理方案。\n\n", id="415744-commentary-before-fence"),
+    pytest.param("", id="415746-fence-only"),
+])
+def test_native_consumer_accepts_the_same_proposal_in_a_json_code_block(prefix):
+    native = _consumer(
+        "reply",
+        target={"conversation_id": "chat-1", "message_id": "message-1"},
+        payload={"content": "请补充附件原件和报销日期。"},
+    )
+    payload = json.dumps(native, ensure_ascii=False, indent=2)
+    fenced = _text_event(f"{prefix}```json\n{payload}\n```")
+
+    result = parse_native_result(fenced, "consumer", parser=_parse_consumer_result)
+    assert result == parse_native_result(_event(native), "consumer", parser=_parse_consumer_result)
+    assert result.proposal.actions[0].payload["content"] == "请补充附件原件和报销日期。"
+
+
+@pytest.mark.parametrize("wrap", [
+    pytest.param(lambda payload: f"```json\n{payload[:-1]}\n```", id="truncated-object"),
+    pytest.param(lambda payload: f"```json\n{payload[:-1]},}}\n```", id="trailing-comma"),
+    pytest.param(lambda payload: f"```json\n{payload}\n```\n{{}}", id="two-objects"),
+    pytest.param(lambda payload: f"{payload}\n{payload}", id="identical-objects"),
+])
+def test_native_consumer_does_not_repair_or_choose_between_json_objects(wrap):
+    payload = json.dumps(_consumer())
+
+    with pytest.raises(ResultParseError, match="native result failed current Consumer wire contract"):
+        parse_native_output(_text_event(wrap(payload)))
 
 
 @pytest.mark.parametrize("purpose", ["general", "oa"])

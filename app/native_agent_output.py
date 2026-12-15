@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import TypeVar
 
 from pydantic import JsonValue, RootModel, ValidationError
+from robust_json import extract_all
 
 from app.agent_result import ResultParseError, parse_agent_text_result
 from app.agent_wire_contracts import AuditAgentWireResult, consumer_wire_model
@@ -233,6 +234,24 @@ class _NativeObject(RootModel[dict[str, JsonValue]]):
     pass
 
 
+def _parse_native_object(text: str) -> dict[str, JsonValue]:
+    try:
+        return _NativeObject.model_validate_json(text).root
+    except ValidationError as exc:
+        if any(error["type"] != "json_invalid" for error in exc.errors(include_input=False)):
+            raise
+        fragments = extract_all(text, allow_partial=False)
+        if len(fragments) != 1 or fragments[0].is_partial:
+            raise
+        fragment = fragments[0]
+        # The extractor can deduplicate identical objects at different offsets.
+        # A duplicate occurrence still makes the submitted result ambiguous.
+        for remainder in (text[:fragment.start], text[fragment.end:]):
+            if any(other.text.strip() for other in extract_all(remainder, allow_partial=False)):
+                raise
+        return _NativeObject.model_validate_json(text[fragment.start:fragment.end]).root
+
+
 def parse_native_output(raw: str, role: str = "consumer", *, purpose: str = "general") -> str:
     """Restore lossless JSON objects, then enforce the complete wire contract."""
     if role == "audit":
@@ -251,7 +270,7 @@ def parse_native_output(raw: str, role: str = "consumer", *, purpose: str = "gen
             ) from exc
         raise
     try:
-        native = _NativeObject.model_validate_json(candidate).root
+        native = _parse_native_object(candidate)
         if role == "audit":
             native_schema = native_output_schema("audit")
             restored_native = _decode(native, native_schema, native_schema["$defs"])

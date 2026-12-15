@@ -149,7 +149,9 @@ Runtime Context 对没有 `enabled_tools` 限制的 server 声明 `mcp__<server>
 Codex Consumer 命令按当前 `consumer_purpose` 选择 general/OA 原生输出 Schema，并在模型输出后
 把动态 JSON 键值条目无损还原，再交给现有严格 wire/Pydantic 解析器；OA 动作仍按原有
 action-specific target/payload 合同校验。已完成运行结果的 schema identity 绑定实际提交的 Schema
-字节，避免用旧自由格式结果恢复新原生格式运行。Consumer 的 Codex 与 Claude 原生 schema 路线不再把同一份 Pydantic wire schema 重复放进服务 Developer 文本；Friday 无原生 schema 的路线仍保留完整文本，Audit 输入不变。预览及运行快照使用同一路线装配。所有 Consumer 继续共用“不得直接发送对外消息、邮件或执行审批”的约束；解析、业务判断、审核与 SystemExecutor 外部动作流程不变。
+字节，避免用旧自由格式结果恢复新原生格式运行。Consumer 的 Codex 与 Claude 原生 schema 路线不再把同一份 Pydantic wire schema 重复放进服务 Developer 文本；Friday 无原生 schema 的路线仍保留完整文本，Audit 输入不变。预览及运行快照使用同一路线装配。所有 Consumer 继续共用“不得直接发送对外消息、邮件或执行审批”的约束。
+
+Codex 的 Consumer 和 Audit 共用原生结果解析入口。最终文本有 JSON 语法错误时，入口用已有的 `robust-json-parser` 定位唯一完整对象，把原文交给同一个 Pydantic 解析器。无完整对象、有多个对象或对象本身语法无效时，沿用原有结果失败处理。业务判断、审核与 SystemExecutor 外部动作流程沿用原契约。
 
 通用 Consumer 的 `plan` 在原生输出中仍需完整 `payload`。通过动作合同校验后，若它与生成的 `proposal` 在完整 JSON 中一致，候选只在 `proposal` 中保存这份计划，`purpose_output` 保留用途、原因、目标和证据引用。JSON 有差异的 `plan` 与其他动作继续保存原 `purpose_output.payload`。服务预备后的最终正文在 `proposal` 中送审和执行，完整来源绑定、凭据校验和 64 KiB UTF-8 候选上限沿用现有规则。历史候选继续按原样读取。
 
