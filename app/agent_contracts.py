@@ -377,6 +377,9 @@ _ACTION_REQUIRED_STRINGS = {
         ("reaction_target_invalid", ("target.conversation_id", "target.message_id")),
         ("text_emotion_parameters_invalid", ("payload.text", "payload.emotion_id", "payload.emotion_name", "payload.background_id")),
     ),
+    ("dingtalk-chat", "create_message_text_emotion"): (
+        ("text_emotion_creation_parameters_invalid", ("payload.text", "payload.emotion_name")),
+    ),
     ("dingtalk-calendar", "respond_calendar_event"): (
         ("calendar_response_identity_missing_or_invalid", ("target.event_id",)),
     ),
@@ -399,6 +402,13 @@ def static_action_field_error(action: ProposedAction) -> tuple[str, str] | None:
                 return code, f"{description} requires {path} as a nonempty string"
     if pair == ("dingtalk-doc", "create_document") and set(action.target) != {"name"}:
         return "document_creation_parameters_invalid", f"{description} requires exactly target.name"
+    if pair == ("dingtalk-chat", "create_message_text_emotion") and (
+        action.target != {"resource": "text_emotion_template"}
+        or not isinstance(action.payload.get("background_id", ""), str)
+    ):
+        return "text_emotion_creation_parameters_invalid", (
+            f"{description} requires target {{resource: text_emotion_template}} and a string payload.background_id"
+        )
     if pair == ("dingtalk-calendar", "respond_calendar_event"):
         from app.dingtalk_models import DINGTALK_CALENDAR_RESPONSE_STATUSES
 
