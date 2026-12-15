@@ -99,7 +99,9 @@ class EmailSourceReader:
                         original_from_message(message, reference)
         finally:
             source.logout()
-        if self.store.get_email_source_locations(keys) != locations:
+        # observed_at is refreshed by every mailbox scan; only the fields that
+        # identify the message count as a change.
+        if _source_identity(self.store.get_email_source_locations(keys)) != _source_identity(locations):
             raise LookupError("email source location changed during read")
         return messages
 
@@ -188,3 +190,10 @@ def _parse_source_location_timestamp(value: object) -> datetime:
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.astimezone(timezone.utc)
+
+
+def _source_identity(locations: dict) -> dict:
+    return {
+        key: {name: value for name, value in row.items() if name not in {"observed_at", "updated_at"}}
+        for key, row in locations.items()
+    }
