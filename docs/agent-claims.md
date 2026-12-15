@@ -62,6 +62,7 @@ reverts committed work they did not author.
 
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
+| codex-dingtalk-uncertain-send-result | app/agent_orchestrator.py; scoped orchestration regressions; related architecture and runtime paragraphs | Preserve the executor's inconclusive DingTalk delivery result without repeating Consumer/Audit. Read-only production diagnosis. | 2026-12-14 |
 
 
 
