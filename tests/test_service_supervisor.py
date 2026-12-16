@@ -184,6 +184,7 @@ def test_supervisor_restarts_only_the_child_that_exits(monkeypatch, capsys):
     )
     handlers = {}
     commands = []
+    worker_exits = []
     sleep_calls = 0
 
     def register_signal(current_signal, handler):
@@ -218,6 +219,7 @@ def test_supervisor_restarts_only_the_child_that_exits(monkeypatch, capsys):
         ["email-worker"],
         popen=popen,
         sleep=sleep,
+        report_worker_exit=worker_exits.append,
     )
 
     assert result == 0
@@ -236,6 +238,7 @@ def test_supervisor_restarts_only_the_child_that_exits(monkeypatch, capsys):
         ("email-worker",),
     ]
     assert "child worker exited returncode=7" in capsys.readouterr().out
+    assert worker_exits == ["任务工作进程已退出（退出码 7）"]
 
 
 def test_supervisor_restarts_only_email_worker_and_stops_all_children(monkeypatch):
@@ -418,7 +421,7 @@ def test_main_supervises_email_worker(monkeypatch, tmp_path):
     monkeypatch.setattr(
         service_supervisor,
         "run_supervisor",
-        lambda *commands: calls.append(commands) or 0,
+        lambda *commands, **_kwargs: calls.append(commands) or 0,
     )
     monkeypatch.setattr(
         service_supervisor.subprocess,

@@ -62,13 +62,18 @@ class EmailSourceReader:
             "recipients": list(_named_recipients(message, "toRecipients")),
         }
 
-    def read(self, account_id: str, stable_message_identity: str) -> dict[str, object]:
-        return self.read_many(account_id, [stable_message_identity])[
-            stable_message_identity
-        ]
+    def read(
+        self, account_id: str, stable_message_identity: str, *, unsubscribe_reference: str = "",
+    ) -> dict[str, object]:
+        return self._read(account_id, [stable_message_identity], unsubscribe_reference)[stable_message_identity]
 
     def read_many(
         self, account_id: str, stable_message_identities: list[str]
+    ) -> dict[str, dict[str, object]]:
+        return self._read(account_id, stable_message_identities)
+
+    def _read(
+        self, account_id: str, stable_message_identities: list[str], unsubscribe_reference: str = "",
     ) -> dict[str, dict[str, object]]:
         """Read a finite account batch through one source lease; retain no cache."""
         identities = list(dict.fromkeys(stable_message_identities))
@@ -83,7 +88,7 @@ class EmailSourceReader:
             raise LookupError("email source account is unavailable")
         source = self.source_factory(account)
         try:
-            messages = self._read_locations(source, account_id, locations, identities)
+            messages = self._read_locations(source, account_id, locations, identities, unsubscribe_reference)
             from app.email_body_source import original_from_message
 
             for identity, message in messages.items():
@@ -94,15 +99,19 @@ class EmailSourceReader:
                         original_from_message(message, reference)
         finally:
             source.logout()
-        if self.store.get_email_source_locations(keys) != locations:
+        # observed_at is refreshed by every mailbox scan; only the fields that
+        # identify the message count as a change.
+        if _source_identity(self.store.get_email_source_locations(keys)) != _source_identity(locations):
             raise LookupError("email source location changed during read")
         return messages
 
     @classmethod
-    def _read_locations(cls, source, account_id, locations, identities):
+    def _read_locations(cls, source, account_id, locations, identities, unsubscribe_reference=""):
         if len(identities) == 1:
             identity = identities[0]
-            return {identity: cls._read_location(source, locations[(account_id, identity)], identity)}
+            return {identity: cls._read_location(
+                source, locations[(account_id, identity)], identity, unsubscribe_reference,
+            )}
         resolved = {identity: cls._resolve_location(source, locations[(account_id, identity)])
                     for identity in identities}
         try:
@@ -155,19 +164,18 @@ class EmailSourceReader:
         return locator, same_folder_lookup, folder
 
     @classmethod
-    def _read_location(cls, source, location, stable_message_identity):
+    def _read_location(cls, source, location, stable_message_identity, unsubscribe_reference=""):
+        options = {"stable_message_identity": stable_message_identity}
+        if unsubscribe_reference:
+            options["unsubscribe_reference"] = unsubscribe_reference
         locator, same_folder_lookup, folder = cls._resolve_location(source, location)
         try:
-            return source.fetch_message(
-                locator, stable_message_identity=stable_message_identity
-            )
+            return source.fetch_message(locator, **options)
         except LookupError:
             if not same_folder_lookup:
                 raise
             current = source.locate_message(locator, folder=folder)
-            return source.fetch_message(
-                current, stable_message_identity=stable_message_identity
-            )
+            return source.fetch_message(current, **options)
 
 
 def _parse_source_location_timestamp(value: object) -> datetime:
@@ -182,3 +190,10 @@ def _parse_source_location_timestamp(value: object) -> datetime:
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.astimezone(timezone.utc)
+
+
+def _source_identity(locations: dict) -> dict:
+    return {
+        key: {name: value for name, value in row.items() if name not in {"observed_at", "updated_at"}}
+        for key, row in locations.items()
+    }

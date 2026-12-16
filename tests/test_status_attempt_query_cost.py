@@ -113,3 +113,24 @@ def test_reply_attempt_status_does_not_repeat_projection_for_each_aggregate(
 
     assert snapshot["counts"] == {"failed": 80, "sent": 4000}
     assert status_reads < 8 * 4080
+
+
+def test_queue_snapshot_reads_delivery_identity_once_for_all_failed_triggers(tmp_path, monkeypatch):
+    store = AutoReplyStore(tmp_path / "status.sqlite3")
+    _seed_attempt_history(store, failed=80, sent=0)
+    monkeypatch.setattr(audit_web, "SENT_REPLY_SQL", """
+        select read_receipt_identity(conversation_id) as conversation_id, trigger_message_id
+        from receipt_history
+    """)
+
+    with store._connect() as db:
+        db.execute("create temp table receipt_history(conversation_id, trigger_message_id)")
+        receipts = [(f"other-{index}", f"trigger-{index}") for index in range(160)]
+        receipts.extend([("failure-0", "trigger-0"), ("failure-0", "trigger-0")])
+        db.executemany("insert into receipt_history values (?, ?)", receipts)
+        identity_reads = []
+        db.create_function("read_receipt_identity", 1, lambda value: identity_reads.append(value) or value)
+        snapshot = audit_web._reply_attempt_queue_snapshot(db)
+
+    assert snapshot["counts"] == {"failed": 79, "recovered": 1}
+    assert len(identity_reads) == len(receipts)

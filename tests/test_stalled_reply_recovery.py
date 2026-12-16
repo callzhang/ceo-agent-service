@@ -79,18 +79,21 @@ def test_recovery_rejects_changed_live_or_effectful_task_without_mutation(tmp_pa
     assert store.get_agent_run(run.id).status == "running"
 
 
-def test_stalled_recovery_api_requires_explicit_current_generation(tmp_path):
+def test_stalled_recovery_uses_the_common_entry(tmp_path):
     store, task, run, runtime, now = fixture_task(tmp_path)
     app = FastAPI()
     register_history_task_routes(app, lambda: store)
     client = TestClient(app)
-    url = f"/api/console/history/tasks/{task.id}/recover-stalled"
+    retired_url = f"/api/console/history/tasks/{task.id}/recover-stalled"
+    assert client.post(retired_url, json={"execution_generation": task.execution_generation}).status_code == 404
+    url = f"/api/console/recovery/reply-task/{task.id}"
+    binding = {"operation": "resume_stalled", "run_id": run.id, "execution_generation": task.execution_generation}
     assert client.post(url, json={}).status_code == 422
-    assert client.post(url, json={"execution_generation": "wrong"}).status_code == 409
-    response = client.post(url, json={"execution_generation": task.execution_generation})
+    assert client.post(url, json={**binding, "execution_generation": "wrong"}).status_code == 409
+    response = client.post(url, json=binding)
     assert response.status_code == 200, response.text
-    assert response.json()["item"]["status"] == "pending"
-    assert client.post(url, json={"execution_generation": task.execution_generation}).status_code == 409
+    assert response.json()["item"]["current"]["status"] == "pending"
+    assert client.post(url, json=binding).status_code == 409
 
 
 @pytest.mark.parametrize("effect", ["prepared_intent", "delivery"])
@@ -193,3 +196,34 @@ def test_older_generation_started_effect_blocks_recovery(tmp_path):
     with pytest.raises(ValueError, match="started an external action"):
         recover_stalled_reply_task(store, task.id, expected_execution_generation=task.execution_generation, now=now)
     assert store.get_reply_task(task.id).status == "processing"
+
+
+@pytest.mark.parametrize("effect_after_preview", [False, True])
+def test_common_stalled_recovery_binds_preview_to_current_run(tmp_path, effect_after_preview):
+    store, task, run, runtime, now = fixture_task(tmp_path)
+    app = FastAPI()
+    register_history_task_routes(app, lambda: store)
+    client = TestClient(app)
+    url = f"/api/console/recovery/reply-task/{task.id}"
+
+    preview = client.get(url).json()["item"]
+    operation, = preview["operations"]
+    assert operation["operation"] == "resume_stalled"
+    assert operation["run_id"] == run.id
+    assert store.get_reply_task(task.id).status == "processing"
+    binding = {"operation": operation["operation"], "run_id": run.id,
+               "execution_generation": preview["execution_generation"]}
+
+    wrong_operation = client.post(url, json={**binding, "operation": "retry_current_input"})
+    assert wrong_operation.status_code == 409
+    if effect_after_preview:
+        with store._connect() as db:
+            db.execute("update runtime_attempts set first_effect_started_at=? where id=?",
+                       (now.isoformat(), runtime.id))
+
+    applied = client.post(url, json=binding)
+    assert applied.status_code == (409 if effect_after_preview else 200), applied.text
+    assert store.get_reply_task(task.id).status == ("processing" if effect_after_preview else "pending")
+    assert store.get_reply_task(task.id).execution_generation == task.execution_generation
+    assert client.get(url).json()["item"]["operations"] == []
+    assert client.post(url, json=binding).status_code == 409

@@ -40,7 +40,6 @@ MAX_TURNS_PER_PROCESS = 32
 # retries have their own budget and never consume these.
 MAX_CONTENT_FEEDBACK_CYCLES = 10
 # Re-prompting the Consumer to confirm an uncertain message delivery.
-MAX_UNCERTAIN_DELIVERY_REVISIONS = 3
 MAX_ROLE_ATTEMPTS_PER_PROCESS = 2
 # A role is allowed one initial turn and three retries in the same proposal.
 MAX_CONSECUTIVE_FAILED_TURNS = MAX_AUTOMATIC_ATTEMPTS
@@ -353,6 +352,12 @@ class AgentOrchestrator:
                 )
                 if executed.error.code == "business_state_changed":
                     state = self._business_revision(state)
+                elif executed.error.code == "external_action_reconciliation_incomplete":
+                    # Readback could not tell whether the earlier attempt took
+                    # effect; sending again could duplicate it.
+                    return self._candidate_terminal(
+                        state, "needs_human", executed.error, executed
+                    )
                 elif executed.error.code == "external_action_input_invalid":
                     # Derive the correction from persisted execution evidence,
                     # including after a process restart.
@@ -360,15 +365,9 @@ class AgentOrchestrator:
                 elif (
                     executed.outcome == "failed"
                     and executed.error.code == "external_action_uncertain"
-                    and (receipt_feedback := _message_receipt_feedback(state.consumer_result))
+                    and _is_single_dingtalk_message(state.consumer_result)
                 ):
-                    state = _NextConsumer(
-                        state.consumer_run.proposal_revision + 1,
-                        state.audit_run.id,
-                        receipt_feedback,
-                        stage_index=state.consumer_result.stage_index,
-                        predecessor_review_id=state.consumer_result.predecessor_review_id,
-                    )
+                    return self._candidate_terminal(state, "failed_terminal", executed.error, executed)
                 elif (
                     executed.outcome == "executed"
                     and (state.consumer_result.purpose_output or {}).get("action") == "request_access"
@@ -612,12 +611,6 @@ class AgentOrchestrator:
                     feedback = _action_validation_feedback(
                         SystemExecutionResult.model_validate_json(execution["result_json"])
                     )
-            if feedback is None and parent and parent.status == "completed":
-                uncertain_delivery = self._uncertain_message_delivery(parent)
-                feedback = (
-                    uncertain_delivery["feedback"]
-                    if uncertain_delivery is not None else None
-                )
             # Technical attempts stay in the same revision and use its original
             # parent; they do not spend a content feedback cycle.
             return _NextConsumer(
@@ -683,6 +676,12 @@ class AgentOrchestrator:
                 cycles,
                 result,
             )
+        if result.outcome is ConsumerOutcome.NO_ACTION and parent:
+            # Older workers asked an Agent to check delivery after dispatch.
+            # Its follow-up cannot settle the original execution.
+            unresolved = self._unresolved_dingtalk_delivery(parent, cycles)
+            if unresolved is not None:
+                return unresolved
         candidate = self.store.persist_review_candidate(task, consumer, result)
         purpose_action = (result.purpose_output or {}).get("action")
         if purpose_action == "request_access":
@@ -818,37 +817,11 @@ class AgentOrchestrator:
         if result.outcome is ConsumerOutcome.RETRY:
             return self._purpose_retry_state(task, state)
         if result.outcome is ConsumerOutcome.NO_ACTION:
-            uncertain_delivery = self._uncertain_message_delivery(parent)
-            if uncertain_delivery is not None:
-                if (
-                    consumer.proposal_revision
-                    - uncertain_delivery["proposal_revision"]
-                    >= MAX_UNCERTAIN_DELIVERY_REVISIONS
-                ):
-                    return self._candidate_terminal(
-                        state,
-                        "failed_terminal",
-                        AgentError(code="external_action_uncertain", retryable=False),
-                    )
-                return _NextConsumer(
-                    consumer.proposal_revision + 1,
-                    audit.id,
-                    uncertain_delivery["feedback"],
-                    stage_index=result.stage_index,
-                    predecessor_review_id=result.predecessor_review_id,
-                )
             return self._candidate_terminal(state, "no_action", review_result.error)
         execution = self.store.get_candidate_execution(candidate["id"])
-        if execution and execution["status"] == "uncertain":
-            feedback = _message_receipt_feedback(result)
-            if feedback is not None:
-                return _NextConsumer(
-                    consumer.proposal_revision + 1,
-                    audit.id,
-                    feedback,
-                    stage_index=result.stage_index,
-                    predecessor_review_id=result.predecessor_review_id,
-                )
+        if execution and execution["status"] == "uncertain" and _is_single_dingtalk_message(result):
+            executed = SystemExecutionResult.model_validate_json(execution["result_json"])
+            return self._candidate_terminal(state, "failed_terminal", executed.error, executed)
         if execution and execution["status"] in (
             "done",
             "skipped",
@@ -1216,32 +1189,13 @@ class AgentOrchestrator:
             result = SystemExecutionResult.model_validate_json(execution["result_json"])
             if result.error.code == "business_state_changed" and result.external_result:
                 changes = (*changes, result.external_result.live_result_reference)
-        uncertain_delivery = self._uncertain_message_delivery(
-            self.store.get_agent_run(parent_id, load_events=False)
-            if parent_id else None
-        )
-        if uncertain_delivery is not None:
-            candidate_id = uncertain_delivery["candidate_id"]
-            receipts[f"uncertain:{candidate_id}"] = PriorReceipt(
-                receipt_id=f"uncertain:{candidate_id}",
-                operation="dingtalk_message_delivery_verification",
-                summary=json.dumps({
-                    "state": "uncertain",
-                    "instruction": (
-                        "A prior accepted message send has no verified delivery receipt. "
-                        "Reconcile its provider task/readback before proposing any new send."
-                    ),
-                    "execution_summary": uncertain_delivery["execution_summary"],
-                }, ensure_ascii=False),
-                completed=False,
-            )
         return replace(context,
             prior_receipts=tuple(receipts.values()),
             prior_human_decisions=tuple(self.store.list_human_decision_evidence(task.id)),
             business_state_changes=changes,
         )
 
-    def _uncertain_message_delivery(self, audit_run):
+    def _unresolved_dingtalk_delivery(self, audit_run, feedback_cycles):
         while audit_run is not None and audit_run.status == "completed":
             review = self.store.get_candidate_review_for_audit_run(audit_run.id)
             execution = (
@@ -1257,17 +1211,13 @@ class AgentOrchestrator:
                 )
                 if original is not None and original.status == "completed":
                     result = self._consumer_result(original)
-                    feedback = _message_receipt_feedback(result)
-                    if feedback is not None:
-                        execution_result = SystemExecutionResult.model_validate_json(
-                            execution["result_json"]
+                    if _is_single_dingtalk_message(result):
+                        executed = SystemExecutionResult.model_validate_json(execution["result_json"])
+                        state = _NextExecution(
+                            original, audit_run, result, self._audit_result(audit_run),
+                            review["candidate_id"], review["id"], feedback_cycles,
                         )
-                        return {
-                            "candidate_id": review["candidate_id"],
-                            "execution_summary": execution_result.summary,
-                            "feedback": feedback,
-                            "proposal_revision": original.proposal_revision,
-                        }
+                        return self._candidate_terminal(state, "failed_terminal", executed.error, executed)
             consumer = (
                 self.store.get_agent_run(
                     audit_run.parent_agent_run_id, load_events=False
@@ -1636,30 +1586,14 @@ def _action_validation_feedback(execution: SystemExecutionResult) -> AuditFeedba
     )
 
 
-def _message_receipt_feedback(result: ConsumerAgentResult) -> AuditFeedback | None:
+def _is_single_dingtalk_message(result: ConsumerAgentResult) -> bool:
     proposal = result.proposal
     if proposal is None or len(proposal.actions) != 1:
-        return None
+        return False
     action = proposal.actions[0]
-    if action.capability != "dingtalk-chat" or action.operation not in {
+    return action.capability == "dingtalk-chat" and action.operation in {
         "send_message", "send_group_message", "send_direct_message", "reply_to_message",
-    }:
-        return None
-    return AuditFeedback(
-        rule="A message send without a verified provider receipt is not successful.",
-        observation=(
-            "System Execution accepted this message action but could not verify that it "
-            "was delivered."
-        ),
-        requested_revision=(
-            "Check with dws whether the message was actually sent, and do not resend until "
-            "you know. If it was sent, or you cannot tell, return no_action and say which. "
-            "If it was not sent and the source request is still current, propose it again "
-            "for Audit to review. If the source request has expired or its OA source is "
-            "terminal, return no_action. Never claim a send you did not see; the provider "
-            "may return the message without the service's feedback-link suffix."
-        ),
-    )
+    }
 
 
 def _failure_status(error: AgentError) -> str:

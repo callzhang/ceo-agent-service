@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { EmailClassificationListParams } from "../api/console";
-const api = vi.hoisted(() => Object.fromEntries(["listEmailClassifications", "confirmEmailClassification", "listEmailConfigs", "saveEmailConfig", "createEmailCategory", "listEmailLearning", "requestEmailTraining", "previewEmailTraining", "getEmailClassification", "getEmailUnsubscribeEntryUrl", "setEmailProviderSignal", "getEmailProcessingProgress", "getEmailModelVersion", "saveEmailRuntimeMode", "saveEmailPromotionConfig", "listEmailCategoryHistory", "markEmailRead"].map(key => [key, vi.fn()])));
+const api = vi.hoisted(() => Object.fromEntries(["listEmailClassifications", "confirmEmailClassification", "listEmailConfigs", "saveEmailConfig", "createEmailCategory", "listEmailLearning", "requestEmailTraining", "previewEmailTraining", "getEmailClassification", "setEmailProviderSignal", "getEmailProcessingProgress", "getEmailModelVersion", "saveEmailRuntimeMode", "saveEmailPromotionConfig", "listEmailCategoryHistory", "markEmailRead", "getResource", "command"].map(key => [key, vi.fn()])));
 vi.mock("../api/console", async importOriginal => ({ ...await importOriginal<object>(), ...api }));
 import { EmailPage } from "./EmailPage";
 const idleProgress = { window_hours: 24, throughput: {window_minutes: 30, finished: 0, per_minute: 0, median_seconds: null}, provider_actions: {done: 0, pending: 0, processing: 0, failed: 0, skipped: 0, failed_retriable: 0, failed_not_retriable: 0}, provider_action_backlog: {pending: 0, processing: 0}, classification_queue: {pending: 0, processing: 0}, unsubscribe_queue: {pending: 0, processing: 0}, waiting_for_owner: 0, scans: [] };
@@ -333,8 +333,7 @@ it("returns to a legal previous page after removing the last item",async()=>{
 it("shows the unsubscribe link and evidence without opening anything, and links the verified Attempt",async()=>{
   const user=userEvent.setup();
   api.listEmailClassifications.mockResolvedValue({items:[{...row("1"),important:null,provider_classification:{state:"categorized",category_key:"legal",important:null}}],meta:{page:1,page_size:50,total:1}});
-  api.getEmailClassification.mockResolvedValue({item:{...row("1"),message_text:"正文",recipients:["legal@example.com"],cc:"cc@example.com",description_version:"desc-v7",action_plan:{action_plan_id:"plan-full-id",action_plan_version:7,actions:["move","unsubscribe"]}},provider_classification:{state:"categorized",category_key:"legal",important:null,observed_at:"2026-09-08T00:00:00Z"},observability:[{kind:"unsubscribe",status:"done",lifecycle_version:"email_unsubscribe_audited_v2",result_text:"退订成功",task_id:42,task_status:"done",consumer_run_ids:[101],audit_run_ids:[102],attempt_ids:[9205],receipt_id:"receipt-2",observation_digest:"digest-2",evidence:"最终结果页：已成功退订",steps:[{sequence:1,operation:"open_entry",state:"done",reference:"receipt-2"}]}]});
-  api.getEmailUnsubscribeEntryUrl.mockResolvedValue("https://example.test/unsubscribe?token=fixture");
+  api.getEmailClassification.mockResolvedValue({item:{...row("1"),message_text:"正文",recipients:["legal@example.com"],cc:"cc@example.com",description_version:"desc-v7",action_plan:{action_plan_id:"plan-full-id",action_plan_version:7,actions:["move","unsubscribe"]}},provider_classification:{state:"categorized",category_key:"legal",important:null,observed_at:"2026-09-08T00:00:00Z"},unsubscribe_entry:{available:true,reason:null},observability:[{kind:"unsubscribe",status:"done",lifecycle_version:"email_unsubscribe_audited_v2",result_text:"退订成功",task_id:42,task_status:"done",consumer_run_ids:[101],audit_run_ids:[102],attempt_ids:[9205],receipt_id:"receipt-2",observation_digest:"digest-2",evidence:"最终结果页：已成功退订",steps:[{sequence:1,operation:"open_entry",state:"done",reference:"receipt-2"}]}]});
   show();await user.click(await screen.findByRole("button",{name:"打开邮件 邮件1"}));
   const drawer=await screen.findByRole("region",{name:"邮件详情"});
   await within(drawer).findByRole("region",{name:"处理记录"});
@@ -342,11 +341,10 @@ it("shows the unsubscribe link and evidence without opening anything, and links 
   expect(drawer).toHaveTextContent("plan-full-id");expect(drawer).toHaveTextContent("版本 7");
   expect(drawer).toHaveTextContent("Consumer run：101");expect(drawer).toHaveTextContent("Audit run：102");expect(drawer).toHaveTextContent("receipt-2");expect(drawer).toHaveTextContent("digest-2");
   expect(within(drawer).getByRole("link",{name:"查看处理过程 · Attempt #9205 ↗"})).toHaveAttribute("href","/attempts/9205");
-  const link=await within(drawer).findByRole("link",{name:"退订入口地址"});
-  expect(link).toHaveAttribute("href","https://example.test/unsubscribe?token=fixture");
-  expect(link).toHaveTextContent("https://example.test/unsubscribe?token=fixture");
+  const link=await within(drawer).findByRole("link",{name:"打开退订页"});
+  expect(link).toHaveAttribute("href","/api/console/email/classifications/1/unsubscribe-entry?navigate=true");
+  expect(link).not.toHaveTextContent("token");
   expect(link).toHaveAttribute("target","_blank");expect(link).toHaveAttribute("rel","noopener noreferrer");
-  expect(api.getEmailUnsubscribeEntryUrl).toHaveBeenCalledWith("1",expect.any(AbortSignal));
   expect(within(drawer).queryByRole("button",{name:"复制地址"})).not.toBeInTheDocument();
   expect(within(drawer).getByRole("region",{name:"邮箱观察事实"})).toHaveTextContent("legal");
   expect(within(drawer).getByText("Star：未同步")).toBeInTheDocument();
@@ -372,7 +370,6 @@ it("shows each unsubscribe record's outcome in the 退订记录 list instead of 
 it("shows the 处理记录 before the original text on one open page, with nothing collapsed",async()=>{
   api.listEmailClassifications.mockResolvedValue({items:[row("1","processed")],meta:{page:1,page_size:50,total:1}});
   api.getEmailClassification.mockResolvedValue({item:{...row("1","processed"),message_text:"邮件正文内容",quoted_text:"被引用的内容",recipients:["a@example.com"]},provider_classification:null,observability:[{kind:"unsubscribe",status:"done",outcome:"done"}]});
-  api.getEmailUnsubscribeEntryUrl.mockResolvedValue("https://example.test/u");
   show("/email?tab=all&selected=1");
   const drawer=await screen.findByRole("region",{name:"邮件详情"});
   const activity=await within(drawer).findByRole("region",{name:"处理记录"});
@@ -731,7 +728,6 @@ it("shows the mailbox actions of a message in its detail, with whether a failed 
   expect(line).toHaveTextContent("移动 失败，不会重试：provider_read_failed:ImapMessageUnavailable（已试 3 次仍失败，不再自动重试）；标已读 待执行");
 });
 it("shows why an unsubscribe task failed even without a page receipt to explain it",async()=>{
-  api.getEmailUnsubscribeEntryUrl.mockResolvedValue("https://example.test/unsubscribe?token=fixture");
   api.getEmailClassification.mockResolvedValue({item:{...row("1"),message_text:"正文",recipients:[]},observability:[{kind:"unsubscribe",operation:"unsubscribe",status:"failed",task_id:99,task_status:"failed",error:"email_unsubscribe_browser_timeout"}]});
   show("/email?tab=all&selected=1");
   const chip=(await screen.findAllByText(/退订执行失败/))[0];
@@ -781,3 +777,40 @@ it("marks a message read only after it has stayed open for three seconds",async(
   await waitFor(()=>expect(api.markEmailRead).toHaveBeenCalledTimes(1),{timeout:4000});
   expect(api.markEmailRead).toHaveBeenCalledWith("2");
 },10000);
+
+
+it("uses the current mail recovery binding and refreshes the queued actions", async () => {
+  const user = userEvent.setup();
+  const item = { ...row("1", "processed"), message_text: "邮件正文" };
+  api.getEmailClassification
+    .mockResolvedValueOnce({ item: { ...item, mailbox_actions: [
+      { type: "move", status: "done" }, { type: "flag_important", status: "skipped" },
+    ] }, observability: [] })
+    .mockResolvedValue({ item: { ...item, mailbox_actions: [
+      { type: "flag_important", status: "pending" },
+    ] }, observability: [] });
+  api.getResource.mockResolvedValue({ item: {
+    version: "mail-state", reason: "", operations: [{
+      operation: "continue_email_after_move",
+      label: "继续剩余邮件动作",
+      effect: "原移动已核对。将剩余动作交回队列。",
+      move_action_id: "30",
+    }],
+  } });
+  api.command.mockResolvedValue({ message: "剩余邮件动作已交回队列。" });
+
+  show("/email?tab=all&selected=1");
+  const url = "/api/console/recovery/email-classification/1";
+  await user.click(await screen.findByRole("button", { name: "查看恢复选项" }));
+  expect(api.getResource).toHaveBeenCalledWith(url);
+  expect(api.command).not.toHaveBeenCalled();
+  await user.click(await screen.findByRole("button", { name: "继续剩余邮件动作" }));
+  expect(api.command).toHaveBeenCalledExactlyOnceWith(url, {
+    operation: "continue_email_after_move",
+    move_action_id: "30",
+    version: "mail-state",
+  });
+  expect(await screen.findByText("剩余邮件动作已交回队列。")).toBeInTheDocument();
+  expect(await screen.findByText("标重要 待执行")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "查看恢复选项" })).not.toBeInTheDocument();
+});

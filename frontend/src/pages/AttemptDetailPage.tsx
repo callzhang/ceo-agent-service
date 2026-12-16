@@ -3,12 +3,13 @@ import { AutomaticRepairCard } from "../components/repair/AutomaticRepairCard";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 
-import { command, ConsoleApiError, displayValue } from "../api/console";
+import { checkOperatorReminder, closeOperatorReminder, command, ConsoleApiError, displayValue, undoOperatorReminder } from "../api/console";
 import { getAttemptDetail, getAttemptTrigger, type AttemptConsumerResult, type AttemptDetail, type AttemptEmail, type AttemptMetadata, type AttemptRuntimeEntry, type AttemptToolUse } from "../api/attempts";
 import { SummaryText } from "../components/data/SummaryText";
 import { ConsolePageLayout } from "../components/layout/ConsolePageLayout";
 import { SnapshotBadge } from "../components/status/SnapshotBadge";
 import { StatusBadge } from "../components/status/StatusBadge";
+import { RecoveryPanel } from "../components/RecoveryPanel";
 import { CopyWechatReply } from "../components/WechatReplyDrafts";
 import { formatWorkbenchDateTime } from "../presentation";
 
@@ -206,6 +207,69 @@ function HumanDecisionBasis({ detail }: { detail: AttemptDetail }) {
     <h3>外部操作状态</h3><ul>{factList(basis.no_external_action_evidence)}</ul>
     <h3>结论</h3><p>{basis.conclusion}</p>
     {decision.authorization_plan && <><h3>本次授权范围</h3><p>{decision.authorization_plan.summary}</p><h4>可能影响</h4><ul>{decision.authorization_plan.side_effects.map((item) => <li key={item}>{item}</li>)}</ul><h4>不会执行</h4><ul>{decision.authorization_plan.will_not_do.map((item) => <li key={item}>{item}</li>)}</ul><h4>执行后核验</h4><ul>{decision.authorization_plan.readback.map((item) => <li key={item}>{item}</li>)}</ul></>}
+  </section>;
+}
+
+function OperatorReminderPanel({ detail, refresh }: { detail: AttemptDetail; refresh: () => Promise<void> }) {
+  const [note, setNote] = useState("");
+  const [minutesUrl, setMinutesUrl] = useState("");
+  const [working, setWorking] = useState(false);
+  const [result, setResult] = useState("");
+  const [failed, setFailed] = useState(false);
+  const reminder = detail.operator_reminder;
+  if (!reminder) return null;
+  const id = String(detail.id);
+  const token = reminder.events.at(-1)?.token;
+
+  async function update(action: "close" | "undo" | "check") {
+    setWorking(true);
+    setResult("");
+    setFailed(false);
+    try {
+      if (action === "check") {
+        const status = await checkOperatorReminder(id, minutesUrl);
+        setResult(status.closed ? "已根据原系统证据关闭提醒。" : "原系统暂未确认办结，提醒继续保留。");
+      } else if (action === "close") {
+        await closeOperatorReminder(id, note);
+        setNote("");
+        setResult("已关闭提醒。");
+      } else if (token) {
+        await undoOperatorReminder(id, token);
+        setResult("提醒已恢复。");
+      }
+      await refresh();
+    } catch (error) {
+      setFailed(true);
+      setResult(error instanceof Error ? error.message : "提醒更新失败");
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  return <section className="console-card attempt-decision-card" aria-label="待本人处理提醒">
+    <h2>{reminder.open ? "待本人处理" : "提醒记录"}</h2>
+    {reminder.open && <>
+      <label htmlFor="operator-reminder-note">关闭备注（可选）</label>
+      <textarea id="operator-reminder-note" maxLength={500} value={note} onChange={(event) => setNote(event.target.value)} />
+      {reminder.accepts_minutes && <details>
+        <summary>提供相关会议纪要</summary>
+        <label htmlFor="operator-reminder-minutes">钉钉听记链接</label>
+        <input id="operator-reminder-minutes" type="url" maxLength={512} value={minutesUrl} onChange={(event) => setMinutesUrl(event.target.value)} />
+      </details>}
+      <div className="attention-links">
+        <button type="button" className="secondary-button" disabled={working} onClick={() => void update("close")}>关闭提醒</button>
+        {reminder.checkable && <button type="button" className="secondary-button" disabled={working} onClick={() => void update("check")}>核对处理结果</button>}
+      </div>
+    </>}
+    {reminder.can_undo && token && <button type="button" className="secondary-button" disabled={working} onClick={() => void update("undo")}>撤销关闭</button>}
+    {result && <p role={failed ? "alert" : "status"}>{result}</p>}
+    {reminder.events.length > 0 && <ol aria-label="提醒处理历史">
+      {reminder.events.map((event, index) => <li key={`${index}-${event.at}`}>
+        {event.at} · {event.action === "reopen" ? "本人撤销关闭" : event.method === "manual" ? "本人关闭" : `${event.source}核对后关闭`}
+        {event.message && <p>{event.message}</p>}
+        {event.url && <a href={event.url}>查看处理依据</a>}
+      </li>)}
+    </ol>}
   </section>;
 }
 
@@ -648,6 +712,11 @@ function AttemptDetailContent({ attemptId, role }: { attemptId: string; role: st
           {detail.actions.consumer_url && <Link className="agent-log-button" to={detail.actions.consumer_url} title="查看 Agent 如何形成这次处理方案">查看处理过程</Link>}
           {detail.actions.audit_url && <Link className="agent-log-button" to={detail.actions.audit_url} title="查看 Agent 如何核验方案、边界和实际结果">查看审计过程</Link>}
           {detail.actions.agent_url && <Link className="agent-log-button" to={detail.actions.agent_url} title="查看关联的 Agent 会话">查看 Agent session</Link>}
+          {(detail.oa.process_instance_id || isWechat || detail.channel === "dingtalk") && <RecoveryPanel
+            url={`/api/console/recovery/reply-attempt/${detail.id}`}
+            enabled={["failed", "uncertain"].includes(detail.status.raw)}
+            onChange={() => { void refreshDetail().catch(() => setMessage("页面刷新失败，请手动刷新当前处理结果。")); }}
+          />}
           {detail.actions.can_rerun && <button type="button" className="danger-button" onClick={() => { if (window.confirm(isWechat ? "确认重新起草这条微信回复？" : detail.actions.rerun_confirmation)) void runAction(detail.actions.rerun_url, isWechat ? "重新起草已提交" : "重跑已提交"); }}>{isWechat ? "重新起草" : detail.actions.rerun_label}</button>}
           {!isWechat && detail.actions.can_recall && <button type="button" className="danger-button" onClick={() => { if (window.confirm("确认撤回已发送消息？")) void runAction(detail.actions.recall_url, "撤回已提交"); }}>撤回发送</button>}
           {!detail.agent_execution_record && <span className="muted">未记录 Agent 过程</span>}
@@ -683,6 +752,7 @@ function AttemptDetailContent({ attemptId, role }: { attemptId: string; role: st
           <ProcessingPanel detail={detail} />
         </div>
         <aside className="attempt-review-side" aria-label="反馈与人工处理">
+          {detail.operator_reminder && <OperatorReminderPanel key={detail.id} detail={detail} refresh={refreshDetail} />}
           {(detail.status.requires_decision || detail.human_decision?.selection) && detail.human_decision && <HumanDecisionBasis detail={detail} />}
           {detail.human_decision?.selection && <section className="console-card attempt-decision-card"><h2>已选择方案</h2><p>{detail.human_decision.selection.option_key} · {detail.human_decision.selection.status}；执行结果以回执为准。</p></section>}
           {detail.status.requires_decision && detail.human_decision && <section className="console-card attempt-decision-card">

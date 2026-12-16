@@ -7,7 +7,7 @@ from app.agent_runtime_router import RoutedResultValidationError
 from app.workbench.runtime import RuntimeRequest
 from app.workbench.service_runtime import ServiceWorkbenchRuntime
 from app.workbench.store import WorkbenchConflictError, WorkbenchStore
-from tests.test_automatic_repair_gate import store as store
+from tests.test_automatic_repair_gate import service_name_error, store as store
 
 CONTRACT = "automatic_repair.pr.v3"
 RESULT = {
@@ -216,7 +216,7 @@ def test_repair_requests_native_contract_without_manual_input(store, tmp_path):
     from app.automatic_repair_contracts import REPAIR_DIAGNOSIS_CONTRACT
     from tests.test_automatic_repair_gate import finish
 
-    store.record_error(None, None, "actual_failure", "diagnostic")
+    store.record_error(None, None, "actual_failure", "diagnostic", exception=service_name_error())
     identity = store.list_errors(limit=1)[0].id
     c = AutomaticRepairCoordinator(
         store, repository=tmp_path, pr_reader=lambda branch: [], interval_seconds=0
@@ -247,7 +247,7 @@ def test_initial_intent_recovers_the_declared_contract_after_producer_change(
     from app.automatic_repair_store import get_repair
     from tests.test_automatic_repair_gate import coordinator
 
-    store.record_error(None, None, "failure", "diagnostic")
+    store.record_error(None, None, "failure", "diagnostic", exception=service_name_error())
     identity = store.list_errors(limit=1)[0].id
     original_save = module.save_repair
     calls = 0

@@ -51,7 +51,7 @@ def test_reply_recovery_does_not_scan_other_execution_links(tmp_path, monkeypatc
     monkeypatch.setattr(store, "_open_connection", traced)
     _queue_attention_rows(store)
     query = next(
-        sql for sql in statements if "select reply_tasks.id, reply_tasks.channel" in sql
+        sql for sql in statements if "as current_run_error" in sql
     )
     steps = [0]
 

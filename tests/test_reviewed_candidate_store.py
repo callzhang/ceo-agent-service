@@ -512,8 +512,8 @@ def test_unknown_dispatch_requires_reconciliation_after_restart(tmp_path: Path):
 @pytest.mark.parametrize("provider_reply_lost", [False, True])
 def test_calendar_dispatch_serializes_event_across_message_candidates(tmp_path, provider_reply_lost):
     from threading import Event, Thread
-    from types import SimpleNamespace
 
+    from app.dws_client import DwsCalendarEvent
     from app.system_action_handlers import native_dws_handlers
     from app.system_executor import SystemExecutor
     from tests.test_system_executor import _candidate
@@ -530,7 +530,7 @@ def test_calendar_dispatch_serializes_event_across_message_candidates(tmp_path, 
             return self.principal
 
         def get_calendar_event(self, event_id):
-            return SimpleNamespace(event_id=event_id, self_response_status=statuses[self.principal])
+            return DwsCalendarEvent(event_id=event_id, self_response_status=statuses[self.principal])
 
         def respond_calendar_event(self, event_id, response):
             calls.append((self.principal, event_id, response))

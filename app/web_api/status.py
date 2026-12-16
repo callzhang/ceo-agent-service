@@ -2,6 +2,8 @@
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.web_api.attention import AffectedReplyTask
+
 
 class StrictStatusModel(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -156,9 +158,11 @@ class AttentionRow(StrictStatusModel):
     error_code: str | None = None
     root_cause: str | None = None
     detail_url: str | None = None
+    affected_tasks: list[AffectedReplyTask] = Field(default_factory=list)
 
 
 class HumanDecisionRow(AttentionRow):
+    reminder_id: str = ""
     detail_label: str
     detail: str
 

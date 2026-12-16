@@ -1056,7 +1056,6 @@ def test_service_command_task_needs_no_runtime_and_lists_its_catalog(
         "scan-meetings-once",
         "scan-oa-approvals",
         "scan-meeting-todos-once",
-        "sync-chrome-cookies",
         "request-minutes-access",
         "sync-minutes-once",
         "recover-recent-messages",
@@ -1069,7 +1068,6 @@ def test_service_command_task_needs_no_runtime_and_lists_its_catalog(
         "读取已结束会议",
         "读取待审批 OA",
         "读取会议行动项",
-        "同步 Chrome 登录态",
         "申请没有权限的听记",
         "同步听记到工作区",
         "补查近期钉钉消息",
@@ -1217,7 +1215,6 @@ def test_service_command_catalog_omits_runtime_and_role_boundary_details(
         meeting,
         oa,
         work_sources,
-        chrome_cookies,
         minutes_access,
         minutes,
         recovery,
@@ -1260,9 +1257,38 @@ def test_service_command_catalog_omits_runtime_and_role_boundary_details(
         True,
         False,
         False,
-        False,
         True,
     ]
     assert all(
         "downstream" not in entry for entry in payload["service_command_options"]
     )
+
+
+def test_scheduled_reply_failure_without_attempt_is_visible_in_list_and_history(tmp_path: Path):
+    from tests.scheduled_claim_fixture import claim_scheduled_occurrence
+
+    client, store, ids, _wakes = _client(tmp_path)
+    task_id = client.post("/api/console/scheduled-tasks", json=_create_payload(ids)).json()["item"]["id"]
+    run = store.create_scheduled_task_run(task_id, trigger_kind="manual", scheduled_for=NOW, now=NOW)
+    reply = store.ensure_reply_task(
+        channel="dingtalk", conversation_id="weekly", conversation_title="OKR", single_chat=False,
+        trigger_message_id="scheduled-report", trigger_create_time=NOW.isoformat(),
+        trigger_sender="Scheduler", trigger_text="Prepare weekly OKR report",
+        trigger_message_json="{}", execution_generation="generation-1",
+    )
+    assert claim_scheduled_occurrence(store, run.id, owner="scheduler", lease_seconds=30, now=NOW)
+    store.link_scheduled_task_run_execution(
+        run.id, owner="scheduler", execution_kind="reply_task", execution_id=str(reply.id), now=NOW,
+    )
+    store.finish_scheduled_task_dispatch(run.id, owner="scheduler", status="dispatched", now=NOW)
+    assert store.claim_reply_task(reply.id, now=NOW.isoformat())
+    store.fail_reply_task(reply.id, "dependency_read_unavailable", expected_execution_generation=reply.execution_generation)
+
+    with client:
+        recent = client.get("/api/console/scheduled-tasks").json()["items"][0]["recent_run"]
+        result = client.get(f"/api/console/scheduled-tasks/{task_id}/runs").json()["items"][0]
+
+    for row in (recent, result):
+        assert row["dispatch_status"] == "dispatched"
+        assert row["execution_status"] == "failed"
+        assert row["attempts"] == []

@@ -174,6 +174,8 @@ class AgentTaskContext:
         include_heading: bool = True,
         source_reference: str = "",
     ) -> str:
+        raw_payload = dict(self.trigger_raw_payload)
+        native_quote = raw_payload.get("quotedMessage")
         trigger = {
             "task_id": self.task_id,
             "channel": self.channel,
@@ -187,9 +189,11 @@ class AgentTaskContext:
             "mentioned_user_ids": list(self.trigger_mentioned_user_ids),
             "text": self.trigger_text,
             "create_time": self.trigger_create_time,
-            "raw_payload": self.trigger_raw_payload,
+            "raw_payload": raw_payload,
             "quoted_agent_authored_message": self.trigger_quotes_agent_message,
         }
+        if self.channel == "dingtalk" and isinstance(native_quote, dict) and native_quote:
+            trigger["quoted_message"] = raw_payload.pop("quotedMessage")
         messages = [
             {
                 "message_id": message.message_id,
@@ -211,6 +215,10 @@ class AgentTaskContext:
         if source_reference:
             trigger["text"] = {"source_ref": source_reference + ".trigger_text"}
             trigger["raw_payload"] = {"source_ref": source_reference + ".trigger_raw_payload"}
+            if "quoted_message" in trigger:
+                trigger["quoted_message"] = {
+                    "source_ref": source_reference + ".trigger_raw_payload.quotedMessage"
+                }
             from app.reviewed_sources import context_source
 
             source_messages = context_source(self)["messages"]
@@ -234,6 +242,11 @@ class AgentTaskContext:
         }
         if self.channel == "dingtalk":
             trigger_authority["reply_target_message_id"] = self.trigger_message_id
+            if "quoted_message" in trigger:
+                trigger_authority["instruction"] += (
+                    " Interpret the reply together with its quoted_message. "
+                    "The quote is context for the reply."
+                )
         same_id_messages = [
             {
                 "message_id": message.message_id,

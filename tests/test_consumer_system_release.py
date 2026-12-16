@@ -68,6 +68,36 @@ def test_repository_consumer_release_manifest_tracks_every_source_digest():
 
 
 
+def test_principal_handoff_rule_starts_with_the_applicable_workflow():
+    root = Path(__file__).resolve().parents[1]
+    triage = (root / "ci/shared-skills/ceo-message-triage/SKILL.md").read_text()
+    rule = triage.split("### Important action reserved for the principal", 1)[1].split("###", 1)[0]
+    direction, handoff = rule.split("Use `handoff_principal`", 1)
+
+    assert "finish the work it delegates to the Agent" in direction
+    assert "draft preparation" in direction
+    assert "Joint assignments and routine coordination" in direction
+    assert "specific decision" in handoff
+    assert "reserved for the principal" in handoff
+    assert "what the Agent has prepared" in handoff
+
+    audit = triage.split("### Audit interpretation of principal responsibility", 1)[1].split("### ", 1)[0]
+    assert "independently identify the same decision" in audit
+    assert "return the candidate to continue the applicable workflow" in audit
+    assert "an authorized, useful action remains in this conversation" in audit
+
+
+def test_group_acknowledgment_has_its_own_reply_rule():
+    root = Path(__file__).resolve().parents[1]
+    triage = (root / "ci/shared-skills/ceo-message-triage/SKILL.md").read_text()
+    rule = triage.split("### Brief acknowledgment in the original group", 1)[1].split("### ", 1)[0]
+
+    assert "an existing reaction is insufficient" in rule
+    assert "equivalent text reply" in rule
+    assert "using the group conversation alone" in rule
+    assert "Keep approval status and results in the existing OA workflow" in rule
+
+
 def _skill(name: str, marker: bool, suffix: str) -> bytes:
     metadata = "metadata:\n  managed_by: ceo-agent-service\n" if marker else ""
     return (

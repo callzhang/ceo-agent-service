@@ -64,6 +64,7 @@ from app.feedback_spike import (
     build_events_url,
     send_feedback_spike_links,
 )
+from app.failure_recovery import is_runtime_authentication_failure
 from app.external_retry import (
     MAX_AUTOMATIC_ATTEMPTS,
     MAX_AUTOMATIC_RETRIES,
@@ -75,12 +76,14 @@ from app.service_message_sender import ServiceMessageSender
 from app.dingtalk_models import DingTalkConversation, DingTalkMessage
 from app.notification import send_macos_notification
 from app.meeting_alignment import (
+    DEFAULT_MEETING_RETRY_DELAY,
     MEETING_DISCOVERY_ACTIVATED_AT_STATE_KEY,
     consume_claimed_meeting_alignment_job,
     consume_meeting_alignment_jobs,
     deliver_ready_meeting_alignment_jobs,
     produce_meeting_alignment_jobs,
     queue_recent_meeting_alignment_replay,
+    reconcile_failed_meeting_receipts,
     recover_meeting_alignment_jobs,
 )
 from app.meeting_alignment_agent import MeetingAlignmentCodexRunner
@@ -119,7 +122,6 @@ from app.worker import (
     RECOVERABLE_AGENT_RUNTIME_ERRORS,
     _is_codex_provider_recovery_wait_reason,
     _is_runtime_outage_error,
-    _is_terminal_codex_auth_failure,
     _normalize_codex_stop_error_reason,
 )
 from app.codex_capacity import (
@@ -361,11 +363,12 @@ def build_parser() -> argparse.ArgumentParser:
         "scan-task-sources",
         "scan-meeting-todos-once",
         "request-minutes-access",
-        "sync-chrome-cookies",
         "sync-minutes-once",
         "scan-meetings-once",
         "scan-oa-approvals",
         "read-oa-approval-detail",
+        "reconcile-oa-handoffs",
+        "reconcile-duplicate-handoffs",
         "read-dingteam-okr",
         "scheduled-context",
         "service-activity",
@@ -519,6 +522,17 @@ def build_parser() -> argparse.ArgumentParser:
                     + ", ".join(sorted(SUPPORTED_RUNTIME_ROUTES))
                     + ") or added; repeat to select several"
                 ),
+            )
+        if command == "reconcile-duplicate-handoffs":
+            subparser.add_argument("--replace", action="append", required=True, metavar="OLD=NEW")
+        if command == "reconcile-oa-handoffs":
+            subparser.add_argument(
+                "--bind", action="append", default=[], metavar="ATTEMPT=OA_PROCESS",
+                help="Bind an explicitly reviewed legacy reminder to its exact cited OA process.",
+            )
+            subparser.add_argument(
+                "--source-message", metavar="MESSAGE_ID",
+                help="Read an original DingTalk message cited by one --bind reminder.",
             )
         if command == "read-oa-approval-detail":
             subparser.add_argument("--instance-id", required=True)
@@ -1111,10 +1125,6 @@ def _service_command_registry(
             "scan-oa-approvals": scan_oa_service_command,
             "scan-meeting-todos-once": scan_meeting_todos_service_command,
             "request-minutes-access": request_minutes_access_service_command,
-            "sync-chrome-cookies": lambda: ServiceCommandResult(
-                f"sync-chrome-cookies {sync_chrome_cookies_command(settings)}",
-                None, False,
-            ),
             "sync-minutes-once": sync_minutes_service_command,
         }
     )
@@ -1198,6 +1208,7 @@ def run_agent_cron_dispatcher_loop(
         build_scheduled_orchestrator,
     )
     from app.agent_runtime_production import build_production_agent_runtime
+    from app.service_supervisor import SERVICE_WORKER_COMPONENT
     from app.dispatcher.adapters import (
         BusinessTaskTodoSyncOutboxQueueAdapter,
         MeetingQueueAdapter,
@@ -1234,9 +1245,7 @@ def run_agent_cron_dispatcher_loop(
     execution_consumer = ScheduledAgentConsumer(
         store=store, option_service=options,
         orchestrator_factory=lambda built: build_scheduled_orchestrator(
-            store=store, built=built, runtime_config=runtime.config,
-            dry_run=settings.dry_run,
-            refresh_runtime_capabilities=runtime.refresh_runtime_capabilities,
+            store=store, built=built, runtime=runtime, dry_run=settings.dry_run,
         ),
     )
     def consume_reply(envelope, guard) -> None:
@@ -1262,15 +1271,6 @@ def run_agent_cron_dispatcher_loop(
             account=wechat_service.account_from_state(state), claim_guard=guard,
         )
 
-    meeting_dws = _create_meeting_dws(settings)
-    meeting_runner = MeetingAlignmentCodexRunner(
-        routed_execution=build_production_routed_codex_execution(
-            store=store,
-            workspace=settings.workspace,
-            total_timeout_seconds=settings.codex_timeout_seconds,
-            idle_timeout_seconds=settings.codex_idle_timeout_seconds,
-        )
-    )
     meeting_embedding = (
         EmbeddingClient(
             base_url=embedding_base_url(),
@@ -1284,10 +1284,19 @@ def run_agent_cron_dispatcher_loop(
 
     def consume_meeting(envelope, guard) -> None:
         now = datetime.now().astimezone()
+        # The runner records session and transcript coordinates for this claim.
+        runner = MeetingAlignmentCodexRunner(
+            routed_execution=build_production_routed_codex_execution(
+                store=store,
+                workspace=settings.workspace,
+                total_timeout_seconds=settings.codex_timeout_seconds,
+                idle_timeout_seconds=settings.codex_idle_timeout_seconds,
+            )
+        )
         consume_claimed_meeting_alignment_job(
             store,
-            meeting_dws,
-            meeting_runner,
+            _create_meeting_dws(settings),
+            runner,
             store.get_meeting_alignment_job(int(envelope.source_id)),
             now=now,
             embedding_client=meeting_embedding,
@@ -1335,7 +1344,7 @@ def run_agent_cron_dispatcher_loop(
             claim_guard=guard,
         )
 
-    todo_dws = None if settings.dry_run else meeting_dws
+    todo_dws = None if settings.dry_run else _create_meeting_dws(settings)
 
     def consume_business_task_todo_sync_outbox(envelope, guard) -> None:
         if todo_dws is None:
@@ -1388,6 +1397,15 @@ def run_agent_cron_dispatcher_loop(
     worker_pools = AdapterWorkerPools(
         worker_counts,
     )
+    worker_ready = False
+
+    def record_dispatcher_tick(tick_at: datetime) -> None:
+        nonlocal worker_ready
+        _record_successful_component_tick(store, "agent-cron-dispatcher", tick_at)
+        if not worker_ready:
+            _record_successful_component_tick(store, SERVICE_WORKER_COMPONENT, tick_at)
+            worker_ready = True
+
     try:
         dispatcher = ConsumerDispatcher(
             adapters=adapters,
@@ -1398,18 +1416,14 @@ def run_agent_cron_dispatcher_loop(
             shared_max_in_flight=agent_capacity,
             owner=f"scheduled-dispatcher:{os.getpid()}", lease=timedelta(minutes=5),
             wake_event=wake_event,
-            tick_observer=lambda tick_at: _record_successful_component_tick(
-                store, "agent-cron-dispatcher", tick_at,
-            ),
+            tick_observer=record_dispatcher_tick,
         )
         store.set_service_health_component(
             "agent-cron-dispatcher",
             state="healthy",
             status="running",
-            detail="",
             latest_tick_at=datetime.now(timezone.utc).isoformat(),
-            latest_error="",
-            latest_error_at="",
+            heartbeat_only=True,
         )
         dispatcher.run(stop_event=stop_event or threading.Event())
         dispatcher.drain()
@@ -1583,19 +1597,15 @@ def consume_once(settings: WorkerSettings) -> int:
     return processed
 
 
-#: Queues whose turns all share one Codex session, so they run one at a time.
-#: Task Agent (work_summary) resumes the shared Task session on every turn;
-#: with two workers the second hit "already has an active writer" while the
-#: first held it, retried for about 70 s, and failed its work item for good --
-#: 25 items between 21:47 and 23:27 on 2026-09-24.
-SINGLE_SESSION_ADAPTERS = frozenset({"meeting", "work_summary"})
-
-
 def _adapter_worker_counts(adapter_names, agent_capacity: int) -> dict[str, int]:
-    return {
-        name: 1 if name in SINGLE_SESSION_ADAPTERS else agent_capacity
-        for name in adapter_names
-    }
+    counts = dict.fromkeys(adapter_names, agent_capacity)
+    if "work_summary" in counts:
+        # Task Agent resumes a shared session with a single active writer.
+        counts["work_summary"] = 1
+    if "meeting" in counts:
+        # Reserve capacity for other queues before admitting a second meeting.
+        counts["meeting"] = 2 if agent_capacity >= 3 else 1
+    return counts
 
 
 def process_work_items_command(settings: WorkerSettings) -> int:
@@ -1971,7 +1981,7 @@ def reconcile_failed_agent_message_command(
 def _should_retry_work_summary_input(error: Exception | str, attempts: int) -> bool:
     error_text = str(error)
     normalized_error = _normalize_codex_stop_error_reason(error_text)
-    if _is_terminal_codex_auth_failure(normalized_error):
+    if is_runtime_authentication_failure(normalized_error):
         return False
     if attempts >= WORK_SUMMARY_TRANSIENT_RETRY_ATTEMPTS:
         return False
@@ -2401,40 +2411,6 @@ def sync_minutes_once_command(
     return result if return_result else result.summary()
 
 
-def sync_chrome_cookies_command(settings: WorkerSettings) -> str:
-    """Refresh the service's copy of the owner's Chrome cookies.
-
-    Every headless task that may meet a login wall opens a profile seeded from
-    this copy (see `service_browser`). Banks, brokers and payment services are
-    left out by the `CEO_CHROME_COOKIE_DENY_DOMAINS` setting, and the copy is
-    refused until that list exists: an empty list would copy everything.
-    """
-    from app.chrome_cookie_snapshot import (
-        DENY_DOMAINS_SETTING,
-        deny_domains,
-        snapshot_root,
-        source_cookies_path,
-        sync_chrome_cookie_snapshot,
-    )
-
-    del settings
-    deny = deny_domains()
-    if not deny:
-        raise RuntimeError(
-            f"{DENY_DOMAINS_SETTING} is not set; name the banks, brokers and payment "
-            "services to leave out before the cookie copy runs"
-        )
-    counts = sync_chrome_cookie_snapshot(
-        source=source_cookies_path(), root=snapshot_root(), deny=deny
-    )
-    summary = (
-        f"kept={counts['kept_cookies']} removed={counts['removed_cookies']} "
-        f"of={counts['source_cookies']} denied_domains={len(deny)}"
-    )
-    print(f"sync-chrome-cookies {summary}", flush=True)
-    return summary
-
-
 def request_minutes_access_command(
     settings: WorkerSettings, *, return_result: bool = False,
 ) -> str | object:
@@ -2442,9 +2418,8 @@ def request_minutes_access_command(
 
     Deterministic throughout: the console says which minutes exist, the read
     API says which of them we may not read, and a request counts only when the
-    minute's page reads it back. The command uses the dedicated Minutes Chrome
-    profile with its own DingTalk session. An expired session opens that same
-    profile visibly for sign-in and fails the command.
+    minute's page reads it back. The command reuses the DingTalk session in
+    the existing Ego Lite application. An expired session fails the command.
     """
     from app.minutes_access import request_minutes_access
     from app.minutes_console_browser import signed_in_console
@@ -2496,8 +2471,72 @@ def scan_oa_approvals_command(
     scan_state = store.get_daily_scan_state(OA_PENDING_SCANNER) or {}
     if scan_error := str(scan_state.get("last_error") or "").strip():
         raise RuntimeError(f"scan-oa-approvals incomplete: {scan_error}")
+    if current_service_command_consumer_context() is not None and not settings.dry_run:
+        from app.operator_reminder_sources import reconcile_linked_operator_reminder
+
+        reconcile_linked_operator_reminder(store, dws)
     print(f"scan-oa-approvals queued={queued}", flush=True)
     return queued
+
+
+def reconcile_duplicate_handoffs_command(settings: WorkerSettings, replacements: list[str]) -> int:
+    store = AutoReplyStore(settings.db_path)
+    pairs: list[tuple[int, int]] = []
+    for replacement in replacements:
+        old, _, new = replacement.partition("=")
+        if not old.isdecimal() or not new.isdecimal() or int(old) >= int(new):
+            raise ValueError("--replace must be OLD=NEW and identify a newer Attempt")
+        pairs.append((int(old), int(new)))
+    resolved, not_current = [], []
+    for old, new in pairs:
+        if store.supersede_current_operator_handoff(old, new):
+            resolved.append(old)
+        else:
+            not_current.append(old)
+    print(json.dumps({"resolved": resolved, "not_current": not_current}), flush=True)
+    return 0
+
+
+def reconcile_oa_handoffs_command(
+    settings: WorkerSettings, bindings: list[str], *, source_message_id: str | None = None,
+) -> int:
+    from app.task_scanners import oa_handoff_process_detail, reconcile_bound_oa_handoffs
+
+    store = AutoReplyStore(settings.db_path)
+    dws = DwsClient(
+        ding_robot_code=settings.ding_robot_code,
+        ding_robot_name=settings.ding_robot_name,
+        ding_receiver_user_id=settings.ding_receiver_user_id,
+    )
+    pairs: list[tuple[int, str]] = []
+    for binding in bindings:
+        attempt_id, _, process_id = binding.partition("=")
+        if not attempt_id.isdecimal() or not process_id or process_id != process_id.strip():
+            raise ValueError("--bind must be ATTEMPT=OA_PROCESS")
+        pairs.append((int(attempt_id), process_id))
+    source_message = None
+    if source_message_id is not None:
+        if len(pairs) != 1:
+            raise ValueError("--source-message requires exactly one --bind")
+        source_message = dws.read_exact_message_by_id(source_message_id)
+        if source_message is None:
+            raise ValueError("Could not read the exact original DingTalk message")
+    detail_cache = {}
+    for process_id in dict.fromkeys(process_id for _, process_id in pairs):
+        payload = dws.read_oa_process_instance_openapi(process_id)
+        oa_handoff_process_detail(payload, process_id)
+        detail_cache[process_id] = payload
+    bound, not_current = [], []
+    for attempt_id, process_id in pairs:
+        if store.bind_legacy_oa_handoff(attempt_id, process_id, source_message=source_message):
+            bound.append(attempt_id)
+        else:
+            not_current.append(attempt_id)
+    resolved, unreadable = reconcile_bound_oa_handoffs(store, dws, detail_cache=detail_cache)
+    print(json.dumps({
+        "bound": bound, "not_current": not_current, "resolved": resolved, "unreadable": unreadable,
+    }, ensure_ascii=False), flush=True)
+    return 1 if unreadable else 0
 
 
 def read_oa_approval_detail_command(
@@ -3672,13 +3711,21 @@ def run_meeting_delivery_loop(
 ) -> None:
     store = AutoReplyStore(settings.db_path)
     dws = _create_meeting_dws(settings)
+    receipt_cursor = 0
+    next_readback = datetime.now(timezone.utc)
     while True:
         if not settings.dry_run and network_ready():
             try:
+                now = datetime.now(timezone.utc)
+                if now >= next_readback:
+                    receipt_cursor = reconcile_failed_meeting_receipts(
+                        store, dws, after_id=receipt_cursor, limit=5,
+                    )
+                    next_readback = now + DEFAULT_MEETING_RETRY_DELAY
                 deliver_ready_meeting_alignment_jobs(
                     store,
                     dws,
-                    now=datetime.now().astimezone(),
+                    now=now,
                     limit=20,
                 )
                 store.resolve_unresolved_errors_by_kind(
@@ -4949,14 +4996,16 @@ def main() -> None:
         scan_meeting_todos_once_command(settings, max_new_items=settings.max_batches)
     elif args.command == "request-minutes-access":
         request_minutes_access_command(settings)
-    elif args.command == "sync-chrome-cookies":
-        sync_chrome_cookies_command(settings)
     elif args.command == "sync-minutes-once":
         sync_minutes_once_command(settings)
     elif args.command == "scan-meetings-once":
         scan_meetings_once_command(settings)
     elif args.command == "scan-oa-approvals":
         scan_oa_approvals_command(settings, max_new_items=settings.max_batches)
+    elif args.command == "reconcile-duplicate-handoffs":
+        return reconcile_duplicate_handoffs_command(settings, args.replace)
+    elif args.command == "reconcile-oa-handoffs":
+        return reconcile_oa_handoffs_command(settings, args.bind, source_message_id=args.source_message)
     elif args.command == "read-oa-approval-detail":
         read_oa_approval_detail_command(settings, process_instance_id=args.instance_id)
     elif args.command == "read-dingteam-okr":

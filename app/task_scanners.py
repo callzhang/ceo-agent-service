@@ -10,7 +10,11 @@ from app.agent_cron.commands import (
     current_service_command_consumer_context,
 )
 from app.dingtalk_models import DingTalkMessage
-from app.dws_client import OA_PENDING_PAGE_SIZE_MAX, is_transient_dependency_error
+from app.dws_client import (
+    DINGTALK_MESSAGE_TIME_ZONE,
+    OA_PENDING_PAGE_SIZE_MAX,
+    is_transient_dependency_error,
+)
 from app.minutes_todo_context import minutes_full_summary, todo_transcript_excerpts
 from app.oa_notification_routing import oa_node_key
 from app.oa_review_request import (
@@ -1020,6 +1024,10 @@ def scan_pending_oa_approvals(
             continue
         pending_business_object_keys.add(key)
 
+    reconciled_handoff_ids, handoff_read_failures = reconcile_bound_oa_handoffs(
+        store, dws, current_user_id=current_user_id, detail_cache=detail_cache,
+    )
+    reconciliation_read_failures.extend(handoff_read_failures)
     reconciled_reply_task_ids = reconcile_failed_oa_reply_tasks(store, dws)
     reconciled_unbound_attempt_ids = reconcile_unbound_failed_oa_attempts(
         store, dws, current_user_id=current_user_id
@@ -1090,6 +1098,7 @@ def scan_pending_oa_approvals(
                 "reconciled_completed_attempt_ids": (
                     reconciled_completed_attempt_ids
                 ),
+                "reconciled_oa_handoff_attempt_ids": reconciled_handoff_ids,
                 "reconciled_reply_task_ids": reconciled_reply_task_ids,
                 "reconciled_unbound_oa_attempt_ids": reconciled_unbound_attempt_ids,
                 "reconciled_legacy_oa_attempt_ids": sorted(
@@ -1104,6 +1113,115 @@ def scan_pending_oa_approvals(
         last_error="",
     )
     return queued
+
+
+def oa_handoff_process_detail(payload: Any, process_id: str) -> dict[str, Any]:
+    """Accept one successful process-instance response for the exact request."""
+    value = payload
+    while isinstance(value, dict):
+        if value.get("success") is False or value.get("errcode") not in (None, 0, "0"):
+            break
+        observed_ids = {
+            str(value[key]) for key in ("process_instance_id", "processInstanceId")
+            if value.get(key)
+        }
+        if observed_ids and observed_ids != {process_id}:
+            raise ValueError("DingTalk OA returned a different process instance")
+        if any(value.get(key) for key in ("status", "processInstanceStatus", "process_instance_status")):
+            return value
+        value = next((
+            value[key] for key in ("process_instance", "processInstance", "result", "data")
+            if isinstance(value.get(key), dict)
+        ), None)
+    raise ValueError("DingTalk OA detail did not contain an explicit process status")
+
+
+def _oa_handoff_time(value: str) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=DINGTALK_MESSAGE_TIME_ZONE)
+
+
+def _oa_handoff_principal_decisions(
+    detail: dict[str, Any], current_user_id: str,
+) -> list[tuple[str, str, datetime]]:
+    decisions = []
+    if not current_user_id:
+        return decisions
+    for task in _oa_task_records(detail):
+        owner = _oa_task_field(task, ("userId", "userid", "user_id"))
+        if owner and owner != current_user_id:
+            continue
+        status = _oa_task_field(task, ("status", "taskStatus", "task_status")).upper()
+        if status == "PAUSED" or _oa_task_is_open(task):
+            # An unassigned live node could still be ours in a partial readback.
+            return []
+        if not owner:
+            continue
+        task_id = _oa_task_field(task, ("taskId", "taskid", "task_id", "id"))
+        result = _oa_principal_completed_task_result(
+            detail, task_id=task_id, current_user_id=current_user_id,
+        )
+        finished_at = _oa_handoff_time(_oa_task_field(task, ("finishTime", "finish_time")))
+        if task_id and result and finished_at is not None:
+            decisions.append((task_id, result, finished_at))
+    return decisions
+
+
+def reconcile_bound_oa_handoffs(
+    store: AutoReplyStore, dws: Any, *, current_user_id: str | None = None,
+    detail_cache: dict[str, Any] | None = None,
+    only_process: str | None = None,
+) -> tuple[list[int], list[str]]:
+    from app.consumer_purpose import PRINCIPAL_HANDOFF
+
+    by_process: dict[str, list] = {}
+    for row in store.list_current_operator_handoffs():
+        process_id = row["oa_process_instance_id"]
+        if (row["action"] == PRINCIPAL_HANDOFF and process_id
+                and (only_process is None or process_id == only_process)):
+            by_process.setdefault(process_id, []).append(row)
+    cache = detail_cache if detail_cache is not None else {}
+    resolved: list[int] = []
+    unreadable: list[str] = []
+    for process_id, rows in by_process.items():
+        try:
+            if process_id not in cache:
+                cache[process_id] = dws.read_oa_process_instance_openapi(process_id)
+            detail = oa_handoff_process_detail(cache[process_id], process_id)
+        except Exception:
+            unreadable.append(process_id)
+            continue
+        terminal = _oa_terminal_process_state(detail)
+        if terminal:
+            attempts = {row["id"]: row["agent_run_id"] for row in rows}
+            resolved.extend(store.resolve_terminal_oa_handoffs(process_id, terminal[0], attempts))
+            continue
+        status = _oa_task_field(detail, ("status", "processInstanceStatus", "process_instance_status"))
+        if status.upper() != "RUNNING" or not _oa_task_records(detail):
+            continue
+        if current_user_id is None:
+            try:
+                current_user_id = dws.get_current_user_id()
+            except Exception:
+                current_user_id = ""
+        if not current_user_id:
+            unreadable.append(process_id)
+            continue
+        decisions = _oa_handoff_principal_decisions(detail, current_user_id)
+        by_decision: dict[tuple[str, str], dict[int, int]] = {}
+        for row in rows:
+            requested_at = _oa_handoff_time(row["trigger_create_time"] or "")
+            if requested_at is None:
+                continue
+            matches = [(task, result) for task, result, finished in decisions if finished >= requested_at]
+            if len(matches) == 1:
+                by_decision.setdefault(matches[0], {})[row["id"]] = row["agent_run_id"]
+        for (task_id, result), attempts in by_decision.items():
+            resolved.extend(store.resolve_decided_oa_handoffs(process_id, task_id, result, attempts))
+    return resolved, unreadable
 
 
 def reconcile_failed_oa_reply_tasks(store: AutoReplyStore, dws: Any) -> list[int]:
@@ -1632,14 +1750,19 @@ def _oa_pending_approval_revision(
     """Return a revision only when the newest OA record still needs review.
 
     A record written by the principal normally means the approval has been
-    dealt with.  A comment does not: the agent posts one as the principal
+    dealt with. Ignore provider-generated copy events before checking who
+    acted. A comment does not settle the task: the agent posts one as the principal
     whenever it reviews without deciding, and the approval stays `RUNNING`
     and still waiting on them.  Treating that comment as "dealt with" made
     the approval permanently invisible to this scan.
     """
-    records = _oa_operation_records(records_payload)
     latest_operation = max(
-        records,
+        (
+            record
+            for record in _oa_operation_records(records_payload)
+            if _oa_task_field(record, ("operationType", "operation_type", "type"))
+            != "PROCESS_CC"
+        ),
         key=lambda record: (
             _oa_task_field(record, ("operationTime", "operation_time", "date", "time")),
             _oa_task_field(record, ("operationType", "operation_type", "type")),

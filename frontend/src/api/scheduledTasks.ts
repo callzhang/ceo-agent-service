@@ -56,6 +56,7 @@ export interface ScheduledTaskRun {
   skip_or_error_reason: string;
   execution_kind: string;
   execution_id: string;
+  execution_status?: string | null;
   result_summary?: string;
   created_at: string;
   dispatched_at: string | null;

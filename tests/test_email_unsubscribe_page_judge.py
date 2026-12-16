@@ -138,3 +138,18 @@ def test_same_text_with_different_host_or_controls_has_distinct_runtime_identity
     keys = [call["workload_key"] for call in routed.calls]
     assert len(set(prompts)) == 3
     assert len(set(keys)) == 3
+
+
+
+def test_one_click_agent_receives_http_status_as_protocol_evidence():
+    routed = _Routed('{"state": "done", "evidence": "HTTP status: 204"}')
+    judge = build_page_judge(routed)
+
+    assert judge(ACTION, "news.example.com", "", (), http_status=204).state is UnsubscribePageState.DONE
+    routed.reply = '{"state": "unknown", "evidence": "HTTP status: 202"}'
+    assert judge(ACTION, "news.example.com", "", (), http_status=202).state is None
+    first, second = routed.calls
+    assert "HTTP status: 204" in first["prompt"]
+    assert "HTTP status: 202" in second["prompt"]
+    assert first["workload_key"] != second["workload_key"]
+    assert first["command_factory"].model_only

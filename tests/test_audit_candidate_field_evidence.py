@@ -2,6 +2,7 @@ from types import SimpleNamespace
 
 from app.audit_candidate_field_evidence import render_candidate_field_evidence
 from app.agent_context import AuditTurnContext
+from app.agent_contracts import ConsumerAgentResult
 
 
 def test_candidate_field_evidence_reports_exact_nested_scalar_values_and_types():
@@ -36,13 +37,29 @@ def test_audit_turn_context_includes_field_evidence_for_exact_candidate(monkeypa
         trigger_message_id="source-1",
         render_business_context=lambda **_kwargs: "Current source facts.",
     )
-    candidate = SimpleNamespace(
-        source_bindings=(),
-        decision_options=(),
-        model_dump=lambda *, mode: {
-            "proposal": {"actions": [{"target": {"task_id": "104265682397"}, "payload": {}}]},
+    candidate = ConsumerAgentResult.model_validate({
+        "outcome": "proposal",
+        "summary": "Verify the exact approval task.",
+        "proposal": {
+            "objective": "Verify approval state",
+            "actions": [{
+                "description": "Read the exact approval task",
+                "action_identity": "read-approval-task",
+                "capability": "dingtalk-oa",
+                "operation": "read_task",
+                "target": {"task_id": "104265682397"},
+                "payload": {},
+                "effect": "none",
+            }],
+            "sourced_facts": [],
+            "authored_judgment": "",
         },
-    )
+        "error": {},
+        "risk": "low",
+        "confidence": 1.0,
+        "rule_coverage": 1.0,
+        "information_completeness": 1.0,
+    })
     context = AuditTurnContext(
         task=task,
         proposal_revision=3,

@@ -1843,13 +1843,14 @@ def test_scan_pending_oa_approvals_requeues_when_a_new_remark_arrives(tmp_path):
     assert scan_pending_oa_approvals(store, dws, now=now) == 1
 
 
-def test_scan_pending_oa_approvals_does_not_requeue_after_own_decision(tmp_path):
-    """A decision by the reviewer closes the approval for this scan.
-
-    This used to be asserted with an `ADD_REMARK`, which is a comment rather
-    than a decision; production showed approvals disappearing after the agent
-    commented on them, so only a real decision counts here now.
-    """
+@pytest.mark.parametrize(
+    ("decision_by_principal", "with_cc", "expected_queued"),
+    [(True, False, 0), (True, True, 0), (False, True, 1)],
+)
+def test_scan_pending_oa_approvals_distinguishes_cc_from_own_decision(
+    tmp_path, decision_by_principal, with_cc, expected_queued
+):
+    """Provider-generated copies must not hide the latest real approval action."""
 
     class FakeDws:
         latest_operation_time = 1
@@ -1892,6 +1893,11 @@ def test_scan_pending_oa_approvals_does_not_requeue_after_own_decision(tmp_path)
                             "operationTime": self.latest_operation_time,
                             "userId": self.latest_operation_user_id,
                         },
+                        *([{
+                            "operationType": "PROCESS_CC",
+                            "operationTime": 3,
+                            "userId": "principal-user-1",
+                        }] if with_cc else []),
                     ]
                 }
             }
@@ -1900,12 +1906,10 @@ def test_scan_pending_oa_approvals_does_not_requeue_after_own_decision(tmp_path)
     store = AutoReplyStore(tmp_path / "task.sqlite3")
     now = datetime.fromisoformat("2026-07-31T19:00:00+08:00")
 
-    # The current reviewer has already decided after the applicant's latest
-    # message. A pending-list hit is not new work and must not enter the queue.
     dws.latest_operation_time = 2
-    dws.latest_operation_user_id = "principal-user-1"
+    dws.latest_operation_user_id = "principal-user-1" if decision_by_principal else "other-approver"
     dws.latest_operation_type = "EXECUTE_TASK_NORMAL"
-    assert scan_pending_oa_approvals(store, dws, now=now) == 0
+    assert scan_pending_oa_approvals(store, dws, now=now) == expected_queued
 
 
 def test_scan_pending_oa_approvals_skips_when_current_task_id_is_missing(tmp_path):

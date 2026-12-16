@@ -22,16 +22,19 @@ invent IDs. Direct SQLite writes are forbidden.
 2. Use brainstorming only if a material product or policy uncertainty remains.
    Ask one focused user question at a time, offering alternatives and a
    recommendation. Do not require discussion when the facts establish the path.
-3. Before any change, persist one typed decision through
+3. For a business correction or a check of existing delivery, use the original
+   service workflow. The approved result and its delivery record can close the
+   feedback without any repository or configuration change.
+4. Before any engineering change, persist one typed decision through
    `POST /api/console/feedback/batches/{batch_id}/decisions`. Include the
    current `feedback_key` values, persisted references, root cause, acceptance
    scenario, expected behavior, and verification.
-4. Use exactly one scope: `skill_only` when policy/procedure is deficient but
+5. Use exactly one scope: `skill_only` when policy/procedure is deficient but
    data, tool, and route exist; `runtime_config` when a valid capability is
    incorrectly bound or disabled; `code` when a required capability is missing
    or defective; `mixed` only when both are needed; `needs_human` for missing
    reusable policy, authorization, or indispensable business facts.
-5. Execute only the persisted path. `needs_human` never resolves feedback.
+6. Execute only the persisted path. `needs_human` never resolves feedback.
 
 ## Verification boundary
 

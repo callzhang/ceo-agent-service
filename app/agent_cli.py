@@ -1302,7 +1302,8 @@ def _xlsx_sheet_parts(workbook: zipfile.ZipFile) -> list[tuple[str, str]]:
         )
         target = targets.get(relationship_id, "")
         if target:
-            sheets.append((sheet.attrib.get("name", "Sheet"), f"xl/{target}"))
+            member = posixpath.normpath(posixpath.join("xl", target)).lstrip("/")
+            sheets.append((sheet.attrib.get("name", "Sheet"), member))
     if sheets:
         return sheets
     return [
@@ -2262,12 +2263,8 @@ def build_role_server(
     )
     if execution_generation is not None and artifact_generation != execution_generation:
         raise ValueError("task file generation changed")
-    if (
-        role == "consumer"
-        and task_id is not None
-        and db_path is not None
-        and _current_task_channel(db_path, task_id) == "scheduled"
-    ):
+    scheduled_task = _current_task_channel(db_path, task_id) == "scheduled"
+    if role == "consumer" and scheduled_task:
         from app.task_artifacts import (
             carry_forward_task_artifacts,
             migrate_legacy_task_artifacts,
@@ -2870,10 +2867,28 @@ def build_role_server(
         from app.dws_client import DwsClient
         return DwsClient().read_oa_approval_tasks(process_instance_id)
 
-    def read_dingtalk_oa_revert_activities(oa_task_id: str) -> dict[str, object]:
-        """Read legal return destinations for one exact OA task."""
+    def read_dingtalk_oa_revert_activities(
+        oa_task_id: str, process_instance_id: str = ""
+    ) -> dict[str, object]:
+        """Read DingTalk return destinations and verify the immediately previous single member.
+
+        Supply the exact process instance and task IDs to obtain
+        previous_approval_activity_id. A null target disallows automatic return.
+        """
         from app.dws_client import DwsClient
-        return DwsClient().read_oa_revert_activities(oa_task_id)
+        from app.oa_return_target import previous_approval_activity
+
+        dws = DwsClient()
+        routes = dws.read_oa_revert_activities(oa_task_id)
+        if not process_instance_id:
+            return routes
+        native = dws.read_oa_approval_detail(process_instance_id)
+        return {
+            **routes,
+            "previous_approval_activity_id": previous_approval_activity(
+                routes, native, process_instance_id, oa_task_id
+            ),
+        }
 
     def read_dingtalk_calendar_event(event_id: str) -> dict[str, object]:
         """Read one live DingTalk calendar event."""
@@ -3486,14 +3501,16 @@ def build_role_server(
         ("read_dingtalk_minutes", read_dingtalk_minutes),
         ("recent_dingtalk_conversations", recent_dingtalk_conversations),
         ("read_dingtalk_messages_in_window", read_dingtalk_messages_in_window),
-        ("read_scheduled_context", read_scheduled_context),
         ("read_okr_roster", read_okr_roster),
         ("read_okr_member", read_okr_member),
         ("read_dingtang_okr_score_detail", read_dingtang_okr_score_detail),
-        ("read_service_activity", read_service_activity),
-        ("read_meeting_archive", read_meeting_archive),
     ):
         bound.add_tool(tool, name=name, annotations=read)
+
+    if scheduled_task:
+        bound.add_tool(read_scheduled_context, name="read_scheduled_context", annotations=read)
+        bound.add_tool(read_service_activity, name="read_service_activity", annotations=read)
+        bound.add_tool(read_meeting_archive, name="read_meeting_archive", annotations=read)
 
     if role == "consumer":
         def consumer_artifact_write(name: str, content: str) -> dict[str, object]:

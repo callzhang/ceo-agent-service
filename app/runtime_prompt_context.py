@@ -143,17 +143,27 @@ def render_runtime_context(
     return "\n".join(lines)
 
 
+def runtime_turn_input(
+    route: RuntimeRoute, *, task_prompt: str, developer_instructions: str,
+) -> str:
+    """Use the selected transport's representation of the existing role input."""
+    from app.claude_runtime_adapter import claude_input_contract
+    from app.friday_runtime_adapter import friday_turn_text
+
+    if route.runtime_kind is RuntimeKind.CLAUDE_CLI:
+        return claude_input_contract(prompt=task_prompt, developer_instructions=developer_instructions)
+    if route.runtime_kind is RuntimeKind.FRIDAY_RUNTIME:
+        return friday_turn_text(prompt=task_prompt, developer_instructions=developer_instructions)
+    return task_prompt
+
+
 def runtime_prompt_snapshot(
     *, role: str, route: RuntimeRoute, runtime_attempt_id: int, task,
     developer_instructions: str, task_prompt: str, runtime_context: str, current_time: str,
-    invocation_facts: dict[str, object] | None = None,
+    submitted_input: str, invocation_facts: dict[str, object] | None = None,
 ) -> dict[str, object]:
-    from app.claude_runtime_adapter import claude_input_contract
-
-    submitted = (claude_input_contract(prompt=task_prompt, developer_instructions=developer_instructions)
-                 if route.runtime_kind is RuntimeKind.CLAUDE_CLI else task_prompt)
     texts = {"developer_instructions": developer_instructions, "task_prompt": task_prompt,
-             "submitted_input": submitted, "runtime_context": runtime_context}
+             "submitted_input": submitted_input, "runtime_context": runtime_context}
     redacted = {key: redact_credentials(value) for key, value in texts.items()}
     facts = dict(invocation_facts or {})
     section_texts = facts.pop("prompt_sections", [])

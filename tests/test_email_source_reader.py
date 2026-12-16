@@ -586,3 +586,33 @@ def test_runtime_classification_getter_needs_no_original_or_model_input(stored, 
     assert item["recipients"] == ["recipient@example.com"]
     assert "message_text" not in item and "model_text" not in item and "cc" not in item
     assert stored.get_classification(999) is None
+
+
+@pytest.mark.parametrize(("field", "value", "raises"), [
+    ("observed_at", "2999-01-01T00:00:00+00:00", False),
+    ("updated_at", "2999-01-01T00:00:00+00:00", False),
+    ("uid", "999", True),
+])
+def test_only_message_identity_changes_fail_the_read(stored, field, value, raises):
+    """A mailbox scan during the read refreshes observed_at; that is not a change."""
+    adapter, _ = source()
+    real = stored.get_email_source_locations
+    calls = []
+
+    def locations(keys):
+        result = {key: dict(row) for key, row in real(keys).items()}
+        calls.append(1)
+        if len(calls) > 1:
+            for row in result.values():
+                row[field] = value
+        return result
+
+    stored.get_email_source_locations = locations
+    def run():
+        return reader(stored, adapter).read("a", LOCATOR.stable_message_identity)
+
+    if raises:
+        with pytest.raises(LookupError, match="changed during read"):
+            run()
+    else:
+        assert run()["textBody"] == "complete body"

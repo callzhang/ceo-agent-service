@@ -43,6 +43,7 @@ from app.channel_gate import (
     start_lark_auth_login,
 )
 from app.consumer_agent import ConsumerAgentRunner
+from app.consumer_purpose import PRINCIPAL_HANDOFF
 from app.config import (
     agent_mention_aliases,
     broadcast_mention_aliases,
@@ -56,6 +57,7 @@ from app.config import (
 )
 from app.corpus import MEDIA_OR_LINK_PATTERN, count_information_units
 from app.external_retry import MAX_AUTOMATIC_ATTEMPTS
+from app.failure_recovery import is_runtime_authentication_failure
 from app.outbound_postfix import outbound_body_echo_key
 from app.dispatcher.models import ClaimGuard
 from app.dws_client import (
@@ -238,7 +240,7 @@ DWS_TRANSIENT_ERROR_STATE_PREFIX = "dws_transient_error_count:"
 DWS_TRANSIENT_NOTIFY_THRESHOLD = 3
 T = TypeVar("T")
 CALENDAR_ACTION_SEND_STATUS = "calendar"
-TEXT_MESSAGE_TYPES = {"text"}
+TEXT_MESSAGE_TYPES = {"text", "reply"}
 RENDERED_NON_TEXT_PREFIXES = (
     "[文件]",
     "[图片]",
@@ -403,12 +405,6 @@ def _is_runtime_outage_error(exc: BaseException) -> bool:
             or current.__context__
         )
     return False
-
-
-def _is_terminal_codex_auth_failure(reason: str) -> bool:
-    return reason.startswith(
-        (CODEX_PROVIDER_AUTH_FAILED_PREFIX, CODEX_LOGIN_REQUIRED_PREFIX)
-    )
 
 
 def _extract_text_emotion_id(payload: object) -> str:
@@ -776,7 +772,7 @@ class DingTalkAutoReplyWorker:
                 should_record_error = False
                 should_notify = False
             if should_record_error:
-                self.store.record_error(conversation_id, message_id, kind, str(exc))
+                self.store.record_error(conversation_id, message_id, kind, str(exc), exception=exc)
             if should_notify and notify_title:
                 self._notify(
                     title=notify_title,
@@ -1996,12 +1992,12 @@ class DingTalkAutoReplyWorker:
                 authorization_wait_error = _normalize_codex_stop_error_reason(error)
                 if _continues_codex_capacity_wait(task, authorization_wait_error):
                     authorization_wait_error = CODEX_PROVIDER_CAPACITY_EXHAUSTED
-                terminal_codex_auth_failure = _is_terminal_codex_auth_failure(
+                terminal_runtime_auth_failure = is_runtime_authentication_failure(
                     authorization_wait_error
                 )
-                if terminal_codex_auth_failure:
+                if terminal_runtime_auth_failure:
                     error = authorization_wait_error
-                if not terminal_codex_auth_failure and (
+                if not terminal_runtime_auth_failure and (
                     self._is_authorization_error(exc)
                     or _is_codex_provider_recovery_wait_reason(
                         authorization_wait_error
@@ -2118,7 +2114,7 @@ class DingTalkAutoReplyWorker:
                     task_status, attempt_id = self._record_agent_runtime_failure_attempt(
                         task,
                         error,
-                        retryable=not terminal_codex_auth_failure,
+                        retryable=not terminal_runtime_auth_failure,
                         prior_run_snapshot=run_snapshot,
                         allow_clean_session_retry=False,
                     )
@@ -2680,6 +2676,17 @@ class DingTalkAutoReplyWorker:
                 task_status = "failed"
                 send_status = "failed"
                 send_error = "invalid_needs_human_result"
+        proposed_principal_handoff = (
+            task_status == "done" and send_status == "skipped"
+            and result.consumer_result is not None
+            and (result.consumer_result.purpose_output or {}).get("action") == PRINCIPAL_HANDOFF
+        )
+        prior_attempt = (
+            self.store.get_latest_reply_attempt_for_trigger(
+                task.conversation_id, task.trigger_message_id, channel=task.channel,
+            )
+            if proposed_principal_handoff else None
+        )
         decision_run_id = run.id
         attempt_id = self.store.finalize_orchestrated_reply_task(
             task_id=task.id,
@@ -2736,7 +2743,27 @@ class DingTalkAutoReplyWorker:
                 message=result.summary or send_error,
             )
         elif task_status == "done":
-            self._dismiss_problem_notification(task)
+            handoff = self.store.get_reply_attempt(attempt_id) if proposed_principal_handoff else None
+            if (
+                handoff is not None and handoff.action == PRINCIPAL_HANDOFF
+                and not (handoff.reviewed_at or handoff.resolved_at)
+                and self.store.get_sent_reply(
+                    task.conversation_id, task.trigger_message_id, channel=task.channel,
+                ) is None
+            ):
+                needs_notice = prior_attempt is None or prior_attempt.action != PRINCIPAL_HANDOFF
+                if needs_notice and handoff.oa_process_instance_id:
+                    needs_notice = not any(
+                        row["id"] < attempt_id and row["action"] == PRINCIPAL_HANDOFF
+                        and row["oa_process_instance_id"] == handoff.oa_process_instance_id
+                        for row in self.store.list_current_operator_handoffs()
+                    )
+                if needs_notice:
+                    self._notify_problem_attempt(
+                        task, attempt_id=attempt_id, send_status=PRINCIPAL_HANDOFF, message="",
+                    )
+            else:
+                self._dismiss_problem_notification(task)
         self._sync_processing_reactions()
         return task_status == "done"
 
@@ -2891,16 +2918,6 @@ class DingTalkAutoReplyWorker:
             )
             for message in context_messages
         ]
-        if trigger.quoted_content:
-            messages.insert(
-                0,
-                AgentContextMessage(
-                    message_id=trigger.quoted_message_id or trigger.open_message_id,
-                    sender="quoted_message",
-                    text=trigger.quoted_content,
-                    create_time=trigger.create_time,
-                ),
-            )
         materials = self._agent_material_references(
             task=task,
             trigger=trigger,
@@ -2918,6 +2935,14 @@ class DingTalkAutoReplyWorker:
             trigger=trigger,
             raw_payload=dict(trigger.raw_payload),
         )
+        if trigger.quoted_content:
+            native_quote = trigger_raw_payload.get("quotedMessage")
+            quote = dict(native_quote) if isinstance(native_quote, dict) else {}
+            if not (quote.get("text") or quote.get("content")):
+                quote["text"] = trigger.quoted_content
+            if trigger.quoted_message_id and not (quote.get("messageId") or quote.get("openMessageId")):
+                quote["messageId"] = trigger.quoted_message_id
+            trigger_raw_payload["quotedMessage"] = quote
         from app.agent_cron.commands import (
             SERVICE_COMMAND_CONSUMER_CONTEXT_KEY,
             ServiceCommandConsumerContext,
@@ -3250,9 +3275,11 @@ class DingTalkAutoReplyWorker:
                     path = self._resolve_message_image(task_id, message, payload)
                 except Exception as exc:
                     failed_sources.add(source_key)
+                    # Keyed to the task's trigger so the error closes when
+                    # that task completes; the detail names the image message.
                     self.store.record_error(
-                        message.open_conversation_id,
-                        message.open_message_id,
+                        trigger.open_conversation_id,
+                        trigger.open_message_id,
                         "image_download",
                         self._image_download_error_detail(message, payload, str(exc)),
                     )
@@ -3260,8 +3287,8 @@ class DingTalkAutoReplyWorker:
                 if path is None:
                     failed_sources.add(source_key)
                     self.store.record_error(
-                        message.open_conversation_id,
-                        message.open_message_id,
+                        trigger.open_conversation_id,
+                        trigger.open_message_id,
                         "image_download",
                         self._image_download_error_detail(
                             message,
@@ -4932,12 +4959,12 @@ class DingTalkAutoReplyWorker:
 
     @staticmethod
     def _is_system_or_notification_message(message: DingTalkMessage) -> bool:
-        if (
-            message.message_type
-            and message.message_type.lower() not in TEXT_MESSAGE_TYPES
-        ):
+        message_type = (message.message_type or "").lower()
+        if message_type and message_type not in TEXT_MESSAGE_TYPES:
             return True
         content = message.content.strip()
+        if message_type == "reply" and not content:
+            return True
         if DINGTALK_APPROVAL_LINK_PATTERN.search(content):
             return False
         if DingTalkAutoReplyWorker._has_dingtalk_minutes_link(content):
@@ -5763,9 +5790,6 @@ class DingTalkAutoReplyWorker:
     ) -> None:
         if self.dry_run:
             return
-        if send_status == "failed":
-            from app.automatic_repair_store import enqueue_repair
-            enqueue_repair(self.store, "reply_attempts", attempt_id)
         title, notification_message = self._problem_notification_content(
             task,
             send_status=send_status,
@@ -5809,6 +5833,8 @@ class DingTalkAutoReplyWorker:
         send_status: str,
         message: str,
     ) -> tuple[str, str]:
+        if send_status == PRINCIPAL_HANDOFF:
+            return "CEO 待本人处理", "打开工作台查看原消息和审核说明。"
         subject = DingTalkAutoReplyWorker._notification_excerpt(
             task.trigger_text,
             limit=72,

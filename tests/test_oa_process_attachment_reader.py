@@ -232,7 +232,10 @@ def test_oa_form_attachment_uses_process_scoped_reader_when_drive_denies(tmp_pat
 
 
 @pytest.mark.parametrize("role", ["consumer", "audit"])
-def test_oa_xlsx_attachment_preserves_download_path_for_role_cache(role, tmp_path, monkeypatch):
+@pytest.mark.parametrize("worksheet_target", ["worksheets/sheet1.xml", "/xl/worksheets/sheet1.xml"])
+def test_oa_xlsx_attachment_preserves_download_path_for_role_cache(
+    role, worksheet_target, tmp_path, monkeypatch,
+):
     workbook = BytesIO()
     with ZipFile(workbook, "w") as archive:
         archive.writestr("[Content_Types].xml", "<Types/>")
@@ -242,7 +245,8 @@ def test_oa_xlsx_attachment_preserves_download_path_for_role_cache(role, tmp_pat
         )
         archive.writestr(
             "xl/_rels/workbook.xml.rels",
-            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>',
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            f'<Relationship Id="rId1" Target="{worksheet_target}"/></Relationships>',
         )
         archive.writestr(
             "xl/worksheets/sheet1.xml",

@@ -12,6 +12,25 @@ def test_oa_module_has_no_dedicated_result_parser():
     assert not hasattr(oa_approval, "parse_oa_approval_json")
 
 
+def test_extract_oa_url_continues_after_markdown_link_with_url_label():
+    text = (
+        "[https://example.com](https://example.com) "
+        "https://aflow.dingtalk.com/detail?procInstId=proc-1"
+    )
+
+    assert extract_oa_url(text) == "https://aflow.dingtalk.com/detail?procInstId=proc-1"
+
+
+def test_extract_oa_url_finds_oa_target_after_url_label():
+    text = "[https://example.com](https://aflow.dingtalk.com/detail?procInstId=proc-1)"
+
+    assert extract_oa_url(text) == "https://aflow.dingtalk.com/detail?procInstId=proc-1"
+
+
+def test_extract_oa_url_ignores_malformed_oa_authority():
+    assert extract_oa_url("https://aflow.dingtalk.com[bad/detail") == ""
+
+
 def test_extract_oa_url_decodes_encoded_aflow_url_inside_dingtalk_card():
     encoded_url = (
         "https%3A%2F%2Faflow.dingtalk.com%2Fdingtalk%2Fmobile%2Fhomepage.htm"
@@ -65,3 +84,15 @@ def test_extract_oa_url_decodes_html_escaped_query_delimiters():
         "corpid=ding-test&dd_share=false&procInstId=proc-1&taskId=task-1&"
         "dinghash=approval#approval"
     )
+
+
+def test_extract_oa_url_skips_invalid_chat_url_before_a_valid_approval_link():
+    approval_url = "https://aflow.dingtalk.com/detail?procInstId=proc-1&taskId=task-1"
+    chat_text = "Local service http://[::1] and malformed https://[broken/path."
+
+    assert extract_oa_url(chat_text) == ""
+    assert extract_oa_url(f"{chat_text}\n请审批 {approval_url}") == approval_url
+
+
+def test_extract_oa_url_leaves_malformed_approval_origin_unroutable():
+    assert extract_oa_url("https://aflow.dingtalk.com[?procInstId=fake") == ""

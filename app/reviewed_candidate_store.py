@@ -573,7 +573,28 @@ class ReviewedCandidateStoreMixin:
                 "where external_action_key=? and execution_id<>? order by id desc limit 1",
                 (external_action_key, execution_id),
             ).fetchone()
-            return candidate_action_attempt_row(row)
+            attempt = candidate_action_attempt_row(row)
+            if attempt is None:
+                return None
+            # The earlier attempt is read back with the text it was approved
+            # to send, which a later revision may have changed.
+            prior_candidate = self._adopted_candidate_row(db, attempt["execution_id"])
+            if prior_candidate is None:
+                return attempt
+            selection = self._native_selection(db, attempt["execution_id"])
+            actions = shared_action_lifecycle.reviewed_action_steps(
+                db, prior_candidate, selection=selection,
+            )
+            if attempt["action_index"] < len(actions):
+                attempt["action"] = actions[attempt["action_index"]]
+            attempt["candidate"] = {
+                "task_id": prior_candidate["task_id"],
+                "execution_generation": prior_candidate["execution_generation"],
+                "proposal_revision": prior_candidate["proposal_revision"],
+                "selection_id": selection["id"] if selection else None,
+                "option_key": selection["option_key"] if selection else None,
+            }
+            return attempt
 
     @staticmethod
     def _wechat_pre_delivery_rejection(db, prior, task_id):
@@ -666,6 +687,15 @@ class ReviewedCandidateStoreMixin:
                         or status != "confirmed_no_effect"
                         or result != self._wechat_pre_delivery_rejection(db, prior, candidate["task_id"])):
                     raise ValueError("prior WeChat failure lacks pre-delivery rejection evidence")
+            elif action.get("capability") == "dingtalk-chat":
+                verification = result.get("verification", {}) if isinstance(result, dict) else {}
+                readback = verification.get("readback_verification", {}) if isinstance(verification, dict) else {}
+                if status == "verified" and verification.get("state") != "sent":
+                    raise ValueError("prior DingTalk message lacks a sent readback")
+                if status == "confirmed_no_effect" and (
+                        readback.get("completeWindowReadback") is not True
+                        or readback.get("exactMatchCount") != 0):
+                    raise ValueError("prior DingTalk message lacks a complete no-send readback")
             elif prior_result.get("reason") != "reviewed_message_preparation_mismatch":
                 delivery_id = prior_result.get("delivery_id")
                 delivery = (self._native_wechat_delivery(db, delivery_id)

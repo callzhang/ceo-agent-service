@@ -36,7 +36,6 @@ from app.action_storage import (
     NATIVE_CANDIDATE_ACTION_ATTEMPT_SQL,
     REPLY_ATTEMPT_COMMON_SQL,
     REPLY_ATTEMPT_PROBLEM_TRIGGER_KEYS_SQL,
-    task_delivery_projection,
 )
 from app.current_action_schema import current_reply_action_projection
 from app.current_schema_manifest import current_objects
@@ -62,14 +61,11 @@ REQUIRED_SOURCES = (
     "sent_replies",
     "agent_runs",
     "work_summary_inputs",
-    "follow_up_drafts",
     "meeting_alignment_jobs",
     "okr_review_requests",
-    "wechat_deliveries",
     "memory_write_events",
     "feedback_events",
     "daily_scan_state",
-    "wechat_read_state",
     "errors",
 )
 OPTIONAL_QUEUE_SOURCES = (
@@ -154,7 +150,7 @@ def scan_hourly_quality(
             str(row["name"])
             for row in db.execute("select name from sqlite_master where type='table'")
         }
-        physical_source = {"sent_replies": "actions", "reply_attempts": "actions", "memory_write_events": "actions", "agent_runs": "runs", "reply_tasks": "tasks", "work_summary_inputs": "tasks", "meeting_alignment_jobs": "tasks", "okr_review_requests": "tasks", "daily_scan_state": "state", "wechat_read_state": "state", "email_agent_classification_tasks": "tasks", "email_classifier_runtime_samples": "runs", "follow_up_drafts": "actions", "wechat_deliveries": "actions", "errors": "actions", "feedback_events": "actions"}
+        physical_source = {"sent_replies": "actions", "reply_attempts": "actions", "memory_write_events": "actions", "agent_runs": "runs", "reply_tasks": "tasks", "work_summary_inputs": "tasks", "meeting_alignment_jobs": "tasks", "okr_review_requests": "tasks", "daily_scan_state": "state", "wechat_read_state": "state", "email_agent_classification_tasks": "tasks", "email_classifier_runtime_samples": "runs", "errors": "actions", "feedback_events": "actions"}
         missing = tuple(source for source in REQUIRED_SOURCES if physical_source.get(source, source) not in existing)
         checked = (
             *(source for source in REQUIRED_SOURCES if physical_source.get(source, source) in existing),
@@ -201,7 +197,7 @@ def scan_hourly_quality(
         # one is not a delivery backlog and is not checked here.
         _check_meetings(db, checked_now, violations, attention)
         _check_okr_reviews(db, checked_now, violations, attention)
-        _check_external_delivery_queues(db, checked_now, violations, attention)
+        _check_memory_write_queue(db, violations, attention)
         native_delivery_coverage = _check_delivery_records(db, violations)
         _check_feedback(db, violations, attention)
         _check_scan_health(db, violations, attention)
@@ -895,59 +891,26 @@ def _check_okr_reviews(
     ), severity="info", detail="OKR review work is pending")
 
 
-def _check_external_delivery_queues(
+def _check_memory_write_queue(
     db: sqlite3.Connection,
-    now: datetime,
     violations: list[QualityIssue],
     attention: list[QualityIssue],
 ) -> None:
-    for source, status_column, failed_statuses, active_statuses, resolved_filter in (
-        # A rejected delivery is a deliberate user decision. Store already maps
-        # its reply attempt to skipped, so the external queue must do the same.
-        ("wechat_deliveries", "status", ("failed", "send_unknown"),
-         ("pending", "sending", "ready_to_send"),
-         f"""and lower(coalesce(error, '')) != 'user_rejected'
-         and not exists(select 1 from ({NATIVE_CANDIDATE_ACTION_ATTEMPT_SQL}) receipt
-           where delivery.status='failed' and delivery.pre_action_failure=1
-             and receipt.status='confirmed_no_effect'
-             and receipt.execution_id=cast(json_extract(delivery.evidence_json,'$.standard_candidate_id') as integer)
-             and json_extract(receipt.result_json,'$.delivery_id')=delivery.id
-             and json_extract(receipt.result_json,'$.readback.window_complete')=1
-             and json_extract(receipt.result_json,'$.readback.match_count')=0
-             and json_extract(receipt.result_json,'$.readback.account_id')=delivery.account_id
-             and json_extract(receipt.result_json,'$.readback.conversation_id')=delivery.conversation_id
-             and json_extract(receipt.result_json,'$.readback.conversation_type')=delivery.target_type
-             and json_extract(receipt.result_json,'$.readback.since')=delivery.action_started_at)
-         """),
-        ("memory_write_events", "status", ("failed",), ("pending", "processing"), ""),
-    ):
-        if source == "memory_write_events":
-            target_action_objects = [
-                {"type": kind, "name": name, "sql": sql}
-                for kind, name, table, sql in current_objects()
-                if table == "actions" and sql is not None
-            ]
-            if _objects(db, "actions") != target_action_objects:
-                raise sqlite3.IntegrityError("unsupported or mixed Attempt/Memory action schema")
-            source_sql = f"({current_reply_action_projection('memory_write_events')})"
-        else:
-            source_sql = f"({task_delivery_projection(source)})"
-        failed = _count(
-            db,
-            f"""select count(*) from {source_sql} as delivery
-                where lower({status_column}) in ({','.join('?' for _ in failed_statuses)})
-                {resolved_filter}""",
-            failed_statuses,
-        )
-        _add(violations, source=source, code="failed", count=failed,
-             severity="error", detail="external delivery queue has an unrecovered failure")
-        active = _count(
-            db,
-            f"select count(*) from {source_sql} where lower({status_column}) in ({','.join('?' for _ in active_statuses)})",
-            active_statuses,
-        )
-        _add(attention, source=source, code="active", count=active,
-             severity="info", detail="external delivery work is active")
+    target_action_objects = [
+        {"type": kind, "name": name, "sql": sql}
+        for kind, name, table, sql in current_objects()
+        if table == "actions" and sql is not None
+    ]
+    if _objects(db, "actions") != target_action_objects:
+        raise sqlite3.IntegrityError("unsupported or mixed Attempt/Memory action schema")
+    source = "memory_write_events"
+    projection = current_reply_action_projection(source)
+    failed = _count(db, f"select count(*) from ({projection}) where lower(status) = 'failed'")
+    _add(violations, source=source, code="failed", count=failed,
+         severity="error", detail="memory write queue has an unrecovered failure")
+    active = _count(db, f"select count(*) from ({projection}) where lower(status) in ('pending','processing')")
+    _add(attention, source=source, code="active", count=active,
+         severity="info", detail="memory write work is active")
 
 
 def _check_delivery_records(
@@ -1099,21 +1062,6 @@ def _check_scan_health(
         db,
         'select count(*) from (' + state_projection('daily_scan_state') + ")\n           where scanner_name='oa_pending'\n             and json_array_length(\n                 coalesce(json_extract(cursor_json, '$.read_failure_process_instance_ids'), '[]')\n             ) > 0",
     ), severity="info", detail="some OA approval details need a later read")
-    # A disabled reader only blocks quality when it has work to process. This
-    # avoids treating an intentionally unconfigured channel as an outage.
-    blocked_reader = _count(
-        db,
-        'select count(*) from (' + state_projection('wechat_read_state') + ") where lower(capability_status) not in ('ready','')",
-    )
-    active_wechat = _count(
-        db, f"select count(*) from ({REPLY_TASK_SQL}) where lower(channel)='wechat' and lower(status) in ('pending','processing')"
-    )
-    if blocked_reader and active_wechat:
-        _add(violations, source="wechat_read_state", code="reader_blocked_with_work", count=blocked_reader,
-             severity="error", detail="WeChat reader is unavailable while reply work is queued")
-    elif blocked_reader:
-        _add(attention, source="wechat_read_state", code="reader_not_ready", count=blocked_reader,
-             severity="info", detail="WeChat reader is not ready but has no queued reply work")
 
 
 def _check_recent_errors(

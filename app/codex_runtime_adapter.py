@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 from app.agent_runtime_config import AgentRuntimeConfig
@@ -32,6 +33,7 @@ from app.codex_failure import (
 )
 from app.codex_runner import (
     CODEX_MODEL_PROVIDER_ENV,
+    output_schema_instructions,
     CodexRunner,
     resolved_codex_home,
 )
@@ -122,6 +124,21 @@ def _insert_service_mcp_options(
     command[prompt_index:prompt_index] = options
 
 
+def _output_instructions(
+    openai_responses: bool, instructions: str | None, schema_path: Path | None,
+    use_output_schema: bool,
+) -> tuple[str | None, bool]:
+    # OpenAI limits the schema to the final message. Compatible providers can
+    # constrain the whole turn, including tool calls, so give them schema text.
+    if use_output_schema and not openai_responses:
+        text = "\n\n".join(
+            part for part in ((instructions or "").strip(), output_schema_instructions(schema_path))
+            if part
+        )
+        return text, False
+    return instructions, use_output_schema
+
+
 class CodexRuntimeAdapter:
     """Build isolated native Codex invocations for configured runtime routes."""
 
@@ -153,9 +170,14 @@ class CodexRuntimeAdapter:
         project_doc_max_bytes: int | None = None,
         tool_approval_modes_by_server: dict[str, dict[str, str]] | None = None,
         direct_mcp_namespaces: tuple[str, ...] = (),
+        model_only: bool = False,
     ) -> list[str]:
         configured_route = self._configured_route(route)
         provider = self._provider_for(configured_route)
+        openai_responses = provider in {"", "openai"}
+        developer_instructions, use_output_schema = _output_instructions(
+            openai_responses, developer_instructions, output_schema_path, use_output_schema,
+        )
         command = self.runner.build_command(
             prompt=prompt,
             session_id=session_id,
@@ -196,9 +218,46 @@ class CodexRuntimeAdapter:
             direct_mcp_namespaces=direct_mcp_namespaces,
             # Native Code Mode needs custom tool calls on the Responses wire.
             # An OpenAI-compatible endpoint does not imply support for them.
-            defer_tool_discovery=provider in {"", "openai"},
+            defer_tool_discovery=openai_responses,
         )
+        if model_only:
+            from app.wechat.codex_safety import make_model_only_agent_command
+
+            make_model_only_agent_command(command)
         return command
+
+    def build_role_invocation(
+        self,
+        *,
+        route: RuntimeRoute,
+        configure_command: Callable[[list[str]], None],
+        render_context: Callable[[list[str]], str],
+        developer_instructions: str,
+        output_schema_path: Path | None,
+        **options,
+    ) -> tuple[list[str], str, str]:
+        """Return the settled role command and the text used by its snapshot."""
+        from app.prompt_composition import append_runtime_context
+        from app.wechat.codex_safety import disable_automatic_review
+
+        provider = self._provider_for(self._configured_route(route))
+        instructions, use_schema = _output_instructions(
+            provider in {"", "openai"}, developer_instructions, output_schema_path,
+            output_schema_path is not None,
+        )
+        command = self.build_command(
+            route=route, developer_instructions=instructions,
+            output_schema_path=output_schema_path, use_output_schema=use_schema, **options,
+        )
+        configure_command(command)
+        if not route.automatic_review:
+            disable_automatic_review(command)
+        runtime_context = render_context(command)
+        submitted_instructions = append_runtime_context(instructions or "", runtime_context)
+        for i, arg in enumerate(command[:-1]):
+            if arg == "-c" and command[i + 1].startswith("developer_instructions="):
+                command[i + 1] = "developer_instructions=" + json.dumps(submitted_instructions)
+        return command, submitted_instructions, runtime_context
 
     def build_env(
         self,

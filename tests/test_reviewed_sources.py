@@ -1,4 +1,5 @@
 """Concrete source facts are bound before review and reread before dispatch."""
+import json
 from dataclasses import replace
 
 import pytest
@@ -91,10 +92,12 @@ def test_audit_keeps_history_text_when_candidate_binds_only_identity(tmp_path, c
     from app.agent_context import AuditTurnContext
 
     _, _, context = setup(tmp_path)
-    context = replace(context, channel=channel, messages=(
-        AgentContextMessage("old", "Sender", "Historical context only", ""),
-        AgentContextMessage("quote", "quoted_message", "Explicitly quoted text", ""),
-    ))
+    quote = {"messageId": "quote", "sender": "Sender", "text": "Explicitly quoted text"}
+    context = replace(
+        context, channel=channel,
+        messages=(AgentContextMessage("old", "Sender", "Historical context only", ""),),
+        trigger_raw_payload={"quotedMessage": quote},
+    )
     prepared = capture_candidate_sources(candidate(), context, None)
     rendered = AuditTurnContext(
         task=context, proposal_revision=0, operation_id="op", candidate=prepared,
@@ -104,7 +107,16 @@ def test_audit_keeps_history_text_when_candidate_binds_only_identity(tmp_path, c
     assert "Explicitly quoted text" in rendered
     reference = "Candidate revision.candidate.source_bindings[0].value.messages[0].text"
     assert (reference in rendered) is (channel != "dingtalk")
-    assert "Candidate revision.candidate.source_bindings[0].value.messages[1].text" in rendered
+    original = json.JSONDecoder().raw_decode(rendered.split("Original trigger\n", 1)[1])[0]
+    if channel == "dingtalk":
+        assert original["quoted_message"] == {
+            "source_ref": "Candidate revision.candidate.source_bindings[0].value.trigger_raw_payload.quotedMessage"
+        }
+    else:
+        assert "quoted_message" not in original
+    assert changed_candidate_sources(prepared, replace(
+        context, trigger_raw_payload={"quotedMessage": {**quote, "text": "Changed quote"}},
+    ), None)
 
 
 def test_context_binding_excludes_clock_receipts_and_human_selection(tmp_path):

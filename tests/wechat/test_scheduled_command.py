@@ -63,7 +63,7 @@ def test_disabled_reader_is_a_summary_and_never_touches_the_store(tmp_path, monk
     assert result.producer_counts is None and not result.complete
 
 
-def test_missing_ready_account_is_a_summary_and_never_builds_a_reader(tmp_path, monkeypatch):
+def test_missing_ready_account_is_a_summary_and_reads_nothing(tmp_path, monkeypatch):
     store = _store(tmp_path, ready=False)
     monkeypatch.setattr(scheduled_command, "run_produce_once", lambda *a, **k: pytest.fail("must not read"))
     restarts, readers = [], []
@@ -72,7 +72,39 @@ def test_missing_ready_account_is_a_summary_and_never_builds_a_reader(tmp_path, 
 
     assert result.summary == "wechat produce-once skipped: no ready WeChat account"
     assert result.producer_counts is None and not result.complete
-    assert readers == [] and restarts == [] and _error_kinds(store) == []
+    assert restarts == [] and _error_kinds(store) == []
+
+
+def test_skill_reader_records_its_account_before_the_pass(tmp_path, monkeypatch):
+    store = _store(tmp_path, ready=False)
+    produced = []
+    monkeypatch.setattr(
+        scheduled_command, "run_produce_once",
+        lambda _store, _reader, account, *, self_user_id: produced.append((account.account_id, self_user_id)) or 0,
+    )
+
+    class SkillReader:
+        def sync_account_state(self, store):
+            store.upsert_wechat_read_state(
+                account_id="skill-account", account_dir="", db_dir="", app_version="messenger-connector 0.3.0",
+                self_user_id="self-9", capability_status="ready",
+            )
+
+    command = WechatProduceOnceCommand(store, restart_reader=lambda: None, reader_factory=SkillReader)
+    assert command().complete
+    assert produced == [("skill-account", "self-9")]
+
+
+def test_skill_reader_that_cannot_report_its_account_is_reader_unavailable(tmp_path):
+    store = _store(tmp_path, ready=False)
+
+    class SkillReader:
+        def sync_account_state(self, store):
+            raise ReaderIpcError("no backend", code="source_not_configured")
+
+    result = WechatProduceOnceCommand(store, restart_reader=lambda: None, reader_factory=SkillReader)()
+    assert result.summary == "wechat produce-once reader unavailable: no backend"
+    assert not result.complete
 
 
 def test_successful_pass_reports_queued_count_and_marks_reader_healthy(tmp_path, monkeypatch):

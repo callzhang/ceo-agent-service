@@ -6,12 +6,17 @@ from datetime import datetime, timezone
 from hashlib import sha256
 import json
 import re
+from subprocess import TimeoutExpired
 from typing import Any, Callable
 
+from app.dws_client import DwsClient, DwsError
 from app.email_classifier_contracts import EmailAction
 from app.email_action_reconcile import _received_datetime
-from app.email_provider_actions import DeterministicEmailActionExecutor, ProviderActionResult
+from app.email_provider_actions import (
+    DeterministicEmailActionExecutor, ProviderActionResult, unresolved_mail_state,
+)
 from app.email_store import EmailStore, email_imap_configuration_snapshot, StoredEmailAction
+from app.external_retry import is_transient_external_error
 
 
 # DWS system follow-up flag maps to IMAP \Flagged. System important (11) and
@@ -38,6 +43,7 @@ class DwsVerifiedMoveActionExecutor:
     def execute(self, action: StoredEmailAction) -> ProviderActionResult:
         if action.action_type not in {EmailAction.FLAG_IMPORTANT, EmailAction.MARK_READ}:
             return self._failed(action, "unsupported_dws_action")
+        dispatched = False
         try:
             before = self.read_verified_state(action)
             if before["satisfied"]:
@@ -58,13 +64,30 @@ class DwsVerifiedMoveActionExecutor:
                     "--ids", str(self.context["message_id"]),
                     "--action", "markRead", "--yes", "--format", "json",
                 ]
+            dispatched = True
             self._require_success(self.dws.run_json(command))
             after = self.read_verified_state(action)
             if not after["satisfied"]:
                 return self._failed(action, "dws_action_readback_mismatch", after)
             return self._done(action, "dws_verified_readback", after)
         except Exception as exc:  # provider failures remain visible to the action owner
+            if dispatched and _dws_readback_retryable(exc):
+                return unresolved_mail_state(
+                    action, f"dws_action_interrupted:{type(exc).__name__}", retryable=True,
+                )
             return self._failed(action, f"dws_provider_error:{type(exc).__name__}")
+
+    def reconcile_interrupted_state(self, action: StoredEmailAction) -> ProviderActionResult:
+        try:
+            state = self.read_verified_state(action)
+        except Exception as exc:
+            return unresolved_mail_state(
+                action, f"dws_state_readback_failed:{type(exc).__name__}",
+                retryable=_dws_readback_retryable(exc),
+            )
+        if not state["satisfied"]:
+            return unresolved_mail_state(action, "dws_state_not_confirmed")
+        return self._done(action, "dws_reconciled_state_readback", state)
 
     def _validate_context(self, action: StoredEmailAction) -> None:
         c = self.context
@@ -205,6 +228,15 @@ class DwsVerifiedMoveActionExecutor:
             error=f"{reason}{suffix}",
             retryable=False,
         )
+
+
+def _dws_readback_retryable(exc: Exception) -> bool:
+    return (
+        is_transient_external_error(exc)
+        or isinstance(exc, TimeoutExpired)
+        or isinstance(exc.__cause__, TimeoutExpired)
+        or (isinstance(exc, DwsError) and exc.code in DwsClient.RETRYABLE_ERROR_CODES)
+    )
 
 
 def release_dws_source_verified_retry(

@@ -7,9 +7,11 @@ import email.policy
 from hashlib import sha256
 import re
 import ssl
+import imaplib
 from dataclasses import dataclass
 from typing import Any, Callable, Collection, Literal, Mapping, Protocol
 
+from app.failure_recovery import RecoveryAction, external_effect_recovery
 from app.email_classifier_contracts import (
     DIRECT_ACTIONS,
     EmailAction,
@@ -33,7 +35,7 @@ from app.email_imap_transport import (
     IMAP_COMMAND_TIMEOUT_SECONDS,
     DeadlineIMAP4SSL,
 )
-from app.email_store import StoredEmailAction, StoredEmailLocator
+from app.email_store import STATE_READBACK_UNRESOLVED, StoredEmailAction, StoredEmailLocator
 from app.email_provider_folders import ProviderFolder
 
 
@@ -46,6 +48,16 @@ class ProviderActionResult:
     error: str = ""
     retryable: bool = True
     updated_locator: StoredEmailLocator | None = None
+
+
+def unresolved_mail_state(
+    action: StoredEmailAction, error: str, *, retryable: bool = False,
+) -> ProviderActionResult:
+    return ProviderActionResult(
+        status="failed", provider_operation=STATE_READBACK_UNRESOLVED,
+        provider_target=action.locator.stable_message_identity, provider_result_id="",
+        error=error, retryable=retryable,
+    )
 
 
 @dataclass(frozen=True)
@@ -209,6 +221,10 @@ class DeterministicEmailActionExecutor:
         provider_closed = False
         keep_readback_session = False
         keep_write_session = False
+        reads_uncertain_state = (
+            isinstance(self.provider, ImapDeterministicProvider)
+            and action.action_type not in {EmailAction.MOVE, EmailAction.TRASH}
+        )
         try:
             destination = self._resolve_destination(action)
             try:
@@ -284,6 +300,23 @@ class DeterministicEmailActionExecutor:
                     observed_state=current,
                 )
             except Exception as exc:
+                if (
+                    action.action_type in {EmailAction.MOVE, EmailAction.TRASH, EmailAction.ARCHIVE}
+                    and isinstance(self.provider, ImapDeterministicProvider)
+                    and self.provider.move_mode == "move"
+                    and isinstance(exc, (ImapMoveRejected, ImapMoveOutcomeUnknown))
+                ):
+                    self._release(self.provider, keep=False)
+                    provider_closed = True
+                    if action.locator.rfc_message_id is not None and self._readback_provider_factory is not None:
+                        verified = self._reconcile_interrupted_move(action, rejected=isinstance(exc, ImapMoveRejected))
+                        if verified is not None:
+                            return verified
+                if reads_uncertain_state and isinstance(exc, (ImapStateWriteOutcomeUnknown, ImapMoveOutcomeUnknown)):
+                    error_type = type(exc.__cause__ or exc).__name__
+                    return unresolved_mail_state(
+                        action, f"provider_apply_failed:{error_type}", retryable=True,
+                    )
                 return self._failed(action, operation, "provider_apply_failed", exc)
             if self._server_reply_is_enough(action, applied_locator):
                 # The server accepted the command, and for a move it told us
@@ -309,6 +342,10 @@ class DeterministicEmailActionExecutor:
                     action_type=action.action_type,
                 )
             except Exception as exc:
+                if reads_uncertain_state:
+                    return unresolved_mail_state(
+                        action, f"provider_readback_failed:{type(exc).__name__}", retryable=True,
+                    )
                 return self._failed(
                     action,
                     operation,
@@ -328,6 +365,8 @@ class DeterministicEmailActionExecutor:
                     provider_result_id=verified.revision,
                     updated_locator=_changed_locator(action.locator, verified.locator),
                 )
+            if reads_uncertain_state:
+                return unresolved_mail_state(action, "provider_readback_mismatch")
             return ProviderActionResult(
                 status="failed",
                 provider_operation=operation,
@@ -347,6 +386,109 @@ class DeterministicEmailActionExecutor:
                 self._release(readback_provider, keep=keep_readback_session)
             if not provider_closed:
                 self._release(self.provider, keep=keep_write_session)
+
+    def reconcile_interrupted_move(self, action: StoredEmailAction) -> ProviderActionResult:
+        """Read a move interrupted by a prior worker without reaching dispatch."""
+        try:
+            result = self._move_readback_result(self.provider, action, rejected=False)
+            return result or self._failed(
+                action, _provider_operation(action.action_type), "provider_apply_failed",
+                ImapMoveOutcomeUnknown("prior worker did not record the MOVE result"),
+            )
+        finally:
+            self._release(self.provider, keep=False)
+
+    def reconcile_interrupted_state(self, action: StoredEmailAction) -> ProviderActionResult:
+        """Read the original message's current state without replaying an uncertain action."""
+        try:
+            if not isinstance(self.provider, ImapDeterministicProvider):
+                return unresolved_mail_state(action, "provider_state_readback_unsupported")
+            if action.locator.rfc_message_id is None:
+                return unresolved_mail_state(action, "provider_state_identity_unavailable")
+            if action.action_type is EmailAction.ARCHIVE:
+                return self._move_readback_result(
+                    self.provider, action, rejected=False, propagate_read_error=True,
+                ) or unresolved_mail_state(action, "provider_archive_not_confirmed")
+            state = self.provider.read_state_at(action.locator, action_type=action.action_type)
+            if state is None or not state.satisfies(action.action_type, action.parameters):
+                return unresolved_mail_state(action, "provider_state_not_confirmed")
+            return ProviderActionResult(
+                status="done", provider_operation="reconciled_state_readback",
+                provider_target=action.locator.stable_message_identity,
+                provider_result_id=state.revision, retryable=False,
+            )
+        except (OSError, imaplib.IMAP4.abort) as exc:
+            return unresolved_mail_state(
+                action, f"provider_state_readback_failed:{type(exc).__name__}", retryable=True,
+            )
+        except ImapProviderError as exc:
+            return unresolved_mail_state(action, f"provider_state_readback_failed:{type(exc).__name__}")
+        finally:
+            self._release(self.provider, keep=False)
+
+    def _reconcile_interrupted_move(
+        self, action: StoredEmailAction, *, rejected: bool,
+    ) -> ProviderActionResult | None:
+        factory = self._readback_provider_factory
+        assert factory is not None
+        provider = None
+        try:
+            provider = factory()
+            return self._move_readback_result(provider, action, rejected=rejected)
+        except Exception:
+            return None
+        finally:
+            if provider is not None:
+                self._release(provider, keep=False)
+
+    @staticmethod
+    def _move_readback_result(
+        provider: DeterministicEmailProvider, action: StoredEmailAction, *, rejected: bool,
+        propagate_read_error: bool = False,
+    ) -> ProviderActionResult | None:
+        from app.email_action_reconcile import (
+            IN_SOURCE, RECONCILED_OPERATION, RECONCILED_RESULT_PREFIX, VERIFIED, inspect_interrupted_move,
+        )
+
+        if (
+            not isinstance(provider, ImapDeterministicProvider)
+            or (provider.move_mode != "move" and action.action_type is not EmailAction.ARCHIVE)
+            or action.locator.rfc_message_id is None
+        ):
+            return None
+        try:
+            finding = inspect_interrupted_move(provider, action)
+        except Exception:
+            if propagate_read_error:
+                raise
+            # The original failure remains authoritative if readback is incomplete.
+            return None
+        if finding.state is None:
+            return None
+        evidence = "uncertain"
+        if finding.outcome == VERIFIED:
+            evidence = "verified"
+        elif rejected and finding.outcome == IN_SOURCE:
+            evidence = "confirmed_no_effect"
+        decision = external_effect_recovery(evidence)
+        if decision.action is RecoveryAction.RECORD_EFFECT:
+            return ProviderActionResult(
+                status="done",
+                provider_operation=RECONCILED_OPERATION,
+                provider_target=action.locator.stable_message_identity,
+                provider_result_id=RECONCILED_RESULT_PREFIX + finding.state.revision,
+                updated_locator=_changed_locator(action.locator, finding.state.locator),
+            )
+        if decision.action is RecoveryAction.RESUME_ACTION:
+            return ProviderActionResult(
+                status="failed",
+                provider_operation=RECONCILED_OPERATION,
+                provider_target=action.locator.stable_message_identity,
+                provider_result_id="reconciled-no-effect:" + finding.state.revision,
+                error="provider_move_confirmed_no_effect",
+                retryable=True,
+            )
+        return None
 
     @staticmethod
     def _server_reply_is_enough(
@@ -385,6 +527,10 @@ class DeterministicEmailActionExecutor:
         exc: Exception,
     ) -> ProviderActionResult:
         error_type = type(exc).__name__
+        if isinstance(exc, (ImapMoveRejected, ImapMoveOutcomeUnknown)):
+            operation = "move_readback_unresolved"
+        if isinstance(exc, ImapMoveOutcomeUnknown) and exc.__cause__ is not None:
+            error_type = type(exc.__cause__).__name__
         if isinstance(exc, ImapMessageUnavailable):
             error_type = _message_unavailable_error(exc)
         return ProviderActionResult(
@@ -395,7 +541,7 @@ class DeterministicEmailActionExecutor:
             error=f"{prefix}:{error_type}",
             retryable=not isinstance(
                 exc,
-                (ImapPermanentProviderError, ImapMessageLookupAmbiguous),
+                (ImapPermanentProviderError, ImapMessageLookupAmbiguous, ImapMoveRejected, ImapMoveOutcomeUnknown),
             ),
         )
 
@@ -478,6 +624,18 @@ class ImapProviderError(RuntimeError):
 
 class ImapPermanentProviderError(ImapProviderError):
     """An IMAP contract failure that cannot succeed unchanged on retry."""
+
+
+class ImapMoveRejected(ImapProviderError):
+    """The server supplied a negative terminal reply to UID MOVE."""
+
+
+class ImapMoveOutcomeUnknown(ImapProviderError):
+    """UID MOVE was attempted and its terminal reply could not be verified."""
+
+
+class ImapStateWriteOutcomeUnknown(ImapProviderError):
+    """A state-changing command was issued but its response was lost."""
 
 
 class ImapMoveUnsupported(ImapPermanentProviderError):
@@ -746,10 +904,10 @@ class ImapDeterministicProvider:
                 uidvalidity = self._select(locator.folder, readonly=False)
                 if uidvalidity != locator.uidvalidity:
                     raise ImapMessageUnavailable("message UIDVALIDITY changed before store")
-                status, data = self.session.uid(
-                    "STORE", str(locator.uid), "-X-GM-LABELS", r'("\\Important")'
+                self._write_uid_store(
+                    locator, "-X-GM-LABELS", r'("\\Important")',
+                    failure_message="IMAP Gmail importance removal failed",
                 )
-                _require_ok(status, "IMAP Gmail importance removal failed", data)
                 return None
             labels = tuple(str(label) for label in parameters["labels"])
             if any(not _is_imap_keyword(label) for label in labels):
@@ -786,13 +944,24 @@ class ImapDeterministicProvider:
         if selected_uidvalidity != locator.uidvalidity:
             raise ImapMessageUnavailable("message UIDVALIDITY changed before move")
         command = "MOVE" if "MOVE" in self._capabilities() else "COPY"
-        status, data = self.session.uid(
-            command,
-            str(locator.uid),
-            _imap_mailbox_argument(destination),
-        )
-        _require_ok(status, f"IMAP UID {command} failed", data)
-        copied = _copyuid(self.session.response("COPYUID"), source_uid=locator.uid)
+        destination_argument = _imap_mailbox_argument(destination)
+        try:
+            status, data = self.session.uid(command, str(locator.uid), destination_argument)
+        except (OSError, imaplib.IMAP4.error) as exc:
+            if command == "MOVE":
+                raise ImapMoveOutcomeUnknown("IMAP UID MOVE response is unavailable") from exc
+            if action_type is EmailAction.ARCHIVE:
+                raise ImapStateWriteOutcomeUnknown("IMAP archive response is unavailable") from exc
+            raise
+        if command == "MOVE" and str(status).upper() in {"NO", "BAD"}:
+            raise ImapMoveRejected(_imap_response_text(data) or "IMAP UID MOVE was rejected")
+        try:
+            _require_ok(status, f"IMAP UID {command} failed", data)
+            copied = _copyuid(self.session.response("COPYUID"), source_uid=locator.uid)
+        except (ImapProviderError, OSError, imaplib.IMAP4.error) as exc:
+            if command == "MOVE":
+                raise ImapMoveOutcomeUnknown("IMAP UID MOVE result is not confirmed") from exc
+            raise
         if copied is not None:
             destination_uidvalidity, destination_uid = copied
             moved_locator = StoredEmailLocator(
@@ -882,13 +1051,21 @@ class ImapDeterministicProvider:
             raise ImapPermanentFlagsUnsupported(
                 "IMAP mailbox does not persist the requested flag"
             )
-        status, data = self.session.uid(
-            "STORE",
-            str(locator.uid),
+        self._write_uid_store(
+            locator,
             "-FLAGS.SILENT" if remove else "+FLAGS.SILENT",
             "(" + " ".join(flags) + ")",
+            failure_message="IMAP UID STORE failed",
         )
-        _require_ok(status, "IMAP UID STORE failed", data)
+
+    def _write_uid_store(
+        self, locator: StoredEmailLocator, mode: str, flags: str, *, failure_message: str,
+    ) -> None:
+        try:
+            status, data = self.session.uid("STORE", str(locator.uid), mode, flags)
+        except (OSError, imaplib.IMAP4.error) as exc:
+            raise ImapStateWriteOutcomeUnknown(failure_message) from exc
+        _require_ok(status, failure_message, data)
 
     def required_important_signals(self, folder: str) -> frozenset[str]:
         self._select(folder, readonly=True)

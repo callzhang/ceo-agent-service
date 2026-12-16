@@ -346,11 +346,10 @@ def _validate_live_okr_receipt(
 
 
 def _public_source_failure_code(exc: Exception) -> str:
-    if (
-        isinstance(exc, OkrLiveSourceError)
-        and exc.code.isascii()
-        and exc.code.isdecimal()
-        and len(exc.code) <= 6
+    if not isinstance(exc, OkrLiveSourceError):
+        return "source_failed"
+    if exc.code == "okr_ego_login_required" or (
+        exc.code.isascii() and exc.code.isdecimal() and len(exc.code) <= 6
     ):
         return exc.code
     return "source_failed"

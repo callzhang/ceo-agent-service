@@ -21,6 +21,7 @@ from dataclasses import asdict, replace
 from hashlib import sha256
 from datetime import datetime, timezone
 import json
+from types import SimpleNamespace
 
 from app.email_unsubscribe import (
     DEFAULT_UNSUBSCRIBE_BROWSER_TIMEOUT_MS,
@@ -29,6 +30,7 @@ from app.email_unsubscribe import (
     UnsubscribeAuthenticationControlsError,
     UnsubscribeDiscoveredControl,
     UnsubscribeEntry,
+    UnsubscribeEntrySource,
     UnsubscribeExecutionResult,
     UnsubscribeObservation,
     UnsubscribeOperation,
@@ -44,6 +46,8 @@ from app.email_unsubscribe import (
     browser_failure_observation_fields,
     is_unoperable_page,
     make_unsubscribe_result,
+    post_one_click_unsubscribe,
+    submit_one_click_unsubscribe,
     terminal_unsubscribe_result,
 )
 
@@ -81,8 +85,6 @@ def opening_operation(
     covers is answered with the header's POST, which needs no page at all.
     Everything else opens the entry in the locked profile.
     """
-
-    from app.email_unsubscribe import UnsubscribeEntrySource
 
     kind = (
         UnsubscribeOperationKind.POST_ONE_CLICK
@@ -209,10 +211,11 @@ def _failure(
     *,
     operation: UnsubscribeOperation | None = None,
 ) -> UnsubscribeExecutionResult:
-    return make_unsubscribe_result(
+    post_dispatched = operation is not None and operation.kind is UnsubscribeOperationKind.POST_ONE_CLICK
+    result = make_unsubscribe_result(
         UnsubscribeOutcome.FAILED_BROWSER,
         journal,
-        error_code=browser_failure_code(exc),
+        error_code="email_unsubscribe_outcome_unresolved" if post_dispatched else browser_failure_code(exc),
         error_category=browser_failure_category(exc),
         # An exception outside the modelled browser failures otherwise leaves
         # only the fallback code behind (reply task 384835, 2026-09-25).
@@ -224,6 +227,9 @@ def _failure(
         # records nothing cannot be diagnosed later.
         **browser_failure_observation_fields(exc),
     )
+    if post_dispatched:
+        return replace(result, disposition=replace(result.disposition, retryable=False))
+    return result
 
 
 def run_direct_unsubscribe(
@@ -364,6 +370,7 @@ def run_unsubscribe_in_dedicated_profile(
     before_open: Callable[[], None] | None = None,
     persist_result: Callable[[UnsubscribeExecutionResult], None] | None = None,
     start_execution: Callable[[], None] | None = None,
+    ego_window: bool = False,
 ) -> UnsubscribeExecutionResult:
     """Run one whole unsubscribe inside the locked headless profile.
 
@@ -380,6 +387,24 @@ def run_unsubscribe_in_dedicated_profile(
     def open_session() -> tuple[object, object, object, object]:
         if before_open is not None:
             before_open()
+        if opening_operation(entry, one_click_verified=one_click_verified).kind is UnsubscribeOperationKind.POST_ONE_CLICK:
+            def execute_operation(effect, private_url, _operation):
+                return submit_one_click_unsubscribe(
+                    effect, private_url,
+                    post=lambda url: post_one_click_unsubscribe(url, timeout_ms=timeout_ms),
+                    judge=page_judge,
+                )
+
+            return None, None, SimpleNamespace(execute_operation=execute_operation), lambda: None
+        if ego_window:
+            from app.email_ego_page import open_ego_unsubscribe_session
+
+            return open_ego_unsubscribe_session(
+                entry.private_url, timeout_ms=timeout_ms,
+                connected_recipient=connected_recipient,
+                unsubscribe_recipient=unsubscribe_recipient,
+                email_otp_resolver=email_otp_resolver, page_judge=page_judge,
+            )
         return open_live_unsubscribe_session(
             profile,
             timeout_ms=timeout_ms,
@@ -554,9 +579,6 @@ class DirectEmailUnsubscribeOperation:
             _validate_current_plan(identity, classification, plan)
             entry_reference = _authorized_entry_reference(payload, identity)
             authentication = _authentication_from_payload(payload)
-            one_click_verified = bool(
-                authentication is not None and authentication.one_click_verified
-            )
             try:
                 entries = browser_unsubscribe_entries(
                     tuple(
@@ -584,6 +606,7 @@ class DirectEmailUnsubscribeOperation:
             )
             if entry is None:
                 return _failed_call("unsubscribe_entry_changed")
+            one_click_verified = entry.source is UnsubscribeEntrySource.HEADER_ONE_CLICK_HTTPS
             effect = EmailUnsubscribeEffect(
                 action_identity=action_identity,
                 action_plan_id=str(identity["action_plan_id"]),
@@ -611,6 +634,7 @@ class DirectEmailUnsubscribeOperation:
                     execution_generation=task.execution_generation, input_version=task.input_version,
                     input_digest=sha256(task.trigger_message_json.encode("utf-8")).hexdigest(),
                     previous_receipt_digest=effect.previous_effect_digest,
+                    one_click=one_click_verified,
                 )
 
             def persist_result(result: UnsubscribeExecutionResult) -> None:

@@ -4054,6 +4054,30 @@ def test_get_user_profiles_enriches_missing_titles_from_contact_search():
     ]
 
 
+def test_native_minutes_union_id_uses_official_enterprise_lookup(monkeypatch):
+    client = DwsClient()
+    responses = {
+        "minutes-a": {"errcode": 0, "result": {"userid": "enterprise-a"}},
+        "minutes-guest": {"errcode": 60121, "errmsg": "User not found"},
+    }
+    calls = []
+
+    def read(method, url, payload):
+        assert method == "POST"
+        assert url.startswith("https://oapi.dingtalk.com/topapi/user/getbyunionid?")
+        union_id = payload["unionid"]
+        calls.append(union_id)
+        return responses[union_id]
+
+    monkeypatch.setattr(client, "_read_dingtalk_app_access_token", lambda: "test-app-token")
+    monkeypatch.setattr(client, "_http_json", read)
+
+    assert client.resolve_minutes_speaker_ids(["minutes-a", "minutes-a", "minutes-guest"]) == {
+        "minutes-a": "enterprise-a",
+    }
+    assert calls == ["minutes-a", "minutes-guest"]
+
+
 def test_resolve_message_sender_uses_sender_user_id_without_search():
     client = RecordingDwsClient(payload={})
     msg = make_message("hi")
@@ -6102,6 +6126,23 @@ def test_run_json_does_not_retry_chat_message_send_retryable_network_error(
     assert calls == [command]
 
 
+def test_run_json_leaves_timed_out_mail_update_for_readback(monkeypatch):
+    calls = []
+    command = ["dws", "mail", "message", "batch-update", "--action", "markRead"]
+
+    def fake_run(command_arg, text, capture_output, check, timeout, env=None):
+        calls.append(command_arg)
+        raise subprocess.TimeoutExpired(command_arg, timeout)
+
+    monkeypatch.setattr("app.dws_client.subprocess.run", fake_run)
+    monkeypatch.setattr("app.dws_client.time.sleep", lambda seconds: None)
+
+    with pytest.raises(DwsError) as error:
+        DwsClient(transient_retry_attempts=2).run_json(command)
+    assert isinstance(error.value.__cause__, subprocess.TimeoutExpired)
+    assert calls == [command]
+
+
 def test_run_json_still_retries_read_timeout(monkeypatch):
     calls = []
     command = ["dws", "chat", "message", "list", "--group", "cid-1"]
@@ -7447,3 +7488,44 @@ def test_parse_current_typed_message_ledger_preserves_exact_original_object(stab
     unknown = message.model_copy(update={'raw_payload':dict(row, senderId='someone-else')})
     with pytest.raises(DwsError, match='unique DingTalk sender'):
         client.is_current_user_message(unknown)
+
+
+def test_recent_group_activity_reads_last_message_times_from_one_chat_list_page():
+    from datetime import datetime, timedelta, timezone
+
+    client = DwsClient.__new__(DwsClient)
+    client.dws_bin = "dws"
+    commands = []
+    client.run_json = lambda command, **kwargs: commands.append(command) or {
+        "chats": [
+            {"openConversationId": "cid-a", "lastMsgCreateAt": "2026-12-11T18:12:37.855+08:00"},
+            {"openConversationId": "cid-b", "lastMsgCreateAt": ""},
+        ],
+        "complete": False,
+    }
+
+    activity = client.recent_group_activity()
+
+    assert commands == [["dws", "chat", "+chat-list", "--page-size", "100", "--format", "json"]]
+    assert activity == {"cid-a": datetime(2026, 12, 11, 18, 12, 37, 855000, tzinfo=timezone(timedelta(hours=8)))}
+
+
+def test_todo_executor_uid_requires_an_explicit_enterprise_identity_binding():
+    client = RecordingDwsClient({"success": True, "result": [
+        {"title": "A", "_searchEvidence": {"identityRefs": [
+            {"domain": "contact.userId", "value": "different-id"},
+            {"domain": "aisearch.actor", "value": "111"},
+        ]}},
+        {"title": "A", "_searchEvidence": {"identityRefs": [
+            {"domain": "contact.userId", "value": "org-id"},
+            {"domain": "aisearch.actor", "value": "222"},
+        ]}},
+    ]})
+    assert client.resolve_todo_executor_uid(user_id="org-id", name="A") == "222"
+
+    client.payload["result"].append({"_searchEvidence": {"identityRefs": [
+        {"domain": "contact.userId", "value": "org-id"},
+        {"domain": "aisearch.actor", "value": "333"},
+    ]}})
+    with pytest.raises(DwsError, match="uniquely bind"):
+        client.resolve_todo_executor_uid(user_id="org-id", name="A")

@@ -25,9 +25,13 @@ from app.agent_cron.consumer import (
 )
 from app.agent_cron.context import ScheduledAgentContextBuilder
 from app.agent_cron.models import ScheduledTaskSkillRef
+from app.agent_cron.options import ScheduledRuntimeTemporarilyUnavailable
 from app.agent_orchestrator import AgentOrchestrator, MAX_CONSECUTIVE_FAILED_TURNS
 from app.agent_result import AgentError
-from app.agent_runtime_config import load_runtime_config
+from app.agent_runtime_production import (
+    RuntimeCapabilityRegistry,
+    build_production_agent_runtime,
+)
 from app.agent_runtime_contracts import CredentialMode, RuntimeKind, RuntimeRoute
 from app.agent_runtime_contracts import LOCAL_SERVICE_RUNTIME_CAPABILITIES
 from app.agent_turn_runner import AgentTurnRunResult
@@ -147,7 +151,6 @@ def commands(
         "scan-meeting-todos-once": lambda: unknown_service_result("scan-meeting-todos-once queued=0"),
         "request-minutes-access": lambda: unknown_service_result("request-minutes-access requested=0"),
         "sync-minutes-once": lambda: unknown_service_result("sync-minutes-once queued=0"),
-        "sync-chrome-cookies": lambda: unknown_service_result("sync-chrome-cookies copied=0"),
     })
 
 
@@ -499,14 +502,13 @@ def test_scheduled_orchestrator_pins_parent_execution_mode_for_both_roles(
     monkeypatch.setenv("CEO_NOT_SEND_MESSAGE", ambient)
     store, run, options = fixture(tmp_path)
     built = ScheduledAgentContextBuilder(options).build(run, reply_task_id=7)
-    runtime_config = load_runtime_config(
-        {"CEO_AGENT_RUNTIME_ROUTES": "codex_oauth"}
-    )
+    monkeypatch.setenv("CEO_AGENT_RUNTIME_ROUTES", "codex_oauth")
+    runtime = build_production_agent_runtime(store=store, workspace=tmp_path)
 
     orchestrator = build_scheduled_orchestrator(
         store=store,
         built=built,
-        runtime_config=runtime_config,
+        runtime=runtime,
         dry_run=dry_run,
     )
 
@@ -542,19 +544,18 @@ def test_legacy_scheduled_execution_protocol_remains_explicit_custom(tmp_path):
     assert restored.context.skill_protocol_source == "explicit_custom"
 
 
-def test_scheduled_orchestrator_starts_on_the_saved_route_and_keeps_the_fallback(tmp_path):
+def test_scheduled_orchestrator_starts_on_the_saved_route_and_keeps_the_fallback(tmp_path, monkeypatch):
     store, run, options = fixture(tmp_path)
     built = ScheduledAgentContextBuilder(options).build(run, reply_task_id=7)
-    runtime_config = load_runtime_config(
-        {"CEO_AGENT_RUNTIME_ROUTES": "claude_oauth,codex_oauth"}
-    )
+    monkeypatch.setenv("CEO_AGENT_RUNTIME_ROUTES", "claude_oauth,codex_oauth")
+    runtime = build_production_agent_runtime(store=store, workspace=tmp_path)
     built = replace(
         built,
-        route=next(route for route in runtime_config.routes if route.name == "codex_oauth"),
+        route=next(route for route in runtime.config.routes if route.name == "codex_oauth"),
     )
 
     orchestrator = build_scheduled_orchestrator(
-        store=store, built=built, runtime_config=runtime_config
+        store=store, built=built, runtime=runtime
     )
 
     for role in (orchestrator.consumer, orchestrator.audit):
@@ -565,15 +566,14 @@ def test_scheduled_orchestrator_starts_on_the_saved_route_and_keeps_the_fallback
         ]
 
 
-def test_scheduled_audit_is_read_only_and_system_executor_owns_actions(tmp_path):
+def test_scheduled_audit_is_read_only_and_system_executor_owns_actions(tmp_path, monkeypatch):
     from app.system_executor import SystemExecutor
 
     store, run, options = fixture(tmp_path)
     built = ScheduledAgentContextBuilder(options).build(run, reply_task_id=7)
-    orchestrator = build_scheduled_orchestrator(
-        store=store, built=built,
-        runtime_config=load_runtime_config({"CEO_AGENT_RUNTIME_ROUTES": "codex_oauth"}),
-    )
+    monkeypatch.setenv("CEO_AGENT_RUNTIME_ROUTES", "codex_oauth")
+    runtime = build_production_agent_runtime(store=store, workspace=tmp_path)
+    orchestrator = build_scheduled_orchestrator(store=store, built=built, runtime=runtime)
 
     assert isinstance(orchestrator.system_executor, SystemExecutor)
     assert not hasattr(orchestrator.audit, "domain_continuation")
@@ -821,6 +821,25 @@ def test_command_trigger_failure_ends_the_trigger_and_raises_attention(tmp_path)
     assert rows[0]["message_id"] == run.event_id
     assert "produce-once" in rows[0]["detail"] and "dws unreachable" in rows[0]["detail"]
     assert notifications == [{"title": "定时任务失败：Producer", "message": "Producer 执行失败：dws unreachable"}]
+
+
+def test_command_failure_after_schedule_retirement_preserves_run_and_closes_incident(tmp_path):
+    store = AutoReplyStore(tmp_path / "command-retired.sqlite3")
+    run = command_task_run(store)
+
+    def produce_once():
+        task = store.get_scheduled_task(run.scheduled_task_id)
+        store.delete_scheduled_task(task.id, expected_version=task.version)
+        raise RuntimeError("provider returned after retirement")
+
+    persisted = dispatch(store, run, None, registry=commands(produce_once))
+
+    assert persisted.dispatch_status == "failed"
+    assert persisted.skip_or_error_reason.endswith("provider returned after retirement")
+    [incident] = store.list_errors()
+    assert incident.message_id == run.event_id
+    assert incident.resolved_at
+    assert incident.resolution == "scheduled service command retired"
 
 
 def test_a_briefly_unreachable_dependency_does_not_raise_attention(tmp_path):
@@ -1173,16 +1192,26 @@ def test_scheduled_skip_rejects_stale_execution_claim(tmp_path):
     assert store.get_reply_task(task_id).status == "processing"
 
 
-def test_retry_reclaims_same_execution_source(tmp_path):
+@pytest.mark.parametrize("preflight_outage", [False, True])
+def test_retry_reclaims_same_execution_source(tmp_path, monkeypatch, preflight_outage):
     store, run, options = fixture(tmp_path)
-    execution_id = dispatch(store, run, options).execution_id
+    execution_id = int(dispatch(store, run, options).execution_id)
+    original = store.get_reply_task(execution_id)
+    original_resolve = options.resolve_runtime_route
     calls = 0
+
+    def runtime_unavailable(*_args, **_kwargs):
+        raise ScheduledRuntimeTemporarilyUnavailable("runtime route runtime: snapshot_expired")
+
+    if preflight_outage:
+        monkeypatch.setattr(options, "resolve_runtime_route", runtime_unavailable)
+
     class Orchestrator:
         def process(self, task, _context, *, refresh_context):
             nonlocal calls
             calls += 1
             refresh_context()
-            if calls == 1:
+            if calls == 1 and not preflight_outage:
                 return SimpleNamespace(status="failed_retryable", final_run_id=0,
                     summary="retry", error=AgentError(code="temporary", retryable=True),
                     audit_result=None, consumer_result=None, execution_result=None, retry_after_seconds=0.0)
@@ -1204,12 +1233,23 @@ def test_retry_reclaims_same_execution_source(tmp_path):
     envelope, guard = claim(adapter, int(execution_id), "first")
     consumer(envelope, guard)
     guard.complete(NOW)
-    due = datetime.strptime(store.get_reply_task(int(execution_id)).available_at, "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
+    deferred = store.get_reply_task(execution_id)
+    assert deferred.status == "pending"
+    assert deferred.execution_generation == original.execution_generation
+    if preflight_outage:
+        assert calls == 0
+        assert store.list_agent_runs_for_task_generation(
+            execution_id, original.execution_generation
+        ) == []
+        monkeypatch.setattr(options, "resolve_runtime_route", original_resolve)
+    due = datetime.strptime(deferred.available_at, "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
     consumer._now = lambda: due
-    envelope, guard = claim(adapter, int(execution_id), "second", now=due)
+    envelope, guard = claim(adapter, execution_id, "second", now=due)
     consumer(envelope, guard)
-    assert store.get_reply_task(int(execution_id)).status == "done"
-    assert store.get_scheduled_task_run(run.id).execution_id == execution_id
+    final = store.get_reply_task(execution_id)
+    assert final.status == "done"
+    assert final.execution_generation == original.execution_generation
+    assert store.get_scheduled_task_run(run.id).execution_id == str(execution_id)
 
 
 def test_real_orchestrator_preserves_feedback_revision_chain(tmp_path):
@@ -1670,3 +1710,34 @@ def test_scheduled_context_lists_current_task_artifacts_without_their_contents(
         {"name": "plan.json", "sha256": hashlib.sha256(b'{"step":"analyze"}').hexdigest()},
     ]
     assert "do not expose" not in json.dumps(context)
+
+
+def test_scheduled_roles_fall_back_on_the_service_route_health(tmp_path, monkeypatch):
+    from app.agent_runtime_contracts import RuntimeCapabilitySnapshot
+
+    store, run, options = fixture(tmp_path)
+    built = ScheduledAgentContextBuilder(options).build(run, reply_task_id=7)
+    monkeypatch.setenv("CEO_AGENT_RUNTIME_ROUTES", "claude_oauth,codex_oauth")
+    registry = RuntimeCapabilityRegistry()
+    runtime = build_production_agent_runtime(
+        store=store, workspace=tmp_path, capability_registry=registry,
+    )
+    built = replace(
+        built,
+        route=next(route for route in runtime.config.routes if route.name == "codex_oauth"),
+    )
+    orchestrator = build_scheduled_orchestrator(store=store, built=built, runtime=runtime)
+    now = datetime.now(UTC)
+    health = {"claude_oauth": RuntimeCapabilitySnapshot(
+        route_name="claude_oauth", healthy=True,
+        capabilities=frozenset({"structured_output", "local_schema_validation"}),
+        checked_at=now.isoformat(), expires_at=(now + timedelta(hours=1)).isoformat(),
+    )}
+    registry.refresh(health)
+
+    for role in (orchestrator.consumer, orchestrator.audit):
+        router = role.runtime_router
+        decision = router.first_route_decision(
+            required_capabilities=frozenset(), excluded_routes=frozenset({"codex_oauth"}),
+        )
+        assert decision.route is not None and decision.route.name == "claude_oauth"

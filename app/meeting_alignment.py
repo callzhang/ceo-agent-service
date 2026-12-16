@@ -1,7 +1,9 @@
+import hashlib
 import json
 import subprocess
-from datetime import datetime, timedelta
-from typing import Any, Callable, Protocol
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable, Mapping, Protocol, Sequence
 
 from pydantic import ValidationError
 
@@ -27,13 +29,16 @@ from app.external_retry import (
     is_external_dependency_error,
     retry_delay_seconds,
 )
+from app.failure_recovery import RecoveryAction, source_read_recovery
 from app.group_discovery import (
+    DailyCachedGroupReads,
     DingTalkGroupDiscoveryProvider,
     DiscussionEvidence,
     GroupCandidate,
     GroupDiscoveryRequest,
     GroupDiscoveryService,
     GroupMessage,
+    GroupRef,
     MemberRef,
     MemberPrecisionEvidence,
     ProviderScope,
@@ -47,14 +52,19 @@ from app.meeting_alignment_agent import (
 from app.meeting_alignment_delivery import (
     MeetingDeliveryError,
     MeetingDeliveryResult,
+    MeetingDirectDeliveryResult,
     MeetingPreDispatchTargetError,
     MeetingDeliveryRetry,
     deliver_meeting_alignment,
     meeting_delivery_conversation_id,
+    meeting_followup_delivery_plan,
+    prepared_meeting_matches_approved_summary,
     resolve_meeting_creator_identity,
 )
+from app.meeting_follow_up import deliver_meeting_todos
 from app.meeting_alignment_models import (
     MeetingAlignmentDecision,
+    MeetingAlignmentJob,
     previous_meeting_audit_feedback,
     persist_audited_meeting_decision,
     meeting_decision_audit_is_approved,
@@ -73,15 +83,15 @@ from app.meeting_alignment_source import (
     minutes_meeting_id,
     normalize_minutes_discovery_metadata,
     read_meeting_source,
-    transcript_speaker_names,
+    transcript_speaker_ids,
 )
+from app.outbound_postfix import PreparedOutboundMessage
 from app.notification import (
     dingtalk_conversation_notification_url,
-    meeting_attempt_notification_url,
     send_macos_notification,
 )
 from app.store import AutoReplyStore
-from app.service_message_sender import ServiceMessageSender
+from app.service_message_sender import MeetingSendAwaitingProof, ServiceMessageSender
 from app.skill_features import FeatureRegistry
 from app.worker import (
     REPLY_TASK_RETRY_MAX_DELAY_SECONDS,
@@ -175,6 +185,8 @@ class MeetingProducerDws(Protocol):
     def get_all_minutes_transcription(self, meeting_id: str) -> dict[str, Any]: ...
 
     def search_user_profiles(self, query: str) -> list[DwsUserProfile]: ...
+
+    def get_user_profile(self, user_id: str) -> DwsUserProfile: ...
 
     def list_calendar_events_page(
         self, *, start: str, end: str, limit: int, cursor: str
@@ -844,10 +856,8 @@ def _audit_frozen_meeting_candidate(
             resummary=bool(extra_segment_ids and (job.final_message or "").strip()),
         )
         source = resolve_meeting_creator_identity(source, dws)
+        source = _with_follow_up_calendar(source, dws, now=now)
         group_candidates = _search_meeting_group_candidates(dws, source, store)
-        similar_sessions = _search_similar_meeting_sessions(
-            store, source, embedding_client=None,
-        )
         scheduled_consumer = ServiceCommandConsumerContext.from_payload(
             payload.get(SERVICE_COMMAND_CONSUMER_CONTEXT_KEY)
         )
@@ -856,7 +866,6 @@ def _audit_frozen_meeting_candidate(
             source,
             decision,
             run_id=run_id,
-            similar_sessions=similar_sessions,
             group_candidates=group_candidates,
             consumer_prompt=(
                 scheduled_consumer.prompt if scheduled_consumer is not None else ""
@@ -927,58 +936,179 @@ def recover_meeting_alignment_jobs(store: AutoReplyStore) -> int:
     return len(recovered)
 
 
-def reconcile_confirmed_meeting_delivery(
-    store: AutoReplyStore, dws: Any, job_id: int, *, apply: bool = False,
-) -> dict[str, object]:
-    """Restore a verified existing primary receipt, never send a message."""
+@dataclass(frozen=True)
+class MeetingReceiptReadback:
+    job: MeetingAlignmentJob
+    delivery_key: str
+    message: PreparedOutboundMessage
+    provider_receipt: dict[str, Any]
+    ordinary_deliveries: tuple[MeetingDirectDeliveryResult, ...] = ()
+    private_deliveries: tuple[MeetingDirectDeliveryResult, ...] = ()
+
+    @property
+    def version(self) -> str:
+        bound = json.dumps({
+            "job_id": self.job.id,
+            "decision": self.job.decision_json,
+            "source": self.job.source_json,
+            "updated_at": self.job.updated_at,
+            "delivery_key": self.delivery_key,
+            "calendar_status": self.job.calendar_summary_status,
+            "calendar_result": self.job.calendar_summary_result_json,
+            "body": self.message.final_body,
+            "receipt": self.provider_receipt,
+        }, sort_keys=True)
+        return hashlib.sha256(bound.encode()).hexdigest()
+
+    def verified_by(self, dws: Any) -> bool:
+        followups = self.ordinary_deliveries + self.private_deliveries
+        receipts = [self.provider_receipt, *(delivery.send_result for delivery in followups)]
+        verified_ids = set()
+        for receipt in receipts:
+            verification = dws.verify_message_send_result(receipt)
+            if verification.get("state") != "sent":
+                return False
+            if followups:
+                # A provider task or exact native message can prove only one planned delivery.
+                task_id = verification.get("open_task_id")
+                identity = (
+                    ("task", task_id) if task_id
+                    else ("message", (verification.get("readback") or {}).get("messageId"))
+                )
+                if not identity[1] or identity in verified_ids:
+                    return False
+                verified_ids.add(identity)
+        return True
+
+    def original_meeting_evidence(self) -> CalendarMeetingEvidence | None:
+        try:
+            source = json.loads(self.job.source_json)
+            return CalendarMeetingEvidence.model_validate(source["calendar_evidence"])
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    def has_original_calendar_event(self) -> bool:
+        if self.job.calendar_summary_status in {"updated", "skipped"}:
+            return False
+        evidence = self.original_meeting_evidence()
+        return bool(evidence and evidence.source == "calendar" and evidence.event_id.strip())
+
+    def restore(self, store: AutoReplyStore, *, settle_delivery_only: bool = False) -> bool:
+        job = self.job
+        result = MeetingDeliveryResult(
+            target_kind=job.target_kind, target_id=job.target_id, target_title=job.target_title,
+            resolved_mentions=[], unresolved_mention_names=[], send_result=self.provider_receipt,
+            message_text=self.message.final_body,
+            ordinary_follow_up_deliveries=list(self.ordinary_deliveries),
+            sensitive_private_deliveries=list(self.private_deliveries),
+        )
+        return store.restore_confirmed_meeting_delivery(
+            job, key=self.delivery_key, prepared=self.message, receipt=self.provider_receipt,
+            result_json=result.model_dump_json(), settle_delivery_only=settle_delivery_only,
+        )
+
+
+def meeting_receipt_for_readback(
+    store: AutoReplyStore, job_id: int, *, automatic: bool = False,
+) -> MeetingReceiptReadback | None:
     job = store.get_meeting_alignment_job(job_id)
-    report: dict[str, object] = {"job_id": job_id, "eligible": False, "applied": False}
-    if job.status != "failed" or job.locked_at or job.send_result_json != "{}":
-        return report
+    if job is None or job.status != "failed" or job.locked_at or job.send_result_json != "{}":
+        return None
     decision, _ = load_persisted_meeting_alignment_decision(job.decision_json)
-    if decision.ordinary_follow_up_messages or decision.sensitive_private_messages or decision.target is None:
-        return report
+    if decision.target is None:
+        return None
+    if automatic:
+        if (
+            decision.action != "send" or decision.follow_up_todos
+            or not meeting_decision_audit_is_approved(job.decision_json)
+        ):
+            return None
+    elif decision.ordinary_follow_up_messages or decision.sensitive_private_messages:
+        return None
     if decision.target.kind != job.target_kind:
-        return report
-    target_kind = "group" if job.target_kind == "group" else "user"
-    target_id = (
-        decision.target.conversation_id
-        if target_kind == "group"
-        else decision.target.direct_user_id or decision.target.open_dingtalk_id
+        return None
+    binding_target_kind, target_id = (
+        ("group", decision.target.conversation_id)
+        if decision.target.kind == "group"
+        else ("user", decision.target.direct_user_id)
     )
-    binding_target_kind = (
-        "group" if target_kind == "group"
-        else "user" if decision.target.direct_user_id
-        else "open_user"
-    )
-    if target_id != job.target_id:
-        return report
-    legacy_key = f"meeting-alignment:{job.id}:{job.meeting_id}"
+    if not target_id.strip() or target_id != job.target_id:
+        return None
+    legacy_key = store.get_meeting_delivery_key(job.id)
     key = store.resolve_meeting_alignment_delivery_key(
         legacy_key, target_kind=binding_target_kind, target_id=target_id
     )
     prepared = store.get_outbound_postfix("dingtalk", key)
     receipt = store.get_outbound_postfix_receipt("dingtalk", key)
-    if prepared is None or receipt is None or store.get_outbound_postfix("dingtalk", f"{key}:sensitive"):
+    if prepared is None or not isinstance(receipt, dict):
+        return None
+    ordinary_plan, private_plan = meeting_followup_delivery_plan(decision, legacy_key, key)
+    split_key = f"{key}:sensitive"
+    if not any(private_key == split_key for _, private_key in private_plan):
+        if store.get_outbound_postfix("dingtalk", split_key) is not None:
+            return None
+    store.verify_meeting_alignment_target(key, target_kind=binding_target_kind, target_id=target_id)
+    if automatic and not prepared_meeting_matches_approved_summary(prepared, decision):
+        return None
+    deliveries = []
+    for plan in (ordinary_plan, private_plan):
+        direct_deliveries = []
+        for message, message_key in plan:
+            direct = store.get_outbound_postfix("dingtalk", message_key)
+            direct_receipt = store.get_outbound_postfix_receipt("dingtalk", message_key)
+            if (
+                direct is None or not isinstance(direct_receipt, dict)
+                or not prepared_meeting_matches_approved_summary(direct, decision, approved_body=message.message)
+            ):
+                return None
+            user_id = message.target.direct_user_id.strip()
+            store.verify_meeting_alignment_target(message_key, target_kind="user", target_id=user_id)
+            direct_deliveries.append(MeetingDirectDeliveryResult(
+                target_id=user_id, target_title=message.target.title,
+                send_result=direct_receipt, message_text=direct.final_body,
+            ))
+        deliveries.append(tuple(direct_deliveries))
+    ordinary, private = deliveries
+    return MeetingReceiptReadback(job, key, prepared, receipt, ordinary, private)
+
+
+def reconcile_confirmed_meeting_delivery(
+    store: AutoReplyStore, dws: Any, job_id: int, *, apply: bool = False,
+) -> dict[str, object]:
+    """Restore a verified existing primary receipt, never send a message."""
+    snapshot = meeting_receipt_for_readback(store, job_id)
+    report: dict[str, object] = {"job_id": job_id, "eligible": False, "applied": False}
+    if snapshot is None or not snapshot.verified_by(dws):
         return report
-    store.verify_meeting_alignment_target(
-        key, target_kind=binding_target_kind, target_id=target_id
-    )
-    verification = dws.verify_message_send_result(receipt)
-    if verification.get("state") != "sent":
-        return report
-    result = MeetingDeliveryResult(
-        target_kind=job.target_kind, target_id=job.target_id, target_title=job.target_title,
-        resolved_mentions=[], unresolved_mention_names=[], send_result=receipt,
-        message_text=prepared.final_body,
-    )
     report["eligible"] = True
     if apply:
-        report["applied"] = store.restore_confirmed_meeting_delivery(
-            job, key=key, prepared=prepared, receipt=receipt,
-            result_json=result.model_dump_json(),
-        )
+        report["applied"] = snapshot.restore(store)
     return report
+
+
+def reconcile_failed_meeting_receipts(
+    store: AutoReplyStore, dws: Any, *, after_id: int, limit: int,
+) -> int:
+    """Record the original approved messages only when every delivery is confirmed."""
+    job_ids = store.list_failed_meeting_receipt_candidates(after_id=after_id, limit=limit)
+    for job_id in job_ids:
+        try:
+            snapshot = meeting_receipt_for_readback(store, job_id, automatic=True)
+            if snapshot is None:
+                continue
+            evidence = snapshot.original_meeting_evidence()
+            if evidence is None or (evidence.source == "calendar" and not evidence.event_id.strip()):
+                continue
+            verified = snapshot.verified_by(dws)
+        except (DwsError, ValueError):
+            # Evidence is unavailable or the candidate changed. The original
+            # failure remains visible, and this sweep can inspect other jobs.
+            continue
+        if verified:
+            snapshot.restore(
+                store, settle_delivery_only=snapshot.job.calendar_summary_status in {"updated", "skipped"},
+            )
+    return job_ids[-1] if job_ids else 0
 
 
 def _search_similar_meeting_sessions(
@@ -1045,10 +1175,34 @@ def _meeting_fts_text(text: str) -> str:
 
 
 class _MeetingGroupDiscoveryPolicy:
-    def __init__(self, title_terms: list[str], summary_text: str) -> None:
+    def __init__(
+        self,
+        title_terms: list[str],
+        summary_text: str,
+        recent_activity: Mapping[str, datetime] | None = None,
+    ) -> None:
         self.title_terms = title_terms
         self.summary_text = summary_text
         self.topic_terms = set(_meeting_topic_terms(summary_text)) | set(title_terms)
+        self.recent_activity = dict(recent_activity or {})
+        self.found_count = 0
+
+    def select_groups_to_read(
+        self, request: GroupDiscoveryRequest, groups: Sequence[GroupRef]
+    ) -> list[GroupRef]:
+        # Derek 2026-12-11: a meeting is usually about a recently active group.
+        # Read only the most recently active found groups, then by title.
+        self.found_count = len(groups)
+        oldest = datetime.min.replace(tzinfo=timezone.utc)
+        ranked = sorted(
+            groups,
+            key=lambda group: (
+                self.recent_activity.get(group.external_group_id, oldest),
+                self.title_score(request, group.display_name),
+            ),
+            reverse=True,
+        )
+        return ranked[:MEETING_GROUP_CANDIDATE_LIMIT]
 
     def build_queries(self, request: GroupDiscoveryRequest) -> tuple[str, ...]:
         return tuple(
@@ -1115,8 +1269,12 @@ def _search_meeting_group_candidates(
         for participant in source.participants
         if participant.open_dingtalk_id
     )
-    policy = _MeetingGroupDiscoveryPolicy(title_terms, summary_text)
-    provider = DingTalkGroupDiscoveryProvider(dws)
+    recent_activity = dws.recent_group_activity()
+    policy = _MeetingGroupDiscoveryPolicy(title_terms, summary_text, recent_activity)
+    provider = DailyCachedGroupReads(
+        DingTalkGroupDiscoveryProvider(dws), store,
+        now=lambda: datetime.now(timezone.utc),
+    )
     request = GroupDiscoveryRequest(
         provider_scope=provider.scope,
         subject=source.title,
@@ -1139,9 +1297,13 @@ def _search_meeting_group_candidates(
     try:
         result = GroupDiscoveryService(provider, policy).discover(request)
     except RetryableProviderError as exc:
+        if isinstance(exc.__cause__, DwsError):
+            raise exc.__cause__ from None
         raise DwsError(str(exc)) from exc
     if result.outcome.value == "retryable_failure":
-        raise DwsError(result.provider_error or "meeting group discovery failed")
+        if isinstance(result.provider_failure, DwsError):
+            raise result.provider_failure
+        raise DwsError(result.provider_error or "meeting group discovery failed") from result.provider_failure
 
     recurring_by_id = {
         group_id: (group_title, sent_count)
@@ -1160,6 +1322,10 @@ def _search_meeting_group_candidates(
             "member_roster_complete": evidence.members is not None,
             "reference_audience_complete": request.audience_is_complete,
             "history_read_status": "denied" if evidence.history_read_denial else "read" if provider.capabilities.message_history else "unavailable",
+            "last_active_at": (
+                recent_activity[item.group.external_group_id].isoformat()
+                if item.group.external_group_id in recent_activity else ""
+            ),
         }
         if evidence.history_read_denial is not None:
             candidate.update(
@@ -1188,7 +1354,26 @@ def _search_meeting_group_candidates(
             _group_title, sent_count = recurring_by_id[item.group.external_group_id]
             candidate.update(prior_sent_count=sent_count)
         candidates.append(candidate)
-    return candidates
+    return _top_meeting_group_candidates(candidates, found=policy.found_count)
+
+
+# Derek 2026-12-11: a meeting whose summary shares a word with most group
+# names found 836 groups; reading every one took 38 minutes and gave Claude
+# 1.1 MB of input. Only the ten most recently active found groups are read
+# (members and messages, cached for a day), ranked in the discovery order, and
+# each carries its place among all groups found. The Agent searches DingTalk
+# itself when none fits.
+MEETING_GROUP_CANDIDATE_LIMIT = 10
+
+
+def _top_meeting_group_candidates(
+    candidates: list[dict[str, Any]], *, found: int = 0,
+) -> list[dict[str, Any]]:
+    total = max(found, len(candidates))
+    return [
+        {**candidate, "rank": f"{index}/{total}"}
+        for index, candidate in enumerate(candidates[:MEETING_GROUP_CANDIDATE_LIMIT], 1)
+    ]
 
 
 def _carry_forward_same_task_group_candidate(
@@ -1350,13 +1535,14 @@ def _analyze_meeting_job(
             now=now,
             retry_delay=retry_delay,
             max_attempts=max_attempts,
-            external_dependency=isinstance(exc, DwsError),
+            source_read=True,
         )
         return
     except Exception as exc:
         _fail_job(store, job.id, "meeting_source", exc)
         return
 
+    source = _with_follow_up_calendar(source, dws, now=now)
     try:
         group_candidates = _search_meeting_group_candidates(dws, source, store)
     except DwsError as exc:
@@ -1368,7 +1554,7 @@ def _analyze_meeting_job(
             now=now,
             retry_delay=retry_delay,
             max_attempts=max_attempts,
-            external_dependency=True,
+            source_read=True,
         )
         return
 
@@ -1400,6 +1586,10 @@ def _analyze_meeting_job(
     audit_feedback, feedback_cycles = previous_meeting_audit_feedback(
         job.decision_json
     )
+    previous_candidate: dict[str, Any] | None = None
+    if audit_feedback is not None:
+        previous_candidate = json.loads(job.decision_json)
+        previous_candidate.pop("_service_audit", None)
     consumer_prompt = scheduled_consumer.prompt if scheduled_consumer is not None else ""
     if isinstance(previous_error, dict) and previous_error.get("kind") == "meeting_target_revision":
         consumer_prompt += (
@@ -1428,6 +1618,7 @@ def _analyze_meeting_job(
                 else ()
             ),
             audit_feedback=audit_feedback,
+            previous_candidate=previous_candidate,
         )
     except MeetingOrganizerIdentityError as exc:
         if exc.decision is not None:
@@ -1456,7 +1647,7 @@ def _analyze_meeting_job(
                 target_id=target_id,
                 target_title=target.title if target is not None else "",
                 mentions_json=json.dumps(
-                    exc.decision.mention_names,
+                    exc.decision.display_mention_names,
                     ensure_ascii=False,
                 ),
                 final_message=exc.decision.final_message,
@@ -1534,12 +1725,11 @@ def _analyze_meeting_job(
         )
         return
     except DwsError as exc:
-        error = _error_json("meeting_group_discovery", str(exc))
-        _record_agent_run(store, runner, run_id, status="retry", error=error)
-        _retry_or_fail(
+        status, error = _retry_or_fail(
             store, job, kind="meeting_group_discovery", exc=exc, now=now,
-            retry_delay=retry_delay, max_attempts=max_attempts, external_dependency=True,
+            retry_delay=retry_delay, max_attempts=max_attempts, source_read=True,
         )
+        _record_agent_run(store, runner, run_id, status=status, error=error)
         return
     except RuntimeError as exc:
         routed_exc = _find_routed_execution_error(exc)
@@ -1700,7 +1890,6 @@ def _analyze_meeting_job(
             source,
             decision,
             run_id=run_id,
-            similar_sessions=similar_sessions,
             group_candidates=group_candidates,
             consumer_prompt=(
                 scheduled_consumer.prompt if scheduled_consumer is not None else ""
@@ -1782,7 +1971,7 @@ def _analyze_meeting_job(
                     else decision.target.direct_user_id if decision.target else ""
                 ),
                 target_title=decision.target.title if decision.target else "",
-                mentions_json=json.dumps(decision.mention_names, ensure_ascii=False),
+                mentions_json=json.dumps(decision.display_mention_names, ensure_ascii=False),
                 final_message=decision.final_message,
                 error=feedback_error,
                 send_result_json="{}",
@@ -1813,7 +2002,7 @@ def _analyze_meeting_job(
             target_kind=target.kind if target is not None else "",
             target_id=target_id,
             target_title=target.title if target is not None else "",
-            mentions_json=json.dumps(decision.mention_names, ensure_ascii=False),
+            mentions_json=json.dumps(decision.display_mention_names, ensure_ascii=False),
             final_message=decision.final_message,
             error=error,
             send_result_json="{}",
@@ -1832,8 +2021,6 @@ def _analyze_meeting_job(
             send_result_json="{}",
             error="",
         )
-        if decision.action == "skip_no_content":
-            _notify_principal_for_meeting(store, job.id, run_id, decision)
         return
 
     store.clear_codex_capacity_pause()
@@ -1860,13 +2047,11 @@ def _analyze_meeting_job(
         target_kind=target.kind if target is not None else "",
         target_id=target_id,
         target_title=target.title if target is not None else "",
-        mentions_json=json.dumps(decision.mention_names, ensure_ascii=False),
+        mentions_json=json.dumps(decision.display_mention_names, ensure_ascii=False),
         final_message=decision.final_message,
         send_result_json="{}",
         error="",
     )
-
-    _notify_principal_for_meeting(store, job.id, run_id, decision)
 
 
 def _deliver_meeting_job(
@@ -1952,7 +2137,7 @@ def _deliver_meeting_job(
             now=now,
             retry_delay=retry_delay,
             max_attempts=max_attempts,
-            external_dependency=isinstance(exc, DwsError),
+            source_read=True,
         )
         return
     except Exception as exc:
@@ -1968,6 +2153,14 @@ def _deliver_meeting_job(
             delivery_key=store.get_meeting_delivery_key(job.id),
         )
     except MeetingDeliveryRetry as exc:
+        if isinstance(exc.__cause__, MeetingSendAwaitingProof):
+            exhausted = job.attempts >= max_attempts
+            delay = timedelta(seconds=retry_delay_seconds(retry_delay.total_seconds(), max(job.attempts - 1, 0)))
+            store.schedule_ready_to_send_meeting_alignment_retry(
+                job.id, available_at="" if exhausted else (now + delay).isoformat(),
+                error=_error_json("meeting_delivery_readback_pending", str(exc)), exhausted=exhausted,
+            )
+            return
         values: dict[str, object] = {}
         if exc.result is not None:
             values["send_result_json"] = exc.result.model_dump_json()
@@ -2043,6 +2236,20 @@ def _deliver_meeting_job(
     )
 
 
+def meeting_calendar_receipt(raw: str) -> dict[str, object]:
+    try:
+        receipt = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    return receipt if isinstance(receipt, dict) else {}
+
+
+def _calendar_summary_present(description: str, summary: str) -> bool:
+    managed = f"{CALENDAR_SUMMARY_START}\n{summary}\n{CALENDAR_SUMMARY_END}"
+    # Prior calendar notes may have an exact, standalone summary without markers.
+    return managed in description or f"\n\n{summary}\n\n" in f"\n\n{description.strip()}\n\n"
+
+
 def _write_meeting_summary_to_calendar_or_retry(
     store: AutoReplyStore,
     dws: Any,
@@ -2066,11 +2273,30 @@ def _write_meeting_summary_to_calendar_or_retry(
         )
         return
     decision, _ = load_persisted_meeting_alignment_decision(job.decision_json)
+    if decision.follow_up_todos:
+        if not meeting_decision_audit_is_approved(job.decision_json):
+            _fail_job(store, job.id, "meeting_audit", ValueError("follow-up TODOs require the approved candidate"))
+            return
+        try:
+            deliver_meeting_todos(store, dws, job.id, decision.follow_up_todos)
+        except (DwsError, TimeoutError, subprocess.TimeoutExpired) as exc:
+            if job.attempts >= max_attempts:
+                _fail_job(store, job.id, "meeting_todo", exc)
+            else:
+                store.schedule_ready_to_send_meeting_alignment_retry(
+                    job.id, error=_error_json("meeting_todo", str(exc)),
+                    available_at=(now + retry_delay).isoformat(),
+                )
+            return
+        except ValueError as exc:
+            _fail_job(store, job.id, "meeting_todo", exc)
+            return
     private_only = decision.target is None and bool(decision.sensitive_private_messages)
     if decision.sensitive_private_messages and not private_only:
         # Only the ordinary summary belongs in the shared calendar, even when
         # ordinary and sensitive content used one direct-message audience.
         summary = decision.final_message.strip()
+    summary = decision.render_mention_names(summary)
     if private_only or evidence.source == "transcript":
         receipt = json.dumps(
             {
@@ -2121,19 +2347,24 @@ def _write_meeting_summary_to_calendar_or_retry(
         _withdraw_superseded_follow_up(dws, superseded_send_result_json)
         _notify_meeting_sent(job, delivery)
         return
+    previous_calendar = meeting_calendar_receipt(job.calendar_summary_result_json)
+    attempted_digest = (
+        previous_calendar.get("attempted_summary_sha256")
+        if previous_calendar.get("event_id") == evidence.event_id else None
+    )
+    summary_digest = hashlib.sha256(summary.encode()).hexdigest()
     try:
         event = dws.get_calendar_event(evidence.event_id)
-        if event is None:
+        if event is None or event.event_id != evidence.event_id:
             raise MeetingDeliveryRetry("original calendar event is unavailable")
-        if summary in event.description:
+        if _calendar_summary_present(event.description, summary):
+            recovered_write = attempted_digest == summary_digest
             receipt = json.dumps(
                 {
                     "event_id": evidence.event_id,
-                    "state": "already_present",
-                    "reason": (
-                        "exact frozen summary is already present in the original "
-                        "event description"
-                    ),
+                    "state": "reconciled" if recovered_write else "already_present",
+                    "reason": "exact frozen summary is already present in the original event description",
+                    "summary_sha256": summary_digest,
                 },
                 ensure_ascii=False,
                 sort_keys=True,
@@ -2143,7 +2374,7 @@ def _write_meeting_summary_to_calendar_or_retry(
                 status="sent",
                 final_message=summary,
                 send_result_json=delivery.model_dump_json(),
-                calendar_summary_status="skipped",
+                calendar_summary_status="updated" if recovered_write else "skipped",
                 calendar_summary_result_json=receipt,
                 error="",
             )
@@ -2152,12 +2383,13 @@ def _write_meeting_summary_to_calendar_or_retry(
             return
         description = _calendar_description_with_summary(event.description, summary)
         if event.description != description:
+            attempted_digest = summary_digest
             update_result = dws.update_calendar_event_description(
                 evidence.event_id,
                 description,
             )
             verified = dws.get_calendar_event(evidence.event_id)
-            if verified is None or verified.description != description:
+            if verified is None or verified.event_id != evidence.event_id or verified.description != description:
                 raise MeetingDeliveryRetry(
                     "calendar summary update did not persist on the original event"
                 )
@@ -2201,27 +2433,28 @@ def _write_meeting_summary_to_calendar_or_retry(
             _withdraw_superseded_follow_up(dws, superseded_send_result_json)
             _notify_meeting_sent(job, delivery)
             return
+        failure_count = previous_calendar.get("failure_count")
+        attempts = 1 + (failure_count if type(failure_count) is int and failure_count >= 0 else 0)
+        exhausted = attempts >= max_attempts
         receipt = json.dumps(
             {
                 "event_id": evidence.event_id,
-                "state": "failed",
+                "state": "retry_exhausted" if exhausted else "failed",
                 "error": str(exc),
+                "failure_count": attempts,
+                "retry_limit": max_attempts,
+                "attempted_summary_sha256": attempted_digest,
             },
             ensure_ascii=False,
             sort_keys=True,
         )
-        store.update_meeting_alignment_job(
-            job.id,
-            send_result_json=delivery.model_dump_json(),
-            calendar_summary_status="failed",
-            calendar_summary_result_json=receipt,
-        )
-        # Keep the retry on the delivery lane. A normal queue retry would
-        # analyze and send this already-confirmed meeting message again.
         store.schedule_ready_to_send_meeting_alignment_retry(
             job.id,
             error=_error_json("meeting_calendar_summary", str(exc)),
-            available_at=(now + retry_delay).isoformat(),
+            available_at="" if exhausted else (now + retry_delay).isoformat(),
+            calendar_result_json=receipt,
+            send_result_json=delivery.model_dump_json(),
+            exhausted=exhausted,
         )
         return
     except (TypeError, ValueError) as exc:
@@ -2296,18 +2529,35 @@ def _retry_or_fail(
     max_attempts: int,
     extra_values: dict[str, object] | None = None,
     external_dependency: bool = False,
-) -> None:
-    error = _error_json(kind, str(exc))
-    if job.attempts >= max_attempts and not external_dependency:
+    source_read: bool = False,
+) -> tuple[str, str]:
+    stop = job.attempts >= max_attempts and not external_dependency
+    if source_read:
+        provider_error = exc if isinstance(exc, DwsError) else None
+        decision = source_read_recovery(
+            attempts=job.attempts,
+            max_attempts=max_attempts,
+            login_required=bool(provider_error and provider_error.needs_login),
+            authorization_required=bool(provider_error and provider_error.needs_authorization),
+        )
+        stop = decision.action is not RecoveryAction.RETRY
+        error = json.dumps({
+            "kind": kind, "message": str(exc), "failure_category": decision.category.value,
+            "next_step": decision.action.value, "recovery_reason": decision.reason,
+            **({"source_code": provider_error.code} if provider_error and provider_error.code else {}),
+        }, ensure_ascii=False, sort_keys=True)
+    else:
+        error = _error_json(kind, str(exc))
+    if stop:
         store.update_meeting_alignment_job(
             job.id,
             status="failed",
             error=error,
             **(extra_values or {}),
         )
-        return
+        return "failed", error
     delay = retry_delay
-    if external_dependency:
+    if external_dependency or (source_read and isinstance(exc, DwsError)):
         delay = timedelta(
             seconds=retry_delay_seconds(
                 retry_delay.total_seconds(),
@@ -2321,6 +2571,7 @@ def _retry_or_fail(
         error=error,
         **(extra_values or {}),
     )
+    return "retry", error
 
 
 def _outage_available_at(
@@ -2455,10 +2706,9 @@ def _build_meeting_roster_evidence(
                 resolved_creator = _resolve_transcript_speaker(
                     dws, creator.name, current_user_id
                 )
-            speaker_names = transcript_speaker_names(transcription)
             speakers = [
-                _resolve_transcript_speaker(dws, name, current_user_id)
-                for name in speaker_names
+                _resolve_transcript_speaker(dws, name, current_user_id, source_user_ids=user_ids)
+                for name, user_ids in transcript_speaker_ids(transcription).items()
             ]
             self_speakers = [
                 speaker for speaker in speakers if speaker.user_id == current_user_id
@@ -2572,7 +2822,25 @@ def _resolve_transcript_speaker(
     dws: MeetingProducerDws,
     name: str,
     current_user_id: str,
+    *,
+    source_user_ids: set[str] | None = None,
 ) -> MeetingParticipant:
+    if source_user_ids:
+        unresolved = MeetingParticipant(name=name.strip(), user_id="")
+        if len(source_user_ids) != 1:
+            return unresolved
+        user_id = next(iter(source_user_ids))
+        try:
+            profile = dws.get_user_profile(user_id)
+        except DwsError:
+            return unresolved
+        if profile.user_id.strip() != user_id:
+            return unresolved
+        return unresolved.model_copy(update={
+            "user_id": user_id,
+            "open_dingtalk_id": (profile.open_dingtalk_id or "").strip(),
+        })
+
     wanted = _canonical_name(name)
     matches = [
         profile
@@ -2682,33 +2950,19 @@ def _find_nested_value(payload: Any, key: str) -> str:
     return ""
 
 
-def _notify_principal_for_meeting(
-    store: AutoReplyStore, job_id: int, run_id: int, decision: MeetingAlignmentDecision,
-) -> None:
-    if not decision.principal_notification_reason.strip():
-        return
-    if not store.claim_meeting_principal_notification(job_id, run_id):
-        return
-    send_macos_notification(
-        title="CEO 分身 · 重要事项",
-        message="有一项会议事项需要你查看。",
-        url=meeting_attempt_notification_url(run_id),
-    )
-
-
 def _notify_meeting_sent(job: Any, result: MeetingDeliveryResult) -> None:
     conversation_id = meeting_delivery_conversation_id(result)
     title = job.title
     message = result.message_text or job.final_message
     decision, _ = load_persisted_meeting_alignment_decision(job.decision_json)
-    if decision.principal_notification_reason.strip():
+    if decision.follow_up_todos or decision.principal_notification_reason.strip():
         return
     if decision.sensitive_private_messages:
         title = decision.message_title
         message = decision.final_message or "敏感会议总结已通过私聊发送。"
     send_macos_notification(
         title=f"CEO meeting follow-up: {title}",
-        message=message,
+        message=decision.render_mention_names(message),
         url=dingtalk_conversation_notification_url(conversation_id),
     )
 
@@ -2748,8 +3002,42 @@ def _list_all_minutes(
     )
 
 
+def _with_follow_up_calendar(
+    source: MeetingSource, dws: MeetingProducerDws, *, now: datetime,
+) -> MeetingSource:
+    end = now + timedelta(days=14)
+    try:
+        events = _list_all_calendar_events(
+            dws, start=now.isoformat(), end=end.isoformat(), require_complete=True,
+        )
+    except DwsError:
+        return source
+    other_attendees = {
+        person.name for person in source.participants
+        if person.user_id != source.current_user_id
+    }
+    entries = [
+        {
+            "event_id": event.event_id,
+            "title": event.title,
+            "start_time": event.start_time,
+            "organizer": event.organizer,
+            "attendees": event.attendees,
+        }
+        for event in events
+        if event.event_id and event.title and event.start_time
+        and other_attendees.intersection([event.organizer, *event.attendees])
+        and event.status.casefold() not in {"cancelled", "canceled", "deleted"}
+        and event.self_response_status.casefold() not in {"declined", "decline"}
+    ]
+    return source.model_copy(update={
+        "follow_up_calendar": entries,
+        "follow_up_calendar_window": [now.isoformat(), end.isoformat()],
+    })
+
+
 def _list_all_calendar_events(
-    dws: MeetingProducerDws, *, start: str, end: str
+    dws: MeetingProducerDws, *, start: str, end: str, require_complete: bool = False,
 ) -> list[DwsCalendarEvent]:
     events: list[DwsCalendarEvent] = []
     cursor = ""
@@ -2773,6 +3061,8 @@ def _list_all_calendar_events(
         if not has_more:
             return events
         if cursor in seen_cursors:
+            if require_complete:
+                raise DwsError("calendar pagination repeated a continuation cursor")
             return events
         seen_cursors.add(cursor)
     raise DwsError(

@@ -57,6 +57,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci --prefix frontend
       - run: npm run test:workbench
+      - run: node --test tests/browser/*.test.mjs
 
   workbench-browser:
     runs-on: ubuntu-latest
@@ -76,4 +77,7 @@ jobs:
       - run: npm ci --prefix frontend
       - run: npm run build:workbench
       - run: python -m playwright install --with-deps chromium
-      - run: WORKBENCH_BROWSER_TESTS=1 python -m pytest -q tests/test_workbench_browser.py
+      - run: >-
+          WORKBENCH_BROWSER_TESTS=1 python -m pytest -q
+          tests/test_workbench_browser.py
+          tests/e2e/test_email_unsubscribe_audited.py

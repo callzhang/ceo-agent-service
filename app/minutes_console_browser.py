@@ -8,8 +8,6 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from datetime import datetime, timedelta
-from pathlib import Path
-import subprocess
 from typing import Any
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
@@ -20,6 +18,7 @@ from app.minutes_access import (
     MinutesBrowserSessionExpired,
     MinutesConsoleUnavailable,
 )
+from app.service_browser import EgoServicePage
 
 
 HISTORY_URL = f"https://{MINUTES_CONSOLE_HOST}/history"
@@ -125,7 +124,7 @@ _SEND_JS = r"""
 
 
 class PlaywrightMinutesConsole:
-    """Reads the console and sends requests through one headless browser."""
+    """Reads the console and sends requests through one owned tab."""
 
     def __init__(self, page) -> None:
         self._page = page
@@ -136,11 +135,11 @@ class PlaywrightMinutesConsole:
             ("开始日期", day - timedelta(days=30)),
             ("结束日期", day + timedelta(days=1)),
         ):
-            field = self._page.get_by_placeholder(placeholder)
-            field.click()
-            field.fill(f"{value:%Y-%m-%d} 00:00:00")
-            self._page.get_by_text("确定", exact=True).last.click()
-        self._page.get_by_role("button", name="查询", exact=True).click()
+            field = f'input[placeholder="{placeholder}"]'
+            self._page.click(field)
+            self._page.fill(field, f"{value:%Y-%m-%d} 00:00:00")
+            self._page.click('loc=role:button[name="确定"]')
+        self._page.click('loc=role:button[name="查询"]')
 
     def list_backend_minutes(self) -> list[dict[str, Any]]:
         self._page.goto(HISTORY_URL, wait_until="domcontentloaded")
@@ -285,54 +284,12 @@ _ORG_PICK_TIMEOUT_MS = 10_000
 _CONSOLE_SETTLE_MS = 6_000
 
 
-def _service_profile_dir() -> Path:
-    from app import config as app_config
-
-    return app_config.worker_db_path().parent / "minutes-console-profile"
-
-
 @contextmanager
-def signed_in_console(profile_dir: Path | None = None):
-    """Use the native DingTalk session in the dedicated Minutes profile."""
-    from playwright.sync_api import sync_playwright
-
-    from app.service_browser import launch_service_chrome
-
-    profile = profile_dir or _service_profile_dir()
-    try:
-        with sync_playwright() as playwright:
-            context = launch_service_chrome(
-                playwright, profile, initialize_from_snapshot=False,
-                args=["--restore-last-session"], locale="zh-CN",
-            )
-            try:
-                page = context.new_page()
-                for restored_page in tuple(context.pages):
-                    if restored_page is not page:
-                        restored_page.close()
-                _open_console_page(page)
-                yield PlaywrightMinutesConsole(page)
-            finally:
-                # Retain the session without saving old minute tabs. Do not
-                # navigate a tab that may still be navigating on its own.
-                try:
-                    previous_pages = tuple(context.pages)
-                    context.new_page()
-                    for open_page in previous_pages:
-                        open_page.close()
-                finally:
-                    context.close()
-    except MinutesBrowserSessionExpired:
-        # Release Chrome's profile lock before opening the visible window.
-        subprocess.run(
-            [
-                "/usr/bin/open", "-n", "-a", "Google Chrome", "--args",
-                f"--user-data-dir={profile}", "--no-first-run",
-                "--no-default-browser-check", HISTORY_URL,
-            ],
-            check=True,
-        )
-        raise
+def signed_in_console():
+    """Use an owned tab in the running Ego Lite application."""
+    with EgoServicePage() as page:
+        _open_console_page(page)
+        yield PlaywrightMinutesConsole(page)
 
 
 def _open_console_page(page) -> None:
@@ -350,15 +307,14 @@ def _open_console_page(page) -> None:
     if urlsplit(page.url).hostname != MINUTES_CONSOLE_HOST:
         raise MinutesBrowserSessionExpired(
             "the dedicated Minutes browser did not reach the management console; "
-            "sign in using its visible window"
+            "sign in to DingTalk in the existing Ego Lite application"
         )
 
 
 def _pick_organisation(page) -> None:
     """Choose the first organisation the sign-in picker offers."""
-    entry = page.locator(_ORG_PICKER_ITEM).first
     try:
-        entry.click(timeout=_ORG_PICK_TIMEOUT_MS)
+        page.click(f"css={_ORG_PICKER_ITEM} >> nth=0", timeout=_ORG_PICK_TIMEOUT_MS)
         page.wait_for_url(f"**{MINUTES_CONSOLE_HOST}/**", timeout=_ORG_PICK_TIMEOUT_MS)
     except Exception as exc:  # the picker is a page; it fails in many ways
         raise MinutesBrowserSessionExpired(

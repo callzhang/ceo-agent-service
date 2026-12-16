@@ -17,6 +17,7 @@ from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.web_api.attention import AttentionListEnvelope, group_attention_rows
 from app.web_api.attempts import build_attempt_detail, build_attempt_trigger
@@ -53,6 +54,7 @@ from app.skill_discovery import SkillDiscoveryService
 from app.skill_installation import SkillInstallationService
 from app.web_api.email import register_email_routes
 from app.web_api.history_tasks import annotate_task_identity, register_history_task_routes
+from app.web_api.recovery import register_meeting_recovery_routes, register_reply_attempt_recovery_routes
 from app.web_api.scheduled_tasks import register_scheduled_task_routes
 from app.agent_cron.options import ScheduledTaskOptionService
 from app import history_types
@@ -98,6 +100,21 @@ def _legacy_settings_error_message(body_text: str) -> str:
     if not match:
         return "保存失败，请检查字段"
     return unescape(re.sub(r"<[^>]+>", "", match.group(1))).strip() or "保存失败，请检查字段"
+
+
+class ReminderCloseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    note: str = Field(default="", max_length=500)
+
+
+class ReminderUndoRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(pattern=r"^[a-f0-9]{32}$")
+
+
+class ReminderCheckRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    minutes_url: str = Field(default="", max_length=512)
 
 
 def register_console_routes(
@@ -846,6 +863,8 @@ def register_console_routes(
         })
 
     register_history_task_routes(app, store_factory, dws_factory=dws_factory)
+    register_reply_attempt_recovery_routes(app, store_factory, dws_factory=dws_factory)
+    register_meeting_recovery_routes(app, store_factory, dws_factory=dws_factory)
 
     @app.get("/api/console/history/{attempt_id}")
     def console_history_detail(attempt_id: int):
@@ -857,6 +876,65 @@ def register_console_routes(
         if payload is None:
             return JSONResponse({"ok": False, "code": "not_found", "message": "Attempt not found", "details": {}}, status_code=404)
         return JSONResponse(item_envelope(payload), status_code=status)
+
+    @app.post("/api/console/attention/reminders/{attempt_id}/close")
+    def close_operator_reminder(attempt_id: int, payload: ReminderCloseRequest):
+        try:
+            token = store_factory().change_operator_reminder(attempt_id, note=payload.note.strip())
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return {"token": token}
+
+    @app.post("/api/console/attention/reminders/{attempt_id}/undo")
+    def undo_operator_reminder(attempt_id: int, payload: ReminderUndoRequest):
+        try:
+            store_factory().change_operator_reminder(attempt_id, undo_token=payload.token)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return {"token": payload.token}
+
+    @app.post("/api/console/attention/reminders/{attempt_id}/check")
+    def check_operator_reminder(attempt_id: int, payload: ReminderCheckRequest | None = None):
+        from app.operator_reminder_sources import (
+            ReminderAssessmentUnavailable, check_linked_operator_reminder, minutes_reference,
+        )
+        from app.task_scanners import reconcile_bound_oa_handoffs
+
+        store = store_factory()
+        row = next((row for row in store.list_current_operator_handoffs() if row["id"] == attempt_id), None)
+        if row is None:
+            raise HTTPException(409, "提醒已变化，请刷新查看结果。")
+        if dws_factory is None:
+            raise HTTPException(503, "原系统暂时无法核对。")
+        dws = dws_factory()
+        url = payload.minutes_url.strip() if payload else ""
+        if row["oa_process_instance_id"]:
+            if url:
+                raise HTTPException(422, "已有原审批的提醒通过钉钉 OA 核对。")
+            resolved, unreadable = reconcile_bound_oa_handoffs(
+                store, dws, only_process=row["oa_process_instance_id"],
+            )
+            if unreadable:
+                raise HTTPException(503, "暂时无法核对钉钉原审批。")
+            return {"closed": attempt_id in resolved}
+        key = minutes_reference(url) if url.startswith("https://") else ""
+        if url and not key:
+            raise HTTPException(422, "请输入钉钉听记的原始链接。")
+        try:
+            return {"closed": check_linked_operator_reminder(store, dws, row, minutes_id=key)}
+        except (DwsError, ReminderAssessmentUnavailable) as exc:
+            raise HTTPException(503, "原系统证据暂时无法核对，提醒仍保留。") from exc
+
+    @app.get("/api/console/attention/reminders/{attempt_id}/evidence")
+    def operator_reminder_evidence(attempt_id: int):
+        from app.operator_reminders import reminder_events
+
+        attempt = store_factory().get_reply_attempt(attempt_id)
+        events = reminder_events(attempt.resolution) if attempt else []
+        source = next((event for event in reversed(events) if event["method"] == "source"), None)
+        if source is None:
+            raise HTTPException(404, "这条提醒暂无已保存的原系统证据。")
+        return {key: value for key, value in source.items() if key != "url"}
 
     @app.get("/api/console/history/{attempt_id}/trigger")
     def console_history_trigger(attempt_id: int):
@@ -922,12 +1000,12 @@ def register_console_routes(
                 {
                     "ok": False,
                     "code": "reply_task_not_skippable",
-                    "message": "Reply task is no longer a failed uncertain action in this execution generation",
+                    "message": "Reply task is no longer failed in this execution generation",
                     "details": {},
                 },
                 status_code=409,
             )
-        return command_result(message="已记录为 skipped；原外部动作不确定状态保留")
+        return command_result(message="已记录为 skipped；原失败原因保留")
 
     def _record_console_command(attempt_id: int, command: str, request: Request) -> None:
         """Keep who asked for an Attempt command: the console UI sends
@@ -1071,18 +1149,16 @@ def register_console_routes(
                 if str(value).strip():
                     mention_values.append(str(value).strip())
         mention_text = ", ".join(mention_values)
-        run_status = run.status
-        if run_status == "no_action":
-            run_status = "skipped"
-        elif run_status in {"retry", "failed"}:
-            run_status = "failed"
-        elif run_status == "ready_to_send" and job is not None and job.status == "sent":
-            run_status = "sent"
-        elif (run_status == "ready_to_send" and job is not None and run.task_id is not None
-              and store.has_later_meeting_alignment_run(run.task_id, run.id)):
-            run_status = "ready_to_send"
-        elif run_status == "ready_to_send" and job is not None and job.status in {"retry", "failed"}:
-            run_status = "failed"
+        from app.history_actions import meeting_delivery_summary, meeting_run_display_status
+
+        run_status = meeting_run_display_status(
+            run.status,
+            job.status if job is not None else "",
+            has_later_run=(
+                run.status in {"retry", "ready_to_send"} and job is not None
+                and run.task_id is not None and store.has_later_meeting_alignment_run(run.task_id, run.id)
+            ),
+        )
         fields = [
             {"label": "meeting id", "value": meeting_id},
             {"label": "Task", "value": "unavailable" if task_unavailable else str(job.id)},
@@ -1090,8 +1166,6 @@ def register_console_routes(
             {"label": "action", "value": str(decision.get("action") or "")},
             {"label": "status", "value": run_status},
             {"label": "job status", "value": task_status},
-            *([{"label": "重要事项提醒", "value": decision["principal_notification_reason"]}]
-              if decision.get("principal_notification_reason") else []),
             {"label": "target kind", "value": job.target_kind if job is not None else ""},
             {"label": "delivery target", "value": (job.target_title or job.target_id) if job is not None else ""},
             {"label": "decision target", "value": decision_target},
@@ -1099,6 +1173,43 @@ def register_console_routes(
             {"label": "ended at", "value": job.ended_at if job is not None else ""},
             {"label": "participants", "value": participant_preview},
         ]
+        if job is not None:
+            fields.append({"label": "当前任务投递进度", "value": meeting_delivery_summary(job)})
+            if run_status == "pending" and job.status == "retry" and job.available_at:
+                fields.append({"label": "下次重试", "value": job.available_at})
+        if run_status in {"ready_to_send", "sent", "failed"}:
+            from app.meeting_alignment_models import MeetingAlignmentDecision
+            from app.meeting_follow_up import meeting_todo_record
+
+            try:
+                follow_ups = MeetingAlignmentDecision.model_validate(decision)
+            except ValueError:
+                follow_ups = None
+            if follow_ups is not None:
+                fields.extend(
+                    {"label": "钉钉日程", "value": f"{event.title} · {event.start_time} · {event.event_id}"}
+                    for event in follow_ups.follow_up_calendar_references
+                )
+                if job is not None:
+                    for todo in follow_ups.follow_up_todos:
+                        receipt = meeting_todo_record(store, job.id, todo)
+                        if receipt.get("status") == "verified":
+                            detail = f"已核验 · {receipt['task_id']}"
+                        else:
+                            detail = "待核验" if receipt else "未投递"
+                        fields.append({
+                            "label": "钉钉待办",
+                            "value": f"{todo.executor_name} · {todo.title} · {detail}",
+                            "href": receipt.get("url", ""),
+                        })
+        principal_notification = None
+        notification_reason = str(decision.get("principal_notification_reason") or "").strip()
+        if notification_reason and (
+            (decision.get("action") == "send" and run.status in {"ready_to_send", "sent"})
+            or (decision.get("action") == "skip_no_content" and run.status == "no_action")
+        ):
+            action = str(decision.get("principal_notification_action") or "").strip()
+            principal_notification = {"action": action or notification_reason, "reason": notification_reason if action else ""}
         conversation_id = ""
         if isinstance(target, dict):
             conversation_id = str(target.get("conversation_id") or "").strip()
@@ -1128,6 +1239,7 @@ def register_console_routes(
                 "subtitle": f"参会人：{participant_preview}" if participant_preview else "",
             },
             "metadata": fields,
+            "principal_notification": principal_notification,
             # Keep the generic resource fields for API consumers while the
             # meeting-specific presentation uses the structured sections below.
             "input": {
@@ -1313,9 +1425,9 @@ def register_console_routes(
         from app.automatic_repair import repair_presentation
         from app.feedback_repair import SOURCE
 
-        return repair_presentation(store, SOURCE, processing.current_round_id) if (
-            processing and processing.current_round_id
-        ) else None
+        if not processing or not processing.current_round_id or processing.status == "resolved":
+            return None
+        return repair_presentation(store, SOURCE, processing.current_round_id)
 
     @app.get("/api/console/feedback")
     def console_feedback(page: int = Query(default=1, ge=1), page_size: int = Query(default=20, ge=1, le=100), q: str = "", status: str = ""):
@@ -1650,7 +1762,7 @@ def register_console_routes(
 
     @app.post("/api/console/feedback/batches/{batch_id}/resolve")
     async def console_feedback_batch_resolve(batch_id: str, request: Request):
-        payload = await json_object(request)
+        payload = await json_object(request) if await request.body() else {}
         # Keep queue snapshots server-owned; derive receipt fields from the contract.
         allowed = (set(ResolutionEvidence.model_fields) - {"backlog_evidence"}) | {
             "tests", "restart", "health", "feedback_ids",
@@ -2542,22 +2654,28 @@ def register_console_routes(
                               "related_attempts": related,
                               "message": "本机执行记录不可用" if rendered.missing else ""})
 
-    @app.get("/api/console/wechat/reply-drafts")
-    def console_wechat_reply_drafts():
-        from app.wechat.reply_drafts import reply_draft_queue
+    @app.get("/api/console/channels/{channel}/reply-drafts")
+    def console_channel_reply_drafts(channel: str):
+        from app.channels import channel_draft_queue
 
-        return item_envelope(reply_draft_queue(store_factory()))
+        queue = channel_draft_queue(store_factory(), channel)
+        if queue is None:
+            raise HTTPException(status_code=404, detail=f"unknown chat channel: {channel}")
+        return item_envelope(queue)
 
-    @app.put("/api/console/wechat/reply-drafts/settings")
-    async def console_wechat_reply_draft_settings(request: Request):
-        from app.wechat.reply_drafts import REMINDER_KEY, reply_draft_queue
+    @app.put("/api/console/channels/{channel}/reply-drafts/settings")
+    async def console_channel_reply_draft_settings(channel: str, request: Request):
+        from app.channels import channel_draft_queue, channel_draft_reminder_key
 
+        reminder_key = channel_draft_reminder_key(channel)
+        if reminder_key is None:
+            raise HTTPException(status_code=404, detail=f"unknown chat channel: {channel}")
         payload = await json_object(request)
         if set(payload) != {"enabled"} or type(payload["enabled"]) is not bool:
             raise HTTPException(status_code=422, detail="enabled must be a boolean")
         store = store_factory()
-        store.set_service_state(REMINDER_KEY, "1" if payload["enabled"] else "0")
-        return item_envelope(reply_draft_queue(store))
+        store.set_service_state(reminder_key, "1" if payload["enabled"] else "0")
+        return item_envelope(channel_draft_queue(store, channel))
 
     @app.get("/api/console/wechat/review")
     def console_wechat_review():

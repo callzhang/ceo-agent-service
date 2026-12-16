@@ -43,7 +43,7 @@ from fastapi.staticfiles import StaticFiles
 if TYPE_CHECKING:
     from app.agent_cron.context import ScheduledAgentContext
 
-from app.external_failures import external_task_error_sql
+from app.external_failures import external_task_error_without_operator_sql, source_operator_action
 from app.attempt_rerun_presentation import RerunPresentation, attempt_rerun_presentation
 from app.agent_contracts import (
     DecisionOption,
@@ -106,6 +106,7 @@ from app.history_actions import (
     can_reopen_skipped_oa_review,
     follow_up_history_attention,
     meeting_history_attention,
+    meeting_run_display_status,
     reply_history_attention,
     task_history_attention,
 )
@@ -143,7 +144,7 @@ from app.feedback_events import (
     sync_feedback_events_for_sent_replies as sync_feedback_events_for_sent_replies_impl,
 )
 from app.feedback_processing import project_feedback_status
-from app.email_store import DIRECT_ACTION_MAX_ATTEMPTS, EmailStore
+from app.email_store import EmailStore, direct_action_retriable_sql
 from app.email_canonical_storage import email_classification_projection
 from app.current_publication_sources import current_email_actions_available
 from app.repository_updater import ExistingSchemaUpgradeStateStore
@@ -170,7 +171,6 @@ from app.store import (
     NATIVE_REVIEW_CANDIDATE_SQL,
     NATIVE_CANDIDATE_REVIEW_SQL,
     NATIVE_CANDIDATE_SELECTION_SQL,
-    NATIVE_CANDIDATE_EXECUTION_SQL,
 )
 from app.action_error_definitions import error_projection
 from app.setup_wizard import (
@@ -187,8 +187,6 @@ from app.user_prompt_blocks import USER_PROMPT_BLOCKS, UserPromptBlock
 
 
 from app.action_storage import (
-    NATIVE_CANDIDATE_ACTION_ATTEMPT_SQL as CANDIDATE_ACTION_ATTEMPT_SQL,
-    NATIVE_EXTERNAL_ACTION_RESULT_SQL as EXTERNAL_ACTION_RESULT_SQL,
     SENT_REPLY_SQL,
     REPLY_ATTEMPT_COMMON_SQL,
     task_delivery_projection,
@@ -197,7 +195,6 @@ from app.action_storage import (
 REVIEW_CANDIDATE_SQL = NATIVE_REVIEW_CANDIDATE_SQL
 CANDIDATE_REVIEW_SQL = NATIVE_CANDIDATE_REVIEW_SQL
 CANDIDATE_SELECTION_SQL = NATIVE_CANDIDATE_SELECTION_SQL
-CANDIDATE_EXECUTION_SQL = NATIVE_CANDIDATE_EXECUTION_SQL
 
 MEETING_JOB_SQL = NATIVE_MEETING_TASK_SQL
 OKR_REQUEST_SQL = "select id,status,updated_at,error,coalesce(json_extract(parameters_json,'$.conversation_id'),'') as conversation_id, coalesce(json_extract(parameters_json,'$.conversation_title'),'') as conversation_title, coalesce(json_extract(parameters_json,'$.trigger_message_id'),'') as trigger_message_id, coalesce(json_extract(parameters_json,'$.trigger_sender'),'') as trigger_sender, coalesce(json_extract(parameters_json,'$.trigger_text'),'') as trigger_text, coalesce(json_extract(parameters_json,'$.period_label'),'') as period_label from tasks where kind='okr_review'"
@@ -1081,10 +1078,10 @@ def render_browser_notifications_page(store: AutoReplyStore) -> str:
 <div class="attempt-feed" id="notification-inbox">{problem_rows}</div>
 </section>
 <section class="card">
-<h2>Chrome 通知</h2>
-<p class="muted">打开这个页面并允许通知后，CEO 服务会优先通过 Chrome 弹出通知。点击通知会打开对应的钉钉会话。</p>
+<h2>浏览器通知</h2>
+<p class="muted">打开这个页面并允许通知后，CEO 服务会优先通过浏览器弹出通知。点击通知会打开对应的钉钉会话。</p>
 <div class="notification-panel">
-  <button type="button" id="enable-notifications">允许 Chrome 通知</button>
+  <button type="button" id="enable-notifications">允许 浏览器通知</button>
   <span class="pill" id="notification-state">checking</span>
 </div>
 <pre class="notification-log" id="notification-log">等待连接...</pre>
@@ -2218,14 +2215,11 @@ def build_worker_status_payload(
     with store.read_snapshot():
         queues = _queue_status_snapshots(store)
         dispatcher_queues = _dispatcher_queue_snapshots(store)
-        attention_rows = _queue_attention_rows(store)
-        human_decision_rows = _human_decision_attention_rows(store)
+        attention_rows, human_decision_rows = _attention_sections(store)
         email_health = _email_worker_health_snapshot(store)
-    summary_queues = [
-        queue for queue in queues if not queue.get("_summary_projection", False)
-    ]
+    queue_summary = _summarize_status_queues(queues)
     queues = [
-        {key: value for key, value in queue.items() if key != "_summary_projection"}
+        {key: value for key, value in queue.items() if not key.startswith("_summary_")}
         for queue in queues
     ]
     attention_count = sum(
@@ -2246,14 +2240,7 @@ def build_worker_status_payload(
         "attention_rows": attention_rows,
         "human_decision_rows": human_decision_rows,
         "database": {"path": str(store.path)},
-        "summary": {
-            "queue_count": len(queues),
-            "pending": sum(int(queue["pending"]) for queue in summary_queues),
-            "processing": sum(int(queue["processing"]) for queue in summary_queues),
-            "failed": sum(int(queue["failed"]) for queue in summary_queues),
-            "retryable": sum(int(queue["retryable"]) for queue in summary_queues),
-            "attention": attention_count,
-        },
+        "summary": {**queue_summary, "attention": attention_count},
     }
     if include_system_health:
         payload["system_health"] = _system_health_snapshot(store, service)
@@ -2405,12 +2392,15 @@ def _worker_metric_card(label: str, value: str, detail: str, *, ok: bool | None 
 def _service_component_snapshots(
     store: AutoReplyStore | None = None,
 ) -> list[dict[str, str]]:
+    from app.service_supervisor import SERVICE_WORKER_COMPONENT
+
     persisted = {
         item["component"]: item
         for item in (store.list_service_health_components() if store else ())
     }
     components = [
         {"name": "audit-web", "role": "UI/API", "cadence": "always on"},
+        {"name": SERVICE_WORKER_COMPONENT, "role": "Task execution process", "cadence": "startup and recovery"},
         {"name": "email-worker", "role": "IMAP scan and email actions", "cadence": "account configured"},
         {"name": "database-backup", "role": "sqlite backup", "cadence": "periodic"},
         {"name": "runtime-attempt-reclaim", "role": "stale runtime attempt lease reclaim", "cadence": "periodic"},
@@ -2706,25 +2696,26 @@ def _dispatcher_queue_snapshots(store: AutoReplyStore) -> list[dict[str, object]
     return rows
 
 
+_CURRENT_REPLY_QUEUE_TASKS_FROM_SQL = f"""
+    from ({NATIVE_REPLY_TASK_CURRENT_SQL}) as tasks
+    left join ({NATIVE_REPLY_BUSINESS_KEY_SQL}) as current_business_object
+      on current_business_object.business_object_key=tasks.business_object_key
+    where (
+        trim(tasks.business_object_key)=''
+        or current_business_object.reply_task_id is null
+        or current_business_object.reply_task_id=tasks.id
+    )
+"""
+
+
 def _reply_task_queue_snapshot(db: sqlite3.Connection) -> dict[str, object]:
     """Summarize only the current task projection for each business object."""
-
-    current_projection = f"""
-        from ({NATIVE_REPLY_TASK_CURRENT_SQL}) as tasks
-        left join ({NATIVE_REPLY_BUSINESS_KEY_SQL}) as current_business_object
-          on current_business_object.business_object_key=tasks.business_object_key
-        where (
-            trim(tasks.business_object_key)=''
-            or current_business_object.reply_task_id is null
-            or current_business_object.reply_task_id=tasks.id
-        )
-    """
     rows = db.execute(
         f"""
         with current as materialized (
             select tasks.id, lower(coalesce(tasks.status, '')) as status,
                    tasks.updated_at, tasks.error
-            {current_projection}
+            {_CURRENT_REPLY_QUEUE_TASKS_FROM_SQL}
         ), counts as (
             select status, count(*) as count from current group by status
         ), latest as (
@@ -2773,15 +2764,13 @@ def _email_action_queue_snapshot(db: sqlite3.Connection) -> dict[str, object]:
     rows = db.execute(
         f"""
         with current as materialized (
-            select lower(coalesce(a.status, '')) as status, a.attempt_count,
-                   a.next_attempt_at, a.updated_at, a.error, a.action_id
+            select lower(coalesce(a.status, '')) as status, a.updated_at, a.error, a.action_id,
+                   case when a.status='failed' and {direct_action_retriable_sql("a")}
+                        then 1 else 0 end as retryable
             {current_plan}
         ), counts as (
             select status, count(*) as count,
-                   sum(case when status='failed' and attempt_count < ?
-                        and trim(next_attempt_at) != ''
-                        and datetime(next_attempt_at) is not null
-                       then 1 else 0 end) as retryable
+                   sum(retryable) as retryable
             from current group by status
         ), latest as (
             select updated_at, error from current
@@ -2790,7 +2779,6 @@ def _email_action_queue_snapshot(db: sqlite3.Connection) -> dict[str, object]:
         select counts.status, counts.count, counts.retryable, latest.updated_at, latest.error
         from counts cross join latest order by counts.status
         """,
-        (DIRECT_ACTION_MAX_ATTEMPTS,),
     ).fetchall()
     counts = {str(row["status"] or "-"): int(row["count"] or 0) for row in rows}
     retryable = sum(int(row["retryable"] or 0) for row in rows)
@@ -3031,6 +3019,14 @@ def _reply_attempt_queue_snapshot(db: sqlite3.Connection) -> dict[str, object]:
             select channel, conversation_id, trigger_message_id
             from ({REPLY_ATTEMPT_COMMON_SQL})
             group by channel, conversation_id, trigger_message_id
+        ), sent_trigger_keys as materialized (
+            select distinct conversation_id, trigger_message_id
+            from ({SENT_REPLY_SQL})
+        ), failed_tasks as materialized (
+            select tasks.channel, tasks.conversation_id, tasks.trigger_message_id
+            {_CURRENT_REPLY_QUEUE_TASKS_FROM_SQL}
+              and lower(tasks.status) in ('failed', 'error')
+              and trim(tasks.trigger_message_id)<>''
         ), current as materialized (
             select
                 a.id,
@@ -3085,7 +3081,7 @@ def _reply_attempt_queue_snapshot(db: sqlite3.Connection) -> dict[str, object]:
                           and lower(t.status) in ('done', 'skipped')
                         )
                         or exists (
-                            select 1 from ({SENT_REPLY_SQL}) sr
+                            select 1 from sent_trigger_keys sr
                             where sr.conversation_id=a.conversation_id
                               and sr.trigger_message_id=a.trigger_message_id
                         )
@@ -3145,6 +3141,12 @@ def _reply_attempt_queue_snapshot(db: sqlite3.Connection) -> dict[str, object]:
                 live_status as status,
                 count(*) as count,
                 max(updated_at) as latest_updated_at,
+                sum(case when live_status in ('failed', 'error') and not exists (
+                    select 1 from failed_tasks task
+                    where task.channel=current.channel
+                      and task.conversation_id=current.conversation_id
+                      and task.trigger_message_id=current.trigger_message_id
+                ) then 1 else 0 end) as independent_failures,
                 max(case
                     when live_status='failed' then (
                         select case
@@ -3182,6 +3184,7 @@ def _reply_attempt_queue_snapshot(db: sqlite3.Connection) -> dict[str, object]:
         "pending": _queue_count_for(counts, {"pending"}),
         "processing": _queue_count_for(counts, {"processing", "sending"}),
         "failed": _queue_count_for(counts, {"failed", "error"}),
+        "_summary_failed": sum(int(row["independent_failures"]) for row in rows),
         "retryable": _queue_count_for(counts, {"retryable"}),
         "latest_updated_at": latest_updated_at,
         "latest_error": latest_error,
@@ -3297,6 +3300,10 @@ def _clean_work_item_attention_summary(summary: str) -> str:
 
 def _reply_task_attention_diagnostics(raw: str, task_error: str) -> dict[str, str]:
     """Read current-run diagnostics without treating Agent prose as provider evidence."""
+    operator = source_operator_action(task_error)
+    if operator is not None:
+        code, instruction = operator
+        return {"error": task_error, "error_code": code, "root_cause": instruction}
     try:
         data = json.loads(raw or "{}")
     except (json.JSONDecodeError, TypeError):
@@ -3308,6 +3315,10 @@ def _reply_task_attention_diagnostics(raw: str, task_error: str) -> dict[str, st
     diagnostic = source_code if isinstance(source_code, str) and source_code.strip() else code
     if not isinstance(diagnostic, str) or not diagnostic.strip():
         return {"error": task_error}
+    operator = source_operator_action(diagnostic)
+    if operator is not None:
+        code, instruction = operator
+        return {"error": task_error, "error_code": code, "root_cause": instruction}
     source = data.get("source")
     source = source.strip() if isinstance(source, str) else ""
     summary = data.get("reported_summary")
@@ -3320,64 +3331,15 @@ def _reply_task_attention_diagnostics(raw: str, task_error: str) -> dict[str, st
     return {"error_code": diagnostic, "error": description}
 
 
-def _verified_oa_return_after_attempt(
-    db: sqlite3.Connection, *, process_instance_id: str, attempt_updated_at: str
-) -> bool:
-    """Whether a later, current approved execution verified this OA process return."""
-    if not process_instance_id.strip() or not attempt_updated_at.strip():
-        return False
-    row = db.execute(
-        f"""
-        select 1
-        from ({REPLY_ATTEMPT_COMMON_SQL}) attempts
-        join ({NATIVE_AGENT_RUN_SQL}) run on run.id=attempts.agent_run_id
-        join ({NATIVE_REPLY_TASK_CURRENT_SQL}) task on task.id=run.reply_task_id
-         and task.execution_generation=run.execution_generation
-        join ({REVIEW_CANDIDATE_SQL}) candidate
-          on candidate.task_id=task.id
-         and candidate.execution_generation=task.execution_generation
-         and candidate.invalidated_at=''
-        join ({CANDIDATE_REVIEW_SQL}) review
-          on review.candidate_id=candidate.id
-         and review.audit_run_id=run.id
-         and review.decision='approve'
-         and review.candidate_digest=candidate.candidate_digest
-        join ({CANDIDATE_EXECUTION_SQL}) execution
-          on execution.candidate_id=candidate.id
-         and execution.review_id=review.id
-         and execution.status='done'
-        join ({CANDIDATE_ACTION_ATTEMPT_SQL}) action_attempt
-          on action_attempt.execution_id=execution.id
-         and action_attempt.status='verified'
-        join ({EXTERNAL_ACTION_RESULT_SQL}) receipt
-          on receipt.external_action_key=action_attempt.external_action_key
-         and receipt.operation='revert_task'
-        where attempts.oa_process_instance_id=?
-          and datetime(attempts.updated_at)>datetime(?)
-          and candidate.id=(
-              select max(latest.id)
-              from ({REVIEW_CANDIDATE_SQL}) latest
-              where latest.task_id=candidate.task_id
-                and latest.execution_generation=candidate.execution_generation
-          )
-          and receipt.business_object_key=task.business_object_key
-          and json_valid(receipt.provider_result_json)
-          and json_extract(receipt.provider_result_json,'$.process_instance_id')=?
-          and json_extract(receipt.provider_result_json,'$.task_id')<>''
-          and json_extract(receipt.provider_result_json,'$.return_record.type')='REDIRECT_PROCESS'
-          and json_extract(receipt.provider_result_json,'$.return_record.user_id')<>''
-          and json_extract(receipt.provider_result_json,'$.provider_response.dingOpenErrcode')=0
-          and json_extract(receipt.provider_result_json,'$.provider_response.result')=1
-          and json_extract(receipt.provider_result_json,'$.provider_response.success')=1
-        limit 1
-        """,
-        (process_instance_id, attempt_updated_at, process_instance_id),
-    ).fetchone()
-    return row is not None
-
-
 def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) -> list[dict[str, object]]:
+    from app.agent_runtime_config import load_runtime_config
+    from app.automatic_repair_store import active_service_error_repair_sql
     from app.attempt_projection import oa_review_keeps_pending
+    from app.scheduled_occurrence_storage import scheduled_service_recovery_sql
+    from app.service_supervisor import SERVICE_WORKER_COMPONENT
+    from app.web_api.attention import (
+        DISPATCHER_COMPONENT, dispatcher_failure_attention_row, runtime_route_outage_attention_row,
+    )
     from app.web_api.attempts import preceding_verified_oa_decision
 
     specs = [
@@ -3427,9 +3389,15 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
             ("failed",),
         ),
     ]
-    rows: list[dict[str, str]] = []
-    active_reply_task_triggers: set[tuple[str, str, str]] = set()
-    failed_unsubscribe_triggers: set[tuple[str, str, str]] = set()
+    dispatcher_failure = dispatcher_failure_attention_row(store)
+    rows: list[dict[str, object]] = [dispatcher_failure] if dispatcher_failure else []
+    try:
+        routes = load_runtime_config(os.environ).routes
+    except ValueError:
+        routes = ()
+    runtime_outage = runtime_route_outage_attention_row(store, tuple(route.name for route in routes))
+    if runtime_outage is not None:
+        rows.append(runtime_outage)
     pending_oa_rows: list[dict[str, str]] = []
     with store._connect() as db:
         state = db.execute(
@@ -3440,10 +3408,16 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
         ) if state is not None else []
         for key in pending_keys:
             task = db.execute(
-                f"select id,conversation_title,trigger_text,updated_at,error,status, "
-                f"trigger_message_id,conversation_id,channel,execution_generation "
-                f"from ({NATIVE_REPLY_TASK_CURRENT_SQL}) where business_object_key=? "
-                "order by id desc limit 1", (key,),
+                f"select reply.id,reply.conversation_title,reply.trigger_text,reply.updated_at, "
+                f"reply.error,reply.status,reply.execution_generation, "
+                f"coalesce(claimed.trigger_message_id,reply.trigger_message_id) as trigger_message_id, "
+                f"coalesce(claimed.conversation_id,reply.conversation_id) as conversation_id, "
+                f"coalesce(claimed.channel,reply.channel) as channel "
+                f"from ({NATIVE_REPLY_TASK_CURRENT_SQL}) reply left join task_inputs claimed "
+                "on claimed.id=reply.claimed_input_id and claimed.task_id=reply.id "
+                "and claimed.business_object_key=reply.business_object_key "
+                "and reply.claimed_input_version<reply.input_version "
+                "where reply.business_object_key=? order by reply.id desc limit 1", (key,),
             ).fetchone()
             if task is None:
                 continue
@@ -3506,45 +3480,8 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
             deterministic=True,
         )
         if _sqlite_table_exists(db, "tasks"):
-            failed_unsubscribe_triggers.update(
-                (
-                    str(row["channel"] or "dingtalk"),
-                    str(row["conversation_id"] or ""),
-                    str(row["trigger_message_id"] or ""),
-                )
-                for row in db.execute(
-                    f"""
-                    select reply_tasks.channel, reply_tasks.conversation_id,
-                           reply_tasks.trigger_message_id
-                    from ({NATIVE_REPLY_TASK_CURRENT_SQL}) as reply_tasks
-                    where reply_tasks.channel='email' and lower(reply_tasks.status)='failed'
-                      and reply_tasks.channel='email'
-                      and json_valid(reply_tasks.trigger_message_json)
-                      and json_extract(reply_tasks.trigger_message_json, '$.action_type')='unsubscribe'
-                    """
-                ).fetchall()
-            )
-            failed_unsubscribe_triggers.update(
-                (
-                    str(row["channel"] or ""),
-                    str(row["conversation_id"] or ""),
-                    str(row["trigger_message_id"] or ""),
-                )
-                for row in db.execute(
-                    f"""
-                    select attempts.channel, attempts.conversation_id,
-                           attempts.trigger_message_id
-                    from ({REPLY_ATTEMPT_COMMON_SQL}) as attempts
-                    where attempts.channel='email'
-                      and attempts.action='direct_unsubscribe'
-                      and lower(attempts.send_status)='failed'
-                    """
-                ).fetchall()
-            )
             reply_task_sql = f"""
-                select reply_tasks.id, reply_tasks.channel,
-                       reply_tasks.conversation_id, reply_tasks.trigger_message_id,
-                       reply_tasks.status,
+                select reply_tasks.id, reply_tasks.status,
                        coalesce(nullif(reply_tasks.conversation_title, ''), reply_tasks.conversation_id) as context,
                        coalesce(nullif(reply_tasks.trigger_text, ''), nullif(reply_tasks.conversation_title, ''), reply_tasks.trigger_message_id) as summary,
                        reply_tasks.updated_at, reply_tasks.error,
@@ -3562,9 +3499,8 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                     current_business_object.reply_task_id is null
                     or current_business_object.reply_task_id=reply_tasks.id
                   )
-                  -- Failed for a reason outside this service: History keeps it,
-                  -- Attention does not (Derek 2026-09-25).
-                  and not """ + external_task_error_sql() + """
+                  -- External reasons only qualify if an operator can help.
+                  and not """ + external_task_error_without_operator_sql() + """
                   -- Email unsubscribe failures stay visible in History and
                   -- follow their own retry/reconciliation path, never manager
                   -- Attention, including unresolved execution-fence errors.
@@ -3598,14 +3534,6 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                 reply_task_params = (limit,)
             reply_task_rows = db.execute(reply_task_sql, reply_task_params).fetchall()
             for row in reply_task_rows:
-                trigger_key = (
-                    str(row["channel"] or "dingtalk"),
-                    str(row["conversation_id"] or ""),
-                    str(row["trigger_message_id"] or ""),
-                )
-                if trigger_key in failed_unsubscribe_triggers:
-                    continue
-                active_reply_task_triggers.add(trigger_key)
                 rows.append(
                     {
                         "category": "Reply task",
@@ -3643,9 +3571,8 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                 else ""
             )
             if table == "okr_review_requests":
-                # An expired Dingteam OKR login is an external cause (Derek 2026-09-25).
                 current_generation_filter = (
-                    f"and not {external_task_error_sql(error_column)}"
+                    f"and not {external_task_error_without_operator_sql(error_column)}"
                 )
             candidate_sql = (
                 f"select id from ({WORK_SUMMARY_INPUT_SQL}) where lower({status_column}) in ({status_placeholders})"
@@ -3687,6 +3614,8 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                         "summary": summary,
                         "updated_at": str(row["updated_at"] or ""),
                         "error": str(row["error"] or ""),
+                        **(_reply_task_attention_diagnostics("", str(row["error"] or ""))
+                           if table == "okr_review_requests" else {}),
                     }
                 )
         if _sqlite_table_exists(db, "email_classification_inputs"):
@@ -3749,14 +3678,10 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                       select failed.action_id from ({DIRECT_EMAIL_ACTION_SQL}) as failed
                       where lower(failed.status)='failed'
                   )
-                  and not (
-                        a.attempt_count < ?
-                        and trim(a.next_attempt_at) != ''
-                        and datetime(a.next_attempt_at) is not null
-                  )
+                  and not {direct_action_retriable_sql("a")}
                 order by a.updated_at desc, a.action_id desc
             """
-            email_action_params: tuple[object, ...] = (DIRECT_ACTION_MAX_ATTEMPTS,)
+            email_action_params: tuple[object, ...] = ()
             if limit is not None:
                 email_action_sql += " limit ?"
                 email_action_params += (limit,)
@@ -3782,6 +3707,7 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                        error_event.detail, error_event.created_at
                 from ({error_projection(unresolved=True)}) error_event
                 where coalesce(error_event.resolved_at, '') = ''
+                  and not {active_service_error_repair_sql('error_event.id')}
                   and error_event.kind <> 'codex_capacity_pause'
                   and not exists (
                     select 1
@@ -3795,7 +3721,9 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                   )
                   and not (
                     error_event.kind='scheduled_task_service_command_failed'
-                    and exists (
+                    and ({scheduled_service_recovery_sql(
+                        "error_event.conversation_id", "error_event.message_id", "error_event.created_at",
+                    )} or exists (
                       select 1
                       from schedule_occurrences as source_run
                       join configs as source_config
@@ -3813,7 +3741,15 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                         and coalesce(json_extract(source_config.schedule_config_snapshot_json, '$.command'), '')<>''
                         and json_extract(later_config.schedule_config_snapshot_json, '$.command')=
                             json_extract(source_config.schedule_config_snapshot_json, '$.command')
-                    )
+                        and exists (
+                            select 1
+                            from ({error_projection(unresolved=True)}) as later_error
+                            where later_error.kind=error_event.kind
+                              and later_error.conversation_id=error_event.conversation_id
+                              and later_error.message_id=later_run.event_id
+                              and coalesce(later_error.resolved_at, '')=''
+                        )
+                    ))
                   )
                   and not (
                     coalesce(error_event.conversation_id, '')='work_summary_input'
@@ -3877,6 +3813,9 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                 """,
                 recovered_statuses,
             ).fetchall():
+                if (dispatcher_failure and row["kind"] in {DISPATCHER_COMPONENT, SERVICE_WORKER_COMPONENT}
+                        and not row["conversation_id"] and not row["message_id"]):
+                    continue
                 detail = str(row["detail"] or row["kind"] or "unresolved service error")
                 conversation_id = str(row["conversation_id"] or "")
                 scheduled_match = re.fullmatch(r"scheduled-task:(\d+)", conversation_id)
@@ -3897,89 +3836,6 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                     }
                 )
 
-    unresolved_attempts = store.list_current_unresolved_problem_attempt_summaries(limit=limit)
-    attempt_oa_identity: dict[str, str] = {}
-    superseded_scheduled_attempt_ids: set[str] = set()
-    if unresolved_attempts:
-        attempt_ids = [int(item["id"]) for item in unresolved_attempts if str(item["id"]).isdigit()]
-        if attempt_ids:
-            placeholders = ",".join("?" for _ in attempt_ids)
-            with store._connect() as db:
-                attempt_oa_identity = {
-                    str(row["id"]): str(row["oa_process_instance_id"] or "")
-                    for row in db.execute(
-                        f"select id,oa_process_instance_id from ({REPLY_ATTEMPT_COMMON_SQL}) "
-                        f"where id in ({placeholders})",
-                        tuple(attempt_ids),
-                    ).fetchall()
-                }
-                covered_rows = db.execute(
-                    f"""
-                    select attempts.id
-                    from ({REPLY_ATTEMPT_COMMON_SQL}) attempts
-                    join ({NATIVE_AGENT_RUN_SQL}) attempt_run on attempt_run.id=attempts.agent_run_id
-                    join schedule_occurrences old_run
-                      on old_run.execution_kind='reply_task'
-                     and cast(old_run.execution_id as integer)=attempt_run.reply_task_id
-                    where attempts.id in ({placeholders})
-                      and exists (
-                          select 1 from schedule_occurrences latest_run
-                          where latest_run.scheduled_task_id=old_run.scheduled_task_id
-                            and latest_run.id>old_run.id
-                            and latest_run.dispatch_status='dispatched'
-                      )
-                    """,
-                    tuple(attempt_ids),
-                ).fetchall()
-                superseded_scheduled_attempt_ids = {
-                    str(row["id"]) for row in covered_rows
-                }
-
-    for attempt in unresolved_attempts:
-        if attempt["id"] in superseded_scheduled_attempt_ids:
-            continue
-        send_status = str(attempt["send_status"] or "").casefold()
-        # Attention is the service-error surface. A genuine business decision
-        # stays available from its attempt/detail page, but must not inflate
-        # the error count or appear beside technical failures.
-        if send_status != "failed":
-            continue
-        if (
-            str(attempt["channel"] or "").casefold() == "email"
-            and str(attempt["action"] or "").casefold() == "direct_unsubscribe"
-        ):
-            continue
-        trigger_key = (
-            attempt["channel"],
-            attempt["conversation_id"],
-            attempt["trigger_message_id"],
-        )
-        # Failed direct unsubscribe tasks have their own History and
-        # retry/reconciliation surfaces; their linked Attempt must not re-add
-        # the same business action to manager Attention.
-        if trigger_key in failed_unsubscribe_triggers:
-            continue
-        if send_status == "failed" and trigger_key in active_reply_task_triggers:
-            continue
-        if send_status == "failed" and attempt_oa_identity.get(attempt["id"]):
-            with store._connect() as db:
-                if _verified_oa_return_after_attempt(
-                    db,
-                    process_instance_id=attempt_oa_identity[attempt["id"]],
-                    attempt_updated_at=attempt["updated_at"],
-                ):
-                    continue
-        rows.append(
-            {
-                "category": "Reply",
-                "id": attempt["id"],
-                "status": attempt["send_status"],
-                "context": attempt["conversation_title"],
-                "summary": attempt["trigger_text"],
-                "updated_at": attempt["updated_at"],
-                "error": attempt["send_error"],
-            }
-        )
     pending_oa_ids = {row["id"] for row in pending_oa_rows}
     rows = [row for row in rows
             if not (row["category"] == "Reply task" and row["id"] in pending_oa_ids)]
@@ -3995,8 +3851,27 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
     return rows if limit is None else rows[:limit]
 
 
+def _attention_sections(store: AutoReplyStore) -> tuple[list[dict[str, object]], list[dict[str, str]]]:
+    queue = _queue_attention_rows(store)
+    approval_task_ids = [int(row["id"]) for row in queue if row.get("category") == "OA approval"]
+    represented_oa: set[str] = set()
+    if approval_task_ids:
+        placeholders = ",".join("?" for _ in approval_task_ids)
+        with store._connect() as db:
+            for (business_key,) in db.execute(
+                f"select business_object_key from ({NATIVE_REPLY_TASK_CURRENT_SQL}) "
+                f"where id in ({placeholders})",
+                approval_task_ids,
+            ):
+                kind, _, source = str(business_key or "").partition(":")
+                process_id, _, task_id = source.partition(":")
+                if kind == "oa" and process_id and task_id:
+                    represented_oa.add(process_id)
+    return queue, _human_decision_attention_rows(store, represented_oa=represented_oa)
+
+
 def _human_decision_attention_rows(
-    store: AutoReplyStore, *, limit: int | None = None
+    store: AutoReplyStore, *, limit: int | None = None, represented_oa: set[str] | None = None,
 ) -> list[dict[str, str]]:
     """Show only current, unselected Audit-approved persisted questions."""
     sql = f"""
@@ -4046,7 +3921,7 @@ def _human_decision_attention_rows(
             "error": "", "root_cause": "需要你选择本次事项的处理方案", "detail_label": "判断依据",
             "detail": reason, "detail_url": f"/attempts/{int(row['id'])}",
         })
-    handoffs = _operator_handoff_attention_rows(store)
+    handoffs = _operator_handoff_attention_rows(store, represented_oa=represented_oa)
     if handoffs:
         decisions.extend(handoffs)
         decisions.sort(key=lambda row: (row["updated_at"], int(row["id"])), reverse=True)
@@ -4054,49 +3929,48 @@ def _human_decision_attention_rows(
 
 
 def _operator_handoff_attention_rows(
-    store: AutoReplyStore,
+    store: AutoReplyStore, *, represented_oa: set[str] | None = None,
 ) -> list[dict[str, str]]:
     from app.consumer_purpose import (
-        AUTHENTICATION_HANDOFF, EMAIL_APPROVAL_HANDOFF, OPERATOR_HANDOFF_ACTIONS,
+        AUTHENTICATION_HANDOFF, EMAIL_APPROVAL_HANDOFF,
+        PRINCIPAL_HANDOFF,
     )
 
-    # The marker is written atomically with the current, approved result. Scan
-    # the indexed attempt statuses before joining or opening any send receipt.
-    placeholders = ",".join("?" for _ in OPERATOR_HANDOFF_ACTIONS)
-    sql = f"""
-        with handoffs as materialized (
-            select * from ({REPLY_ATTEMPT_COMMON_SQL})
-            where action in ({placeholders}) and channel='dingtalk' and send_status='skipped'
-              and reviewed_at is null and trim(coalesce(resolved_at,''))=''
-        )
-        select h.id,h.action,h.conversation_id,h.trigger_message_id,h.conversation_title,h.updated_at
-        from handoffs h join runs r on r.id=h.agent_run_id
-        join tasks t on t.id=r.task_id and t.kind='reply' and t.status='done'
-          and t.execution_generation=r.execution_generation
-        join task_inputs i on i.id=t.current_input_id
-          and i.conversation_id=h.conversation_id and i.trigger_message_id=h.trigger_message_id
-        where h.id=(select max(latest.id) from ({REPLY_ATTEMPT_COMMON_SQL}) latest
-                     where latest.channel=h.channel and latest.conversation_id=h.conversation_id
-                       and latest.trigger_message_id=h.trigger_message_id)
-        order by h.updated_at desc,h.id desc
-    """
-    with store._connect() as db:
-        rows = db.execute(sql, OPERATOR_HANDOFF_ACTIONS).fetchall()
+    from app.operator_reminders import reminder_mail_source
+
+    rows = store.list_current_operator_handoffs()
     messages = {
         AUTHENTICATION_HANDOFF: ("账户认证由本人处理", "请账户本人通过正常登录流程完成认证。"),
         EMAIL_APPROVAL_HANDOFF: ("邮件审批待本人处理", "请在原邮件中审阅并回复审批意见。"),
+        PRINCIPAL_HANDOFF: ("待本人处理", "请打开原消息查看待处理事项。"),
     }
     attention_rows = []
+    seen_mail: set[tuple[str, str]] = set()
+    seen_oa = set(represented_oa or ())
     for row in rows:
-        if store.get_sent_reply(row["conversation_id"], row["trigger_message_id"]) is not None:
+        if store.get_sent_reply(
+            row["conversation_id"], row["trigger_message_id"], channel="dingtalk",
+        ) is not None:
             continue
+        if row["action"] == EMAIL_APPROVAL_HANDOFF and (mail_key := reminder_mail_source(row)):
+            if mail_key in seen_mail:
+                continue
+            seen_mail.add(mail_key)
+        process_id = row["oa_process_instance_id"]
+        if row["action"] == PRINCIPAL_HANDOFF and process_id:
+            if process_id in seen_oa:
+                continue
+            seen_oa.add(process_id)
         title, reason = messages[row["action"]]
+        if row["action"] == PRINCIPAL_HANDOFF and str(row["audit_summary"] or "").strip():
+            reason = str(row["audit_summary"])
         attention_rows.append({
-            "category": "待本人处理", "id": str(row["id"]), "status": "pending",
+            "category": "待本人处理", "id": str(row["task_id"]), "status": "pending",
             "context": str(row["conversation_title"] or ""), "summary": reason,
             "updated_at": str(row["updated_at"] or ""), "error": "",
             "root_cause": title, "detail_label": "处理方式",
             "detail": reason, "detail_url": f"/attempts/{int(row['id'])}",
+            "reminder_id": str(row["id"]),
         })
     return attention_rows
 
@@ -4126,6 +4000,17 @@ def _queue_status_counts(
         """
     ).fetchall()
     return {str(row["status"] or "-"): int(row["count"] or 0) for row in rows}
+
+
+def _summarize_status_queues(queues: list[dict[str, object]]) -> dict[str, int]:
+    counted = [queue for queue in queues if not queue.get("_summary_projection", False)]
+    return {
+        "queue_count": len(queues),
+        "pending": sum(int(queue["pending"]) for queue in counted),
+        "processing": sum(int(queue["processing"]) for queue in counted),
+        "failed": sum(int(queue.get("_summary_failed", queue["failed"])) for queue in counted),
+        "retryable": sum(int(queue["retryable"]) for queue in counted),
+    }
 
 
 def _queue_count_for(counts: Mapping[str, int], statuses: set[str]) -> int:
@@ -4443,11 +4328,12 @@ def render_settings_page(
         )
     else:
         with store.read_snapshot():
+            queue_attention, decisions = _attention_sections(store)
             attention_count = sum(
                 max(0, int(row.get("count") or 1))
-                for row in _queue_attention_rows(store)
+                for row in queue_attention
                 if isinstance(row, Mapping)
-            ) + len(_human_decision_attention_rows(store))
+            ) + len(decisions)
     body = (
         '<div class="settings-layout">'
         f"{_settings_tabs(active_tab, attention_count=attention_count)}"
@@ -7887,7 +7773,7 @@ def render_meeting_attempt_detail(
             active_nav="history",
         )
     job = store.get_meeting_alignment_job(run.task_id) if run.task_id is not None else None
-    run_status = _meeting_run_display_status(
+    run_status = meeting_run_display_status(
         run.status,
         job.status if job is not None else "",
         has_later_run=(
@@ -7933,6 +7819,8 @@ def render_meeting_attempt_detail(
         ("ended at", job.ended_at if job is not None else ""),
         ("participants", participant_preview),
     ]
+    if run_status == "pending" and task_status == "retry" and job.available_at:
+        fields.append(("下次重试", job.available_at))
     trigger_lines = [
         f"title: {title}",
         f"meeting id: {meeting_id}",
@@ -8020,25 +7908,6 @@ def _meeting_mentions_text(raw: str) -> str:
         if value:
             values.append(value)
     return ", ".join(values)
-
-
-def _meeting_run_display_status(
-    run_status: str,
-    job_status: str,
-    *,
-    has_later_run: bool = False,
-) -> str:
-    if run_status == "no_action":
-        return "skipped"
-    if run_status in {"retry", "failed"}:
-        return "failed"
-    if run_status == "ready_to_send" and job_status == "sent":
-        return "sent"
-    if run_status == "ready_to_send" and has_later_run:
-        return "ready_to_send"
-    if run_status == "ready_to_send" and job_status in {"retry", "failed"}:
-        return "failed"
-    return run_status
 
 
 def render_codex_session_list(store: AutoReplyStore) -> str:
@@ -10074,10 +9943,8 @@ def create_audit_app(
         """Read queue failures and current actionable decisions in one snapshot."""
 
         with audit_store.read_snapshot():
-            return [
-                *_queue_attention_rows(audit_store),
-                *_human_decision_attention_rows(audit_store),
-            ]
+            queue_attention, decisions = _attention_sections(audit_store)
+            return [*queue_attention, *decisions]
 
     def read_fresh_feedback_backlog() -> dict[str, object]:
         """Read authoritative queue counts straight from SQLite.
@@ -10090,16 +9957,7 @@ def create_audit_app(
 
         with audit_store.read_snapshot():
             queues = _queue_status_snapshots(audit_store)
-        counted = [
-            queue for queue in queues if not queue.get("_summary_projection", False)
-        ]
-        return {
-            "queue_count": len(queues),
-            "pending": sum(int(queue["pending"]) for queue in counted),
-            "processing": sum(int(queue["processing"]) for queue in counted),
-            "failed": sum(int(queue["failed"]) for queue in counted),
-            "retryable": sum(int(queue["retryable"]) for queue in counted),
-        }
+        return _summarize_status_queues(queues)
 
     def render_system_health_payload() -> dict[str, object]:
         service = _launchd_service_status("com.ceo-agent-service.main")
@@ -10584,8 +10442,7 @@ def create_audit_app(
     def attention_status() -> JSONResponse:
         store = AutoReplyStore(db_path)
         with store.read_snapshot():
-            rows = _queue_attention_rows(store)
-            decisions = _human_decision_attention_rows(store)
+            rows, decisions = _attention_sections(store)
         return JSONResponse({
             "count": sum(
                 max(0, int(row.get("count") or 1))
@@ -11514,11 +11371,6 @@ def _agent_failure_reason_text(
         reported_summary = (
             str(error.get("reported_summary") or "") if isinstance(error, dict) else ""
         )
-        effect = (
-            "历史候选不能直接重放；请通过正式流程提交新候选并重新审核"
-            if risk_rejected
-            else "按普通失败流程重试或反馈"
-        )
         safe_detail = detail.strip() or reported_summary.strip()
         if not safe_detail or safe_detail.startswith("处理未完成，失败代码："):
             safe_detail = _failure_code_explanation(
@@ -11528,7 +11380,10 @@ def _agent_failure_reason_text(
             AgentRole.CONSUMER: "生成回复阶段",
             AgentRole.AUDIT: "执行审计阶段",
         }.get(run.role, "Agent 执行阶段")
-        lines.append(f"{stage}：{safe_detail.rstrip('。；; ')}；{effect}。")
+        safe_detail = safe_detail.rstrip("。；; ")
+        if risk_rejected:
+            safe_detail += "；历史候选不能直接重放；请通过正式流程提交新候选并重新审核"
+        lines.append(f"{stage}：{safe_detail}。")
     if not lines:
         stored_summary = attempt.audit_summary.strip()
         stored_code = (attempt.send_error or attempt.codex_reason).strip()
@@ -12355,7 +12210,7 @@ def _meeting_related_history_card(runs, store: AutoReplyStore) -> str:
         job = None if run.task_id is None else store.get_meeting_alignment_job(run.task_id)
         title = "unavailable" if job is None else job.title
         result = (
-            "unavailable" if job is None else _meeting_run_display_status(
+            "unavailable" if job is None else meeting_run_display_status(
                 run.status, job.status,
                 has_later_run=store.has_later_meeting_alignment_run(run.task_id, run.id),
             )

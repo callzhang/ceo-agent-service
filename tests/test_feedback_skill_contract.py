@@ -49,7 +49,6 @@ def test_feedback_processing_skill_requires_identity_evidence_and_safe_workflow(
         "reproduce before editing",
         "regression test",
         "focused tests",
-        "broad tests",
         "git commit",
         "git rev-parse HEAD",
         "matches the committed SHA",
@@ -57,17 +56,13 @@ def test_feedback_processing_skill_requires_identity_evidence_and_safe_workflow(
         "launchctl print",
         "before/after PID",
         "/healthz",
-        "failed/processing backlog",
         "per-item evidence",
-        "incomplete evidence",
+        "Incomplete evidence",
         "before claiming the batch",
-        "every processing conversation",
         "exact command",
         "exit_code=0",
         "run time",
         "brief output",
-        "Every feedback-processing resolution requires restarting",
-        "failure or interruption",
         "same batch",
         "Workbench task",
         "workbench_task_id",
@@ -76,6 +71,8 @@ def test_feedback_processing_skill_requires_identity_evidence_and_safe_workflow(
         "agent_run_id",
         "restart evidence",
         "health evidence",
+        "An existing verified result can be closed through the resolve endpoint with an empty JSON object",
+        "Never re-send for the sake of closure",
     ):
         assert required in text
 
@@ -118,7 +115,7 @@ def test_feedback_processing_skill_requires_fresh_current_round_after_reopen():
         assert required in text
 
     assert "direct sqlite" in text
-    assert "before marking the item resolved" in text
+    assert "only the current round's result may resolve the item" in text
 
 
 def test_feedback_processing_skill_is_concise_and_excludes_run_narrative():

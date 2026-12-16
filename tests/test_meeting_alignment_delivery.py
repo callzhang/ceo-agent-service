@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from hashlib import sha256
 import json
 
@@ -12,9 +13,10 @@ from app.store import AutoReplyStore
 from app.meeting_alignment_delivery import (
     MeetingDeliveryError,
     MeetingDeliveryRetry,
+    MeetingPreDispatchTargetError,
     deliver_meeting_alignment as _deliver_meeting_alignment,
 )
-from app.meeting_alignment_models import MeetingAlignmentDecision, MeetingSource
+from app.meeting_alignment_models import MeetingAlignmentDecision, MeetingParticipant, MeetingSource
 from app.outbound_postfix import compose_outbound_postfix
 
 
@@ -23,6 +25,7 @@ class _MemoryPostfixStore:
         self.messages = {}
         self.receipts = {}
         self.targets = {}
+        self.dispatch_times = {}
 
     def prepare_meeting_alignment_message(self, *, delivery_key, target_kind, target_id, body, original_text, **kwargs):
         key = ("dingtalk", delivery_key)
@@ -68,6 +71,16 @@ class _MemoryPostfixStore:
 
     def get_outbound_postfix(self, channel, delivery_key):
         return self.messages.get((channel, delivery_key))
+
+    def claim_meeting_message_dispatch(self, delivery_key):
+        if delivery_key in self.dispatch_times:
+            return None
+        self.dispatch_times[delivery_key] = datetime.now(UTC)
+        return len(self.dispatch_times)
+
+    def get_prepared_dispatch_time(self, channel, delivery_key, *, operation):
+        assert channel == "dingtalk" and operation == "send_message"
+        return self.dispatch_times.get(delivery_key)
 
     def get_outbound_postfix_receipt(self, channel, delivery_key):
         return self.receipts.get((channel, delivery_key))
@@ -293,14 +306,19 @@ class FakeDws:
         }
 
 
-def test_group_delivery_uses_first_candidate_and_real_mentions(tmp_path):
+def test_group_delivery_uses_explicit_group_id_independently_of_candidate_order(tmp_path):
     dws = FakeDws()
     sender = ServiceMessageSender(
         store=AutoReplyStore(tmp_path / "meeting.sqlite3"), dingtalk=dws
     )
 
+    decision = send_decision()
+    target = decision.target.model_copy(update={
+        "candidates": list(reversed(decision.target.candidates)),
+    })
+    assert target.candidates[0].conversation_id != target.conversation_id
     result = deliver_meeting_alignment(
-        send_decision(),
+        decision.model_copy(update={"target": target}),
         meeting_source(),
         dws,
         message_sender=sender,
@@ -696,7 +714,9 @@ def test_private_retry_reuses_successful_group_delivery(tmp_path):
             )
             if conversation_id is None and self.private_failures == 0:
                 self.private_failures += 1
-                raise DwsError("temporary private delivery failure")
+                error = DwsError("temporary private delivery preflight failure")
+                error.pre_action_failure = True
+                raise error
             return self.send_result
 
     dws = PrivateFailsOnceDws()
@@ -810,6 +830,28 @@ def test_business_summary_direct_delivery_to_meeting_attendee():
     assert dws.search_queries == []
 
 
+def test_approved_transcript_summary_sends_using_the_resolved_directory_id():
+    class DirectoryDws(FakeDws):
+        def get_user_profile(self, user_id):
+            assert user_id == "u-a"
+            return DwsUserProfile(user_id="u-a", name="Alex", open_dingtalk_id="open-a")
+
+    dws = DirectoryDws()
+    original = meeting_source()
+    meeting = original.model_copy(update={
+        "attendee_evidence": "transcript", "attendee_roster_complete": False,
+        "participants": [original.participants[0], MeetingParticipant(name="Speaker", user_id="")],
+    })
+    payload = send_decision(target="direct", mention_names=[]).model_dump()
+    payload["audience_scope"] = "business"
+    result = deliver_meeting_alignment(MeetingAlignmentDecision.model_validate(payload), meeting, dws)
+
+    assert result.status == "sent"
+    assert result.target_id == "u-a"
+    assert [item["user_id"] for item in dws.sent] == ["u-a"]
+    assert dws.search_queries == []
+
+
 def test_delivery_rejects_principal_as_ordinary_fallback_before_any_send():
     private = False
     payload = send_decision(mention_names=[]).model_dump(exclude={"sensitive_private_messages"})
@@ -906,7 +948,7 @@ def test_personal_identity_resolution_cannot_send_to_principal(alias):
 
 
 @pytest.mark.parametrize("private", [False, True])
-@pytest.mark.parametrize("problem", ["duplicate", "alias", "title", "unknown_principal", "missing_evidence"])
+@pytest.mark.parametrize("problem", ["duplicate", "alias", "unknown_principal", "missing_evidence"])
 def test_delivery_identity_and_evidence_gates_run_before_any_send(private, problem):
     payload = send_decision(mention_names=[]).model_dump(exclude={"sensitive_private_messages"})
     target = {
@@ -925,8 +967,6 @@ def test_delivery_identity_and_evidence_gates_run_before_any_send(private, probl
         source = source.model_copy(update={"participants": [*source.participants, source.participants[1]]})
     elif problem == "alias":
         source = source.model_copy(update={"participants": [source.participants[0], source.participants[1].model_copy(update={"open_dingtalk_id": "open-derek"}), source.participants[2]]})
-    elif problem == "title":
-        target["title"] = "B"
     elif problem == "unknown_principal":
         source = source.model_copy(update={"current_user_id": ""})
     elif not private:
@@ -949,7 +989,7 @@ def test_delivery_identity_and_evidence_gates_run_before_any_send(private, probl
 def test_business_direct_delivery_sends_to_the_explicit_meeting_attendee():
     payload = send_decision(target="direct", mention_names=[]).model_dump()
     payload["audience_scope"] = "business"
-    payload["target"].update(direct_user_id="u-b", title="B")
+    payload["target"].update(direct_user_id="u-b", title="Old display name")
     dws = FakeDws()
 
     result = deliver_meeting_alignment(
@@ -1255,6 +1295,26 @@ def test_non_participant_mention_is_allowed_when_transcript_assigns_task():
     ]
     assert result.unresolved_mention_names == []
     assert dws.sent[0]["at_open_dingtalk_ids"] == ["open-cao"]
+
+
+def test_non_attendee_with_verified_todo_is_mentioned_without_assignment_keywords():
+    from app.meeting_alignment_models import MeetingFollowUpTodo
+
+    dws = FakeDws()
+    payload = meeting_source().model_dump()
+    payload["transcript"] = [{"speaker_name": "A", "text": "I’ll have Casey give you a thorough demo."}]
+    decision = send_decision(mention_names=["Casey"]).model_copy(update={
+        "follow_up_todos": [MeetingFollowUpTodo(
+            kind="delivery", title="Demonstrate the product", executor_user_id="u-casey",
+            executor_name="Casey", executor_open_dingtalk_id="open-casey", assignment_paragraphs=[1],
+            source_excerpt="I’ll have Casey give you a thorough demo.",
+        )],
+    })
+
+    result = deliver_meeting_alignment(decision, MeetingSource.model_validate(payload), dws)
+
+    assert [m.open_dingtalk_id for m in result.resolved_mentions] == ["open-casey"]
+    assert dws.sent[0]["at_open_dingtalk_ids"] == ["open-casey"]
 
 
 def test_duplicate_canonical_participant_names_are_inherently_ambiguous():
@@ -1600,7 +1660,9 @@ def test_multiple_sensitive_messages_send_and_resume_by_exact_recipient(tmp_path
         def send_message(self, conversation_id, text, **kwargs):
             if kwargs.get("user_id") == "u-b" and self.blocked:
                 self.blocked = False
-                raise DwsError("provider unavailable before send")
+                error = DwsError("provider rejected the dry-run before send")
+                error.pre_action_failure = True
+                raise error
             return super().send_message(conversation_id, text, **kwargs)
 
     decision = _multi_private_decision()
@@ -1643,12 +1705,21 @@ def _ordinary_followup(name, user_id):
 def test_ordinary_followups_deliver_separately_and_resume_by_exact_recipient(tmp_path):
     class FailOnceDws(FakeDws):
         blocked = True
+        readback_ready = False
 
         def send_message(self, conversation_id, text, **kwargs):
             if kwargs.get("user_id") == "u-b" and "Ordinary task" in text and self.blocked:
                 self.blocked = False
-                raise DwsError("provider unavailable before send")
+                super().send_message(conversation_id, text, **kwargs)
+                raise TimeoutError("response lost after the provider accepted the message")
             return super().send_message(conversation_id, text, **kwargs)
+
+        def reconcile_message_send(self, conversation, text, *, not_before):
+            assert conversation.direct_user_id == "u-b"
+            assert conversation.single_chat
+            assert text == self.sent[2]["text"]
+            assert not_before.tzinfo is not None
+            return {"success": True, "result": {"openMessageId": "original-b"}} if self.readback_ready else None
 
     payload = _multi_private_decision().model_dump(mode="json")
     payload["ordinary_follow_up_messages"] = [
@@ -1661,8 +1732,16 @@ def test_ordinary_followups_deliver_separately_and_resume_by_exact_recipient(tmp
     sender = ServiceMessageSender(store=AutoReplyStore(db), dingtalk=dws)
     with pytest.raises(MeetingDeliveryRetry):
         deliver_meeting_alignment(decision, meeting_source(), dws, message_sender=sender, delivery_key=key)
-    assert [m.get("user_id") for m in dws.sent] == [None, "u-a"]
+    assert [m.get("user_id") for m in dws.sent] == [None, "u-a", "u-b"]
     assert "Ordinary task for A." in dws.sent[1]["text"]
+
+    with pytest.raises(MeetingDeliveryRetry):
+        deliver_meeting_alignment(
+            decision, meeting_source(), dws,
+            message_sender=ServiceMessageSender(store=AutoReplyStore(db), dingtalk=dws), delivery_key=key,
+        )
+    assert [m.get("user_id") for m in dws.sent] == [None, "u-a", "u-b"]
+    dws.readback_ready = True
 
     result = deliver_meeting_alignment(
         decision, meeting_source(), dws,
@@ -1671,31 +1750,67 @@ def test_ordinary_followups_deliver_separately_and_resume_by_exact_recipient(tmp
     assert [m.get("user_id") for m in dws.sent] == [None, "u-a", "u-b", "u-a", "u-b"]
     assert {r.target_id for r in result.ordinary_follow_up_deliveries} == {"u-a", "u-b"}
     assert {r.target_id for r in result.sensitive_private_deliveries} == {"u-a", "u-b"}
+    assert result.ordinary_follow_up_deliveries[1].send_result["result"]["openMessageId"] == "original-b"
     assert "Private feedback" not in dws.sent[1]["text"]
     assert "Ordinary task" not in dws.sent[3]["text"]
+
+
+def test_legacy_prepared_meeting_message_without_receipt_stays_read_only(tmp_path):
+    from app.service_message_sender import MeetingSendAwaitingProof
+
+    class ReadbackDws(FakeDws):
+        def reconcile_message_send(self, conversation, text, *, not_before):
+            assert conversation.open_conversation_id == "cid-first"
+            assert text == prepared.final_body
+            assert not_before.tzinfo is not None
+            return None
+
+    store = AutoReplyStore(tmp_path / "meeting.sqlite3")
+    dws = ReadbackDws()
+    sender = ServiceMessageSender(store=store, dingtalk=dws)
+    prepared = sender.prepare_meeting_alignment(
+        delivery_key="meeting-alignment:legacy", body="Prepared before the dispatch fence",
+        target_kind="group", target_id="cid-first",
+    )
+    with store._immediate_write_transaction() as db:
+        db.execute(
+            "delete from action_receipts where operation='prepare_meeting_delivery' and target=?",
+            (prepared.delivery_key,),
+        )
+    with pytest.raises(MeetingSendAwaitingProof, match="no verified delivery"):
+        sender.send_meeting_alignment_prepared(prepared, conversation_id="cid-first")
+
+    assert dws.sent == []
+    assert store.get_outbound_postfix_receipt("dingtalk", prepared.delivery_key) is None
 
 
 def test_unverified_ordinary_followup_blocks_every_send():
     payload = send_decision(mention_names=[]).model_dump(mode="json")
     payload["ordinary_follow_up_messages"] = [_ordinary_followup("B", "unknown")]
     decision = MeetingAlignmentDecision.model_validate(payload)
-    dws = FakeDws()
+    class DirectoryDws(FakeDws):
+        def get_user_profile(self, user_id):
+            return DwsUserProfile(name="B", user_id="u-b", open_dingtalk_id="open-b")
+
+    dws = DirectoryDws()
     with pytest.raises(MeetingDeliveryError):
         deliver_meeting_alignment(decision, meeting_source(), dws)
     assert not dws.sent
 
 
-@pytest.mark.parametrize("case", ["eligible", "wrapped_quote", "covered", "namesake", "wrong_id", "no_quote", "sensitive"])
-def test_non_attendee_followup_requires_verified_assignment_and_group_gap(case):
+@pytest.mark.parametrize(
+    ("summary_kind", "case"),
+    [("group", case) for case in ("eligible", "wrapped_quote", "covered", "wrong_id", "no_quote", "sensitive", "paragraph", "changed_paragraph", "bad_paragraph")]
+    + [("direct", case) for case in ("eligible", "wrong_id", "no_quote", "sensitive", "paragraph")],
+)
+def test_non_attendee_followup_requires_verified_assignment_and_uncovered_recipient(summary_kind, case):
     class DirectoryDws(FakeDws):
-        def search_user_profiles(self, query):
-            assert query == "C"
-            profiles = [DwsUserProfile(name="C", user_id="u-c", open_dingtalk_id="open-c")]
-            if case == "namesake":
-                profiles.append(DwsUserProfile(name="C", user_id="u-other", open_dingtalk_id="open-other"))
-            return profiles
+        def get_user_profile(self, user_id):
+            assert user_id == ("u-wrong" if case == "wrong_id" else "u-c")
+            return DwsUserProfile(name="C", user_id="u-c", open_dingtalk_id="open-c")
 
         def list_group_member_open_dingtalk_ids(self, conversation_id):
+            assert summary_kind == "group"
             assert conversation_id == "cid-first"
             return {"open-a", "open-c" if case == "covered" else "open-b"}
 
@@ -1704,21 +1819,56 @@ def test_non_attendee_followup_requires_verified_assignment_and_group_gap(case):
     quote = "C will maintain the device account after setup."
     source = meeting_source().model_copy(update={"transcript": [TranscriptLine(speaker_name="A", text=quote)]})
     payload = send_decision(mention_names=[]).model_dump(mode="json")
+    if summary_kind == "direct":
+        payload["target"] = {"kind": "direct", "direct_user_id": "u-a", "title": "A", "conversation_id": "", "candidates": []}
     followup = _ordinary_followup("C", "u-wrong" if case == "wrong_id" else "u-c")
     followup["assignment_evidence"] = "An ungrounded claim" if case == "no_quote" else quote
     if case == "wrapped_quote":
         followup["assignment_evidence"] = f"逐字稿原句：“{quote}”"
+    if case in {"paragraph", "changed_paragraph", "bad_paragraph"}:
+        followup["target"]["title"] = "Former display name"
+        followup["assignment_paragraphs"] = [2 if case == "bad_paragraph" else 1]
+        if case == "changed_paragraph":
+            followup["assignment_evidence"] = "Previously saved assignment."
     if case == "sensitive":
         payload["sensitive_private_messages"] = [{"target": followup["target"], "message": "Private content", "reason": "Sensitive", "recipient_evidence": [quote]}]
     else:
         payload["ordinary_follow_up_messages"] = [followup]
     decision = MeetingAlignmentDecision.model_validate(payload)
     dws = DirectoryDws()
-    if case in {"eligible", "wrapped_quote"}:
+    if case in {"eligible", "wrapped_quote", "paragraph"}:
         result = deliver_meeting_alignment(decision, source, dws)
-        assert [m.get("user_id") for m in dws.sent] == [None, "u-c"]
+        assert [m.get("user_id") for m in dws.sent] == ["u-a" if summary_kind == "direct" else None, "u-c"]
         assert result.ordinary_follow_up_deliveries[0].target_id == "u-c"
     else:
         with pytest.raises(MeetingDeliveryError):
             deliver_meeting_alignment(decision, source, dws)
         assert not dws.sent
+
+
+def test_group_delivery_reuses_approved_account_for_assignee_with_same_display_name():
+    dws = FakeDws()
+    decision = send_decision().model_copy(update={
+        "mention_names": [],
+        "final_message": "Please have <@casey-2> demo the integration. A will attend.",
+        "mention_targets": [MeetingParticipant(name="A", user_id="casey-2", open_dingtalk_id="open-casey")],
+    })
+
+    result = deliver_meeting_alignment(decision, meeting_source(), dws)
+
+    assert result.status == "sent"
+    assert result.resolved_mentions[0].user_id == "casey-2"
+    assert dws.sent[0]["at_open_dingtalk_ids"] == ["open-casey"]
+    assert dws.sent[0]["at_open_dingtalk_names"] == []
+    assert "Please have <@open-casey> demo the integration. A will attend." in dws.sent[0]["text"]
+    assert dws.search_queries == []
+
+
+def test_group_delivery_rejects_unbound_native_mention_before_dispatch():
+    dws = FakeDws()
+    decision = send_decision().model_copy(update={"final_message": "<@unbound> will demo."})
+
+    with pytest.raises(MeetingPreDispatchTargetError, match="no bound account"):
+        deliver_meeting_alignment(decision, meeting_source(), dws)
+
+    assert dws.sent == []

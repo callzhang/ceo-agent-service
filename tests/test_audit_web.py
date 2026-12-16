@@ -4899,7 +4899,7 @@ def test_browser_notifications_page_is_available(tmp_path: Path):
     response = client.get("/notifications")
 
     assert response.status_code == 200
-    assert "Chrome 通知" in response.text
+    assert 'id="enable-notifications"' in response.text
     assert "Notification.requestPermission" in response.text
     assert 'new EventSource("/notifications/events")' in response.text
     assert "navigator.serviceWorker" in response.text
@@ -7085,6 +7085,32 @@ def test_retrying_meeting_shows_persisted_plan_without_manager_actions(
     assert f'href="/meeting-attempts/{run_id}">技术详情</a>' in html
     assert ">重试当前任务</button>" not in html
 
+    with TestClient(create_audit_app(store.path)) as client:
+        detail = client.get(f"/api/console/meeting-attempts/{run_id}").json()["item"]
+        assert detail["status"] == "pending"
+        assert detail["runtime"]["run_status"] == "retry"
+        assert {"label": "下次重试", "value": retry_at} in detail["metadata"]
+        filters = "object_type=meeting&q=Weekly+sync&include_chart=false"
+        pending = client.get(f"/api/console/history?{filters}&status=pending").json()
+        failed = client.get(f"/api/console/history?{filters}&status=failed").json()
+        assert pending["meta"]["total"] == 1
+        assert {row["id"]: row["status"] for row in pending["items"]} == {str(run_id): "pending"}
+        assert failed["meta"]["total"] == 0
+        all_failed = client.get("/api/console/history?status=failed").json()
+        assert all_failed["meta"]["total"] == 0
+        response = client.get(f"/meeting-attempts/{run_id}")
+        assert ('<div class="attempt-detail-label">status</div>'
+                '<div class="attempt-detail-value">pending</div>') in response.text
+
+        store.update_meeting_alignment_job(job_id, status="failed", available_at=None)
+        detail = client.get(f"/api/console/meeting-attempts/{run_id}").json()["item"]
+        assert detail["status"] == "failed"
+        failed = client.get(f"/api/console/history?{filters}&status=failed").json()
+        assert failed["meta"]["total"] == 1
+        all_failed = client.get("/api/console/history?status=failed").json()
+        assert all_failed["meta"]["total"] == 1
+        assert all(field["label"] != "下次重试" for field in detail["metadata"])
+
 
 def test_failed_meeting_and_follow_up_expose_reason_and_safe_choices(
     tmp_path: Path,
@@ -7227,6 +7253,33 @@ def test_reply_attempt_queue_snapshot_reads_latest_projection_once(tmp_path: Pat
     assert snapshot["latest_updated_at"] == expected_time
     assert len(snapshot_queries) == 1
     assert "record_type='reply_attempts'" in snapshot_queries[0].lower()
+
+
+def test_status_counts_failed_reply_task_and_its_attempt_once(tmp_path: Path):
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    store.enqueue_reply_task(
+        conversation_id="failure-thread", conversation_title="New display name", single_chat=False,
+        trigger_message_id="failed-message", trigger_create_time="2026-12-10 01:00:00",
+        trigger_sender="Sender", trigger_text="Original task",
+    )
+    [task] = store.claim_reply_tasks(limit=1)
+    store.fail_reply_task(
+        task.id, "provider failed", expected_execution_generation=task.execution_generation,
+    )
+    for message_id in ("failed-message", "standalone-attempt"):
+        store.record_reply_attempt(
+            conversation_id=task.conversation_id, conversation_title="Old display name",
+            trigger_message_id=message_id, trigger_sender=task.trigger_sender,
+            trigger_text="Original attempt", action="agent_run", sensitivity_kind="general",
+            send_status="failed",
+        )
+
+    payload = build_worker_status_payload(store, include_system_health=False)
+    queues = {queue["name"]: queue for queue in payload["queues"]}
+    assert queues["Reply tasks"]["failed"] == 1
+    assert queues["Reply attempts"]["failed"] == 2
+    assert payload["summary"]["failed"] == 2
+    assert not any(key.startswith("_summary_") for key in queues["Reply attempts"])
 
 
 def test_recovered_reply_attempt_is_not_reported_or_rendered_as_failed(
@@ -7764,6 +7817,57 @@ def test_attention_includes_open_global_service_error(tmp_path: Path):
     }
 
 
+def test_dispatcher_incident_groups_100_due_replies_and_preserves_uncertain_effect(tmp_path):
+    from app.cli import _record_successful_component_tick
+    from app.web_api.attention import DISPATCHER_COMPONENT, group_attention_rows
+    from app.web_api.status import AttentionRow
+
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    task_ids = []
+    for index in range(100):
+        task = store.ensure_reply_task(
+            conversation_id="incident-fixture",
+            conversation_title=f"Blocked reply {index}",
+            trigger_message_id=f"trigger-{index}",
+            trigger_create_time="2026-10-12T00:00:00Z",
+            trigger_sender="system",
+            trigger_text="Test affected task",
+            single_chat=False,
+            channel="scheduled" if index < 50 else "dingtalk",
+        )
+        task_ids.append(task.id)
+    failure = datetime.now(timezone.utc)
+    store.record_error(None, None, DISPATCHER_COMPONENT, "Dispatcher failed")
+    store.set_service_health_component(
+        DISPATCHER_COMPONENT, state="degraded", status="failed",
+        latest_error="Dispatcher failed", latest_error_at=failure.isoformat(),
+    )
+    row, = audit_web_module._queue_attention_rows(store)
+    assert len(AttentionRow.model_validate(row).affected_tasks) == 100
+    incident, = group_attention_rows([row])
+    assert incident.category == "组件故障"
+    assert incident.count == 1
+    assert {task.id for task in incident.affected_tasks} == set(task_ids)
+
+    _record_successful_component_tick(store, DISPATCHER_COMPONENT, failure + timedelta(seconds=2))
+    for task_id in task_ids:
+        claimed = store.claim_reply_task(task_id)
+        assert claimed is not None
+        if task_id == task_ids[-1]:
+            store.fail_reply_task(
+                task_id, "external_action_uncertain",
+                expected_execution_generation=claimed.execution_generation,
+            )
+        else:
+            store.complete_reply_task(task_id, expected_execution_generation=claimed.execution_generation)
+
+    remaining, = group_attention_rows(audit_web_module._queue_attention_rows(store))
+    assert remaining.category == "Reply task"
+    assert remaining.records[0].id == str(task_ids[-1])
+    assert remaining.affected_tasks == []
+    assert store.get_reply_task(task_ids[-1]).error == "external_action_uncertain"
+
+
 def test_runtime_route_failure_detail_shows_later_task_recovery(tmp_path: Path):
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     store.enqueue_reply_task(
@@ -7845,45 +7949,6 @@ def test_worker_attention_collapses_reply_attempt_into_matching_reply_task(
     assert [(row["category"], row["id"]) for row in matching_rows] == [
         ("Reply task", str(task.id))
     ]
-
-
-def test_worker_attention_uses_lightweight_unresolved_attempt_projection(
-    tmp_path: Path,
-    monkeypatch,
-):
-    store = AutoReplyStore(tmp_path / "worker.sqlite3")
-    attempt_id = store.record_reply_attempt(
-        conversation_id="cid-lightweight-attention",
-        conversation_title="Operations",
-        trigger_message_id="msg-lightweight-attention",
-        trigger_sender="Avery",
-        trigger_text="Please review the incident.",
-        action="agent_run",
-        sensitivity_kind="general",
-        send_status="failed",
-    )
-    store.update_reply_attempt(attempt_id, send_error="temporary provider failure")
-
-    monkeypatch.setattr(
-        store,
-        "list_current_unresolved_problem_attempts",
-        lambda **kwargs: (_ for _ in ()).throw(AssertionError("full rows loaded")),
-    )
-
-    rows = audit_web_module._queue_attention_rows(store)
-
-    assert {
-        "category": "Reply",
-        "id": str(attempt_id),
-        "status": "failed",
-        "context": "Operations",
-        "summary": "Please review the incident.",
-        "error": "temporary provider failure",
-    }.items() <= next(
-        row.items()
-        for row in rows
-        if row["category"] == "Reply" and row["id"] == str(attempt_id)
-    )
 
 
 def test_worker_attention_excludes_healthy_follow_up_drafts(tmp_path: Path):
@@ -8081,7 +8146,8 @@ def test_worker_attention_excludes_oa_pending_key_without_task_timestamp(
     assert not any(row["category"] == "OA approval" for row in rows)
 
 
-def test_attention_includes_current_failed_attempt_waiting_for_retry(tmp_path: Path, monkeypatch):
+@pytest.mark.parametrize("status", ["pending", "processing", "done", "failed"])
+def test_attention_uses_current_task_status_after_attempt_failure(tmp_path: Path, monkeypatch, status):
     store = AutoReplyStore(tmp_path / "retry-attention.sqlite3")
     task_id = store.enqueue_reply_task(
         conversation_id="cid-retry-attention",
@@ -8116,13 +8182,13 @@ def test_attention_includes_current_failed_attempt_waiting_for_retry(tmp_path: P
                     result='{}', tmp_path=tmp_path, monkeypatch=monkeypatch,
         )
         update_action(db, "reply_attempts", attempt_id, {"agent_run_id": run.lastrowid})
-        _set_task_fields(db, "reply_tasks", task.id, {"status": "pending"})
+        _set_task_fields(db, "reply_tasks", task.id, {"status": status})
 
     rows = audit_web_module._queue_attention_rows(store)
 
-    assert [(row["category"], row["id"]) for row in rows] == [
-        ("Reply", str(attempt_id))
-    ]
+    expected = [("Reply task", str(task.id))] if status == "failed" else []
+    assert [(row["category"], row["id"]) for row in rows] == expected
+    assert store.get_reply_attempt(attempt_id).send_status == "failed"
 
 
 def test_worker_attention_uses_local_file_title_as_work_item_context(
@@ -11306,7 +11372,6 @@ def test_attention_skips_all_typed_unsubscribe_failures(tmp_path: Path):
         "ours-runtime": "email_unsubscribe_browser_failed: category=runtime_unavailable",
         "ours-unknown": "email_unsubscribe_browser_failed",
     }
-    ids = {}
     for name, error in errors.items():
         task = store.ensure_reply_task(
             conversation_id=f"email-thread:{name}",
@@ -11317,10 +11382,12 @@ def test_attention_skips_all_typed_unsubscribe_failures(tmp_path: Path):
             trigger_sender="sender@example.com",
             trigger_text="Immutable ActionPlan authorizes unsubscribe.",
             channel="email",
+            trigger_message_json=json.dumps({
+                "schema": "email_agent_action.v1", "action_type": "unsubscribe",
+            }),
         )
         with store._connect() as db:
             _set_task_fields(db, "reply_tasks", task.id, {"status": "failed", "error": error})
-        ids[name] = str(task.id)
         # The direct unsubscribe path also records a failed Attempt for the run.
         store.record_reply_attempt(
             conversation_id=f"email-thread:{name}",
@@ -11350,8 +11417,13 @@ def test_attention_skips_all_typed_unsubscribe_failures(tmp_path: Path):
         ).fetchone()[0] == 7
 
 
-def test_attention_skips_an_expired_dingteam_okr_login(tmp_path: Path):
-    # Derek, 2026-09-25: only a person can log in again; it is not an Attention item.
+@pytest.mark.parametrize(("code", "instruction"), [
+    ("okr_headless_session_expired", "请重新登录 Dingteam，再继续读取 OKR。"),
+    ("okr_ego_login_required", "请在 Ego Lite 完成叮当 OKR 网页登录，再继续读取 OKR。"),
+])
+def test_attention_shows_an_expired_dingteam_okr_login_as_an_operator_action(
+    tmp_path: Path, code: str, instruction: str,
+):
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     task = store.ensure_reply_task(
         conversation_id="cid-okr",
@@ -11365,12 +11437,16 @@ def test_attention_skips_an_expired_dingteam_okr_login(tmp_path: Path):
     with store._connect() as db:
         _set_task_fields(db, "reply_tasks", task.id, {
             "status": "failed",
-            "error": "okr_headless_session_expired: dedicated Dingteam session requires login",
+            "error": f"{code}: Dingteam session requires login",
         })
 
     rows = audit_web_module._queue_attention_rows(store)
 
-    assert not any(row["category"] in {"Reply task", "Reply"} for row in rows)
+    (item,) = [row for row in rows if row["category"] == "Reply task"]
+    assert item["id"] == str(task.id)
+    assert item["error_code"] == code
+    assert item["root_cause"] == instruction
+    assert item["error"].startswith(f"{code}:")
     with store._connect() as db:
         assert db.execute(
             f"select count(*) from ({REPLY_TASK_SQL}) where status='failed'"
@@ -11481,7 +11557,7 @@ def test_service_component_catalog_lists_runtime_attempt_reclaim(tmp_path: Path)
     assert "runtime-attempt-reclaim" in names
 
 
-@pytest.mark.parametrize('source_code', ['provider_risk_rejected', 'provider_rejected_risk'])
+@pytest.mark.parametrize('source_code', ['provider_risk_rejected', 'provider_rejected_risk', 'okr_ego_login_required'])
 def test_failed_reply_attention_uses_current_generation_agent_diagnostics(tmp_path, source_code):
     from tests.test_reviewed_orchestration import setup
     store, task, _ = setup(tmp_path)
@@ -11494,9 +11570,13 @@ def test_failed_reply_attention_uses_current_generation_agent_diagnostics(tmp_pa
     rows = audit_web_module._queue_attention_rows(store)
     [row] = [r for r in rows if r['category'] == 'Reply task']
     assert row['error_code'] == source_code
-    assert 'agent' in row['error']
-    assert 'Agent 说明' in row['error']
-    assert '尚未取得外部执行回执' in row['error']
+    if source_code == "okr_ego_login_required":
+        assert row["root_cause"] == "请在 Ego Lite 完成叮当 OKR 网页登录，再继续读取 OKR。"
+        assert row["error"] == "agent_reported_failure"
+    else:
+        assert 'agent' in row['error']
+        assert 'Agent 说明' in row['error']
+        assert '尚未取得外部执行回执' in row['error']
     assert len([r for r in rows if r['category']=='Reply task']) == 1
     assert store.get_reply_task(task.id) == before
 

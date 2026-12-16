@@ -54,7 +54,7 @@ def test_page_script_uses_page_api_without_browser_storage_access():
 def test_module_uses_chrome_auth_persistence_without_copying_secret_files():
     source = SCRIPT_PATH.read_text()
 
-    assert "Chrome persists the login cookies" in source
+    assert "Ego Lite persists the login cookies" in source
     assert "without exporting or printing" in source
     assert "Cookies" not in source
     assert "Local Storage" not in source

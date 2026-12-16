@@ -2,6 +2,7 @@ import json
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from app.group_discovery import GroupMessage, GroupRef, MemberRef, ProviderScope
 
 from types import SimpleNamespace
 
@@ -632,6 +633,12 @@ class FakeDws:
         self.info_calls: list[str] = []
         self.profiles: dict[str, list[DwsUserProfile]] = {}
 
+    def resolve_minutes_speaker_ids(self, union_ids):
+        return {}
+
+    def get_user_profiles(self, user_ids):
+        return [self.get_user_profile(user_id) for user_id in user_ids]
+
     def list_minutes_page(
         self, *, limit: int, cursor: str, start: str, end: str
     ) -> dict:
@@ -648,6 +655,9 @@ class FakeDws:
     def get_current_user_id(self) -> str:
         return "u-derek"
 
+    def get_current_user_profile(self) -> DwsUserProfile:
+        return DwsUserProfile(user_id=self.get_current_user_id())
+
     def get_all_minutes_transcription(self, meeting_id: str) -> dict:
         raise DwsError("transcript roster unavailable")
 
@@ -656,6 +666,9 @@ class FakeDws:
 
     def search_conversations(self, query: str) -> list[DingTalkConversation]:
         return []
+
+    def recent_group_activity(self):
+        return {}
 
     def is_hr_user(self, user_id: str) -> bool:
         return False
@@ -1154,6 +1167,44 @@ def test_producer_queues_transcript_roster_for_multi_speaker_recording(
         {"name": "Casey", "user_id": "u-claire", "open_dingtalk_id": ""},
         {"name": "外部专家", "user_id": "", "open_dingtalk_id": ""},
     ]
+
+
+@pytest.mark.parametrize("source_ids, expected_id", [
+    (("u-claire",), "u-claire"),
+    (("u-claire", "u-other"), ""),
+    (("not-a-tenant-user",), ""),
+])
+def test_transcript_roster_uses_only_verified_explicit_speaker_ids(tmp_path, monkeypatch, source_ids, expected_id):
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+
+    class TranscriptIdDws(FakeDws):
+        def get_all_minutes_transcription(self, meeting_id):
+            return {"paragraphs": [
+                {"speakerName": "Derek", "text": "Agenda"},
+                *[{"speakerName": "Casey", "speakerUserId": user_id, "text": "Follow-up"}
+                  for user_id in source_ids],
+                {"speakerName": "External", "unionId": "u-claire", "text": "Notes"},
+            ]}
+
+        def search_user_profiles(self, query):
+            if query == "Derek":
+                return [DwsUserProfile(user_id="u-derek", name="Derek")]
+            assert query == "External", "an explicit staff ID must not fall back to a name search"
+            return []
+
+        def get_user_profile(self, user_id):
+            assert user_id in {"u-claire", "not-a-tenant-user"}
+            if user_id == "not-a-tenant-user":
+                raise DwsError("not a tenant member")
+            return DwsUserProfile(user_id="u-claire", name="Casey (directory)", open_dingtalk_id="open-claire")
+
+    dws = TranscriptIdDws(calendar_pages={"": {"events": [], "has_more": False, "next_cursor": ""}})
+    monkeypatch.setattr(meeting_alignment, "principal_display_name", lambda: "Derek")
+    assert produce_meeting_alignment_jobs(store, dws, now=NOW) == 1
+    job = store.get_meeting_alignment_job_by_meeting_id("minutes-1")
+    roster = json.loads(job.source_json)["calendar_evidence"]["participants"]
+    by_name = {person["name"]: person["user_id"] for person in roster}
+    assert by_name == {"Derek": "u-derek", "Casey": expected_id, "External": ""}
 
 
 def test_transcript_roster_includes_resolved_minutes_creator_even_when_not_speaking(
@@ -2752,15 +2803,27 @@ def test_live_group_member_failure_retries_before_meeting_decision(tmp_path):
     assert dws.send_calls == []
 
 
-def test_meeting_group_discovery_failure_does_not_become_direct_fallback(tmp_path):
+@pytest.mark.parametrize(
+    ("source_code", "attempts", "status", "next_step"),
+    [
+        ("", 0, "retry", "retry"),
+        ("", 3, "failed", "stop"),
+        ("not_authenticated", 0, "failed", "operator"),
+        ("PAT_MEDIUM_RISK_NO_PERMISSION", 3, "failed", "operator"),
+    ],
+)
+def test_meeting_group_discovery_failure_does_not_become_direct_fallback(
+    tmp_path, source_code, attempts, status, next_step
+):
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     dws = ConsumerDws()
 
     def fail_search(_query: str) -> list[DingTalkConversation]:
-        raise DwsError("group search unavailable")
+        raise DwsError("group search unavailable", code=source_code or None)
 
     dws.search_conversations = fail_search
     job_id = seed_consumer_job(store, dws)
+    _set_meeting_job_fields(store, job_id, attempts=attempts)
     runner = FakeMeetingRunner(consumer_send_decision())
 
     assert consume_meeting_alignment_jobs(
@@ -2768,8 +2831,13 @@ def test_meeting_group_discovery_failure_does_not_become_direct_fallback(tmp_pat
     ) == 1
 
     job = store.get_meeting_alignment_job(job_id)
-    assert job.status == "retry"
-    assert json.loads(job.error)["kind"] == "meeting_group_discovery"
+    assert job.status == status
+    error = json.loads(job.error)
+    assert error["kind"] == "meeting_group_discovery"
+    if status == "failed":
+        assert error["failure_category"] == "source"
+        assert error["next_step"] == next_step
+        assert error.get("source_code", "") == source_code
     assert runner.calls == 0
     assert dws.send_calls == []
 
@@ -2840,7 +2908,10 @@ def test_denied_candidate_serializes_actual_roster_not_meeting_audience(roster_c
     def deny(conversation, limit):
         raise DwsError("read refused", code="1001", business_message="该群为保密群，无法获取消息记录")
     dws.read_recent_messages = deny
-    store = SimpleNamespace(recurring_meeting_group_targets=lambda title: [("cid-first", "上线项目群", 2)])
+    store = SimpleNamespace(
+        recurring_meeting_group_targets=lambda title: [("cid-first", "上线项目群", 2)],
+        get_service_state=lambda key: None, set_service_state=lambda key, value: None,
+    )
     [candidate] = meeting_alignment._search_meeting_group_candidates(dws, source, store)
     assert candidate["title"] == "上线项目群"
     assert candidate["member_count"] == 3
@@ -2895,6 +2966,66 @@ def test_calendar_summary_retry_does_not_resend_meeting_message(tmp_path):
     recovered = store.get_meeting_alignment_job(job_id)
     assert recovered.status == "sent"
     assert recovered.calendar_summary_status == "updated"
+    assert len(dws.send_calls) == 1
+
+
+def test_calendar_write_timeout_reconciles_existing_summary_without_second_write(tmp_path):
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+
+    class WriteThenTimeout(ConsumerDws):
+        def update_calendar_event_description(self, event_id, description):
+            super().update_calendar_event_description(event_id, description)
+            raise TimeoutError("response lost after write")
+
+    dws = WriteThenTimeout()
+    job_id = seed_consumer_job(store, dws)
+    runner = FakeMeetingRunner(consumer_send_decision())
+    consume_meeting_alignment_jobs(store, dws, runner, now=NOW, limit=1)
+
+    pending = store.get_meeting_alignment_job(job_id)
+    assert pending.status == "ready_to_send"
+    assert json.loads(pending.calendar_summary_result_json)["failure_count"] == 1
+    assert len(dws.calendar_update_calls) == 1
+
+    consume_meeting_alignment_jobs(store, dws, runner, now=NOW + timedelta(minutes=1), limit=1)
+    settled = store.get_meeting_alignment_job(job_id)
+    assert settled.status == "sent"
+    assert settled.calendar_summary_status == "updated"
+    assert json.loads(settled.calendar_summary_result_json)["state"] == "reconciled"
+    assert settled.send_result_json == pending.send_result_json
+    assert len(dws.calendar_update_calls) == 1
+    assert len(dws.send_calls) == 1
+
+
+def test_calendar_retry_exhaustion_keeps_original_message_receipt(tmp_path):
+    from app.history_actions import meeting_delivery_summary
+
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+
+    class CalendarUnavailable(ConsumerDws):
+        update_attempts = 0
+
+        def update_calendar_event_description(self, event_id, description):
+            self.update_attempts += 1
+            raise DwsError("calendar remains unavailable")
+
+    dws = CalendarUnavailable()
+    job_id = seed_consumer_job(store, dws)
+    runner = FakeMeetingRunner(consumer_send_decision())
+    for offset in range(3):
+        consume_meeting_alignment_jobs(
+            store, dws, runner, now=NOW + timedelta(minutes=offset), limit=1, max_attempts=2,
+        )
+
+    stopped = store.get_meeting_alignment_job(job_id)
+    receipt = json.loads(stopped.calendar_summary_result_json)
+    assert stopped.status == "failed"
+    assert stopped.available_at == ""
+    assert receipt["state"] == "retry_exhausted"
+    assert receipt["failure_count"] == receipt["retry_limit"] == 2
+    assert json.loads(stopped.send_result_json)["status"] == "sent"
+    assert meeting_delivery_summary(stopped) == "消息已发送，日历更新失败"
+    assert dws.update_attempts == 2
     assert len(dws.send_calls) == 1
 
 
@@ -2987,6 +3118,9 @@ def test_meeting_audit_return_runs_bounded_feedback_revision(tmp_path):
     assert job.status == "sent"
     assert runner.decisions == runner.audits == 2
     assert "recipient disclosure authorization" in runner.prompts[1]
+    assert "## Previous meeting candidate" not in runner.prompts[0]
+    assert "## Previous meeting candidate" in runner.prompts[1]
+    assert json.dumps(first.final_message, ensure_ascii=False) in runner.prompts[1]
     assert "select only an audience supported by the source evidence" in runner.prompts[1]
     assert revised.final_message in job.final_message
     assert meeting_alignment.meeting_decision_audit_is_approved(job.decision_json)
@@ -3311,7 +3445,7 @@ def test_ready_delivery_source_failure_uses_counted_retry(tmp_path):
     assert runner.calls == 0
 
 
-def test_ready_delivery_retries_provider_outage_after_attempt_limit(tmp_path):
+def test_provider_outage_keeps_unknown_delivery_on_original_reviewed_plan(tmp_path):
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     dws = ConsumerDws()
     job_id = seed_consumer_job(store, dws)
@@ -3324,7 +3458,10 @@ def test_ready_delivery_retries_provider_outage_after_attempt_limit(tmp_path):
     )
     _set_meeting_job_fields(store, job_id, attempts=3)
 
+    attempts = []
+
     def unavailable_send(conversation_id, text, **kwargs):
+        attempts.append(conversation_id)
         raise DwsError("THREADPOOL_BUSY", retryable_external_dependency=True)
 
     dws.send_message = unavailable_send
@@ -3333,10 +3470,19 @@ def test_ready_delivery_retries_provider_outage_after_attempt_limit(tmp_path):
     ) == {job_id}
 
     job = store.get_meeting_alignment_job(job_id)
-    assert job.status == "retry"
+    assert job.status == "ready_to_send"
     assert "THREADPOOL_BUSY" in job.error
     assert job.available_at == "2026-07-14T10:14:00+08:00"
     assert job.send_result_json == "{}"
+
+
+    assert deliver_ready_meeting_alignment_jobs(
+        store, dws, now=NOW + timedelta(minutes=4), limit=1,
+    ) == {job_id}
+    result = store.get_meeting_alignment_job(job_id)
+    assert result.status == "failed"
+    assert result.decision_json == job.decision_json
+    assert len(attempts) == 1
 
 
 def test_requeue_failed_meeting_delivery_preserves_review_and_key(tmp_path):
@@ -3859,6 +4005,42 @@ def test_startup_recovery_only_requeues_processing_and_unlocks_ready(tmp_path):
     )
 
 
+def test_original_minutes_speaker_with_official_identity_is_a_participant_outside_calendar(tmp_path):
+    class RecordedSpeakerDws(ConsumerDws):
+        def get_all_minutes_transcription(self, meeting_id):
+            return {"paragraphs": [
+                {"nickName": "A", "paragraph": "建议全量"},
+                {"nickName": "C from Minutes", "unionId": "minutes-c", "paragraph": "I will follow up."},
+                {"nickName": "C from Minutes", "unionId": "minutes-c", "paragraph": "I will report back."},
+                {"nickName": "Unverified guest", "unionId": "minutes-guest", "paragraph": "I agree."},
+            ]}
+
+        def resolve_minutes_speaker_ids(self, union_ids):
+            assert set(union_ids) == {"minutes-c", "minutes-guest"}
+            return {"minutes-c": "u-c"}
+
+        def get_user_profiles(self, user_ids):
+            assert user_ids == ["u-c"]
+            return [DwsUserProfile(name="C in Directory", user_id="u-c", open_dingtalk_id="open-c")]
+
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    dws = RecordedSpeakerDws()
+    job_id = seed_consumer_job(store, dws)
+    job = store.get_meeting_alignment_job(job_id)
+    evidence = meeting_alignment.CalendarMeetingEvidence.model_validate(
+        json.loads(job.source_json)["calendar_evidence"],
+    )
+    assert "u-c" not in {participant.user_id for participant in evidence.participants}
+
+    source = meeting_alignment.read_meeting_source(dws, job.meeting_id, calendar_evidence=evidence)
+
+    assert [(p.name, p.user_id, p.open_dingtalk_id) for p in source.participants if p.user_id == "u-c"] == [
+        ("C from Minutes", "u-c", "open-c"),
+    ]
+    assert all(p.name != "Unverified guest" for p in source.participants)
+    assert len(source.transcript) == 4
+
+
 def test_startup_recovery_continues_locked_delivery_without_second_send(tmp_path):
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     dws = ConsumerDws()
@@ -4373,7 +4555,7 @@ def test_consumer_target_rejection_returns_to_revision_with_prior_audit(
         assert json.loads(job.error)["kind"] == "meeting_target"
         return
 
-    reason = "non-attendee follow-up requires a verified business group and directory"
+    reason = "assignment_evidence must contain only one exact transcript excerpt assigning the work; put any explanation in audit_summary"
     assert json.loads(job.error) == {
         "kind": "meeting_target_revision",
         "message": f"ordinary_follow_up_messages[0].target: {reason}",
@@ -4507,13 +4689,17 @@ def test_send_target_rejection_requeues_only_before_any_outbound_history(
 
 
 @pytest.mark.parametrize("audit_approved", [True, False])
-def test_important_meeting_item_notifies_only_after_independent_approval(tmp_path, monkeypatch, audit_approved):
+def test_legacy_important_meeting_item_does_not_notify(tmp_path, monkeypatch, audit_approved):
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     dws = ConsumerDws()
     job_id = seed_consumer_job(store, dws)
     decision = MeetingAlignmentDecision.model_validate(
         consumer_send_decision().model_dump()
-        | {"principal_notification_reason": "Restricted source evidence for an important decision."}
+        | {
+            "principal_notification_reason": "Restricted source evidence for an important decision.",
+            "principal_notification_kind": "decision",
+            "principal_notification_action": "Decide on the confidential personnel matter by Friday.",
+        }
     )
     runner = FakeMeetingRunner(decision)
     if not audit_approved:
@@ -4529,19 +4715,11 @@ def test_important_meeting_item_notifies_only_after_independent_approval(tmp_pat
     monkeypatch.setattr(meeting_alignment, "send_macos_notification", notify)
     consume_meeting_alignment_jobs(store, dws, runner, now=NOW, limit=1, deliver=False)
 
-    if audit_approved:
-        meeting_alignment._notify_principal_for_meeting(store, job_id, runner.audit_run_id, decision)
-        assert notifications == [{
-            "title": "CEO 分身 · 重要事项",
-            "message": "有一项会议事项需要你查看。",
-            "url": f"http://127.0.0.1:8765/open-attempt?meeting_run_id={runner.audit_run_id}",
-        }]
-    else:
-        assert notifications == []
+    assert notifications == []
     assert dws.send_calls == []
 
 
-def test_approved_important_meeting_can_notify_without_any_outbound_message(tmp_path, monkeypatch):
+def test_legacy_important_meeting_does_not_notify_without_any_outbound_message(tmp_path, monkeypatch):
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     dws = ConsumerDws()
     job_id = seed_consumer_job(store, dws)
@@ -4553,5 +4731,254 @@ def test_approved_important_meeting_can_notify_without_any_outbound_message(tmp_
     monkeypatch.setattr(meeting_alignment, "send_macos_notification", lambda **data: notifications.append(data))
     consume_meeting_alignment_jobs(store, dws, FakeMeetingRunner(decision), now=NOW, limit=1)
     assert store.get_meeting_alignment_job(job_id).status == "no_action"
-    assert len(notifications) == 1
+    assert notifications == []
     assert dws.send_calls == []
+
+
+def test_existing_rsi_review_and_independent_delivery_use_dingtalk(tmp_path, monkeypatch):
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    dws = ConsumerDws()
+    job_id = seed_consumer_job(store, dws)
+    review = {
+        "event_id": "existing-review",
+        "title": "RSI立项需求确认（过文档）",
+        "start_time": (NOW + timedelta(days=2)).isoformat(),
+    }
+    dws.calendar_pages[""]["events"].append(
+        DwsCalendarEvent(**review, end_time=(NOW + timedelta(days=2, minutes=30)).isoformat(), organizer="A")
+    )
+    delivery = {
+        "kind": "delivery",
+        "title": "提供 Friday 虚拟用户切换功能",
+        "executor_user_id": "u-a",
+        "executor_name": "A",
+        "source_excerpt": "我下周提供 Friday 虚拟用户切换功能",
+        "due": (NOW + timedelta(days=7)).isoformat(),
+    }
+    transcript = dws.get_all_minutes_transcription("unused")
+    transcript["paragraphs"].append({"nickName": "A", "paragraph": delivery["source_excerpt"]})
+    monkeypatch.setattr(dws, "get_all_minutes_transcription", lambda _: transcript)
+    decision = MeetingAlignmentDecision.model_validate(
+        consumer_send_decision().model_dump()
+        | {"follow_up_calendar_references": [review], "follow_up_todos": [delivery]}
+    )
+    created = []
+    notifications = []
+    task = {"taskId": "delivery-todo", "subject": delivery["title"], "executorIds": ["u-a"]}
+
+    def create_todo(**kwargs):
+        created.append(kwargs)
+        return {"result": {"taskId": task["taskId"]}}
+
+    readbacks = iter([DwsError("DingTalk readback temporarily unavailable"), task])
+
+    def read_todo(task_id):
+        assert task_id == task["taskId"]
+        result = next(readbacks)
+        if isinstance(result, DwsError):
+            raise result
+        return {"result": {"todoDetailModel": result}}
+
+    monkeypatch.setattr(dws, "search_todo_tasks", lambda _: [], raising=False)
+    monkeypatch.setattr(dws, "create_todo_task", create_todo, raising=False)
+    monkeypatch.setattr(dws, "get_todo_task", read_todo, raising=False)
+    monkeypatch.setattr(meeting_alignment, "send_macos_notification", lambda **data: notifications.append(data))
+
+    runner = FakeMeetingRunner(decision)
+    consume_meeting_alignment_jobs(store, dws, runner, now=NOW, limit=1)
+    job = store.get_meeting_alignment_job(job_id)
+    assert job.status == "ready_to_send", job.error
+    assert json.loads(job.error)["kind"] == "meeting_todo"
+    assert len(dws.send_calls) == 1
+    assert created == [{
+        "title": delivery["title"], "executor_user_id": "u-a", "due": delivery["due"], "priority": 20,
+    }]
+    assert review["event_id"] in runner.prompts[0]
+    assert runner.audit_run_id
+
+    deliver_ready_meeting_alignment_jobs(store, dws, now=NOW + timedelta(minutes=30), limit=1)
+    job = store.get_meeting_alignment_job(job_id)
+    assert job.status == "sent", job.error
+    assert len(dws.send_calls) == len(created) == 1
+    assert notifications == []
+    assert json.loads(job.decision_json)["follow_up_calendar_references"] == [review]
+
+
+def test_reuses_existing_dingtalk_todo_with_verified_executor(tmp_path, monkeypatch):
+    from app.meeting_follow_up import deliver_meeting_todos, meeting_todo_record
+    from app.meeting_alignment_models import MeetingFollowUpTodo
+
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    dws = ConsumerDws()
+    todo = MeetingFollowUpTodo(
+        kind="organize_meeting", title="组织 RSI 评审并邀请参会人",
+        executor_user_id="u-a", executor_name="A",
+        source_excerpt="A 负责组织 RSI 评审", due="",
+    )
+    search_result = {"taskId": "existing-todo", "subject": todo.title}
+    monkeypatch.setattr(dws, "search_todo_tasks", lambda _: [search_result], raising=False)
+    monkeypatch.setattr(dws, "get_todo_task", lambda _: {
+        "result": {"todoDetailModel": search_result | {"executorIds": ["u-a"]}},
+    }, raising=False)
+
+    deliver_meeting_todos(store, dws, 42, [todo])
+
+    assert meeting_todo_record(store, 42, todo) == {"status": "verified", "task_id": "existing-todo"}
+
+
+def test_native_todo_uses_the_non_attendee_identity_frozen_in_the_approved_candidate(tmp_path):
+    from app.dws_client import DwsUserProfile
+    from app.meeting_alignment_models import MeetingFollowUpTodo
+    from app.meeting_follow_up import deliver_meeting_todos, meeting_todo_record
+
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    todo = MeetingFollowUpTodo(
+        kind="delivery", title="交付测算初稿", executor_user_id="u-c", executor_name="C",
+        executor_open_dingtalk_id="open-c", assignment_paragraphs=[1], source_excerpt="C 交付测算初稿。",
+    )
+    created = []
+    current_profile = DwsUserProfile(name="C", user_id="u-c", open_dingtalk_id="another-account")
+
+    def create_task(**kwargs):
+        created.append(kwargs)
+        return {"taskId": "verified-todo"}
+
+    dws = SimpleNamespace(
+        get_user_profile=lambda _: current_profile,
+        search_todo_tasks=lambda _: [],
+        create_todo_task=create_task,
+        get_todo_task=lambda _: {
+            "result": {"todoDetailModel": {
+                "taskId": "verified-todo", "subject": todo.title, "executorIds": ["u-c"],
+            }},
+        },
+    )
+    with pytest.raises(ValueError, match="executor identity changed"):
+        deliver_meeting_todos(store, dws, 42, [todo])
+    assert created == []
+    assert meeting_todo_record(store, 42, todo) == {}
+
+    current_profile = DwsUserProfile(name="New display name", user_id="u-c", open_dingtalk_id="open-c")
+    deliver_meeting_todos(store, dws, 42, [todo])
+    deliver_meeting_todos(store, dws, 42, [todo])
+
+    assert [request["executor_user_id"] for request in created] == ["u-c"]
+    assert meeting_todo_record(store, 42, todo) == {"status": "verified", "task_id": "verified-todo"}
+
+
+def test_meeting_group_candidates_list_ten_with_their_place_among_all_found():
+    read = [{"conversation_id": f"cid-{index}", "title": f"群{index}"} for index in range(12)]
+
+    listed = meeting_alignment._top_meeting_group_candidates(read, found=836)
+
+    assert len(listed) == meeting_alignment.MEETING_GROUP_CANDIDATE_LIMIT == 10
+    assert [item["conversation_id"] for item in listed] == [f"cid-{index}" for index in range(10)]
+    assert listed[0]["rank"] == "1/836" and listed[-1]["rank"] == "10/836"
+
+
+def test_meeting_reads_only_the_most_recently_active_found_groups(tmp_path):
+    from datetime import timezone
+
+    scope = ProviderScope("dingtalk", "default")
+    groups = [GroupRef(scope, f"cid-{index}", f"项目群{index}") for index in range(14)]
+    active = {f"cid-{index}": datetime(2026, 12, 11, index, tzinfo=timezone.utc) for index in (2, 5, 9)}
+    policy = meeting_alignment._MeetingGroupDiscoveryPolicy(["项目"], "项目", active)
+
+    chosen = policy.select_groups_to_read(SimpleNamespace(), groups)
+
+    assert [group.external_group_id for group in chosen[:3]] == ["cid-9", "cid-5", "cid-2"]
+    assert len(chosen) == 10 and policy.found_count == 14
+
+
+def test_group_members_and_messages_are_reused_for_one_day(tmp_path):
+    from datetime import timedelta, timezone
+
+    from app.group_discovery import DailyCachedGroupReads
+
+    scope = ProviderScope("dingtalk", "default")
+    group = GroupRef(scope, "cid-1", "项目群")
+    calls = []
+
+    class Provider:
+        capabilities = SimpleNamespace(member_lists=True, message_history=True)
+
+        def __init__(self):
+            self.scope = scope
+
+        def list_group_members(self, group):
+            calls.append("members")
+            return (MemberRef(scope, "open-a"),)
+
+        def read_recent_group_messages(self, group, *, limit):
+            calls.append("messages")
+            return (GroupMessage(scope, "0", group, None, None, "项目进展"),)
+
+    clock = {"now": datetime(2026, 12, 11, 8, tzinfo=timezone.utc)}
+    cached = DailyCachedGroupReads(Provider(), AutoReplyStore(tmp_path / "cache.sqlite3"), now=lambda: clock["now"])
+    for _ in range(2):
+        assert cached.list_group_members(group) == (MemberRef(scope, "open-a"),)
+        assert [m.text_excerpt for m in cached.read_recent_group_messages(group, limit=30)] == ["项目进展"]
+    assert calls == ["members", "messages"]
+    clock["now"] += timedelta(days=1, minutes=1)
+    cached.list_group_members(group)
+    assert calls == ["members", "messages", "members"]
+
+
+def test_meeting_todo_timeout_recovers_provider_record_without_another_create(tmp_path):
+    from app.meeting_alignment_models import MeetingFollowUpTodo
+    from app.meeting_follow_up import deliver_meeting_todos, meeting_todo_record
+
+    todo = MeetingFollowUpTodo(
+        kind="delivery", title="确认功能交付", executor_user_id="u-a", executor_name="A",
+        source_excerpt="A 负责确认功能交付", due="",
+    )
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+
+    class TodoProvider:
+        def __init__(self):
+            self.create_calls = 0
+
+        def search_todo_tasks(self, title):
+            return [{"subject": title, "taskId": "verified-todo"}] if self.create_calls else []
+
+        def create_todo_task(self, **kwargs):
+            self.create_calls += 1
+            raise DwsError("provider response timed out after creating the TODO")
+
+        def resolve_todo_executor_uid(self, *, user_id, name):
+            assert (user_id, name) == ("u-a", "A")
+            return "909100"
+
+        def get_todo_task(self, task_id):
+            return {"result": {"todoDetailModel": {
+                "taskId": task_id, "subject": todo.title, "executorIds": ["909100"],
+            }}}
+
+    provider = TodoProvider()
+    with pytest.raises(DwsError, match="response timed out"):
+        deliver_meeting_todos(store, provider, 42, [todo])
+    assert meeting_todo_record(store, 42, todo) == {"status": "creating"}
+
+    deliver_meeting_todos(store, provider, 42, [todo])
+    deliver_meeting_todos(store, provider, 42, [todo])
+
+    assert provider.create_calls == 1
+    assert meeting_todo_record(store, 42, todo) == {"status": "verified", "task_id": "verified-todo"}
+
+
+def test_native_mention_uses_account_in_chat_and_name_in_calendar(tmp_path):
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    dws = ConsumerDws()
+    job_id = seed_consumer_job(store, dws)
+    candidate = consumer_send_decision().model_copy(update={
+        "final_message": "请 <@u-b> 演示上线流程。",
+    })
+
+    consume_meeting_alignment_jobs(store, dws, FakeMeetingRunner(candidate), now=NOW, limit=1)
+
+    job = store.get_meeting_alignment_job(job_id)
+    assert job.status == "sent", job.error
+    assert json.loads(job.mentions_json) == ["B"]
+    assert dws.send_calls[0]["at_open_dingtalk_ids"] == ["open-b"]
+    assert "请 <@open-b> 演示上线流程。" in dws.send_calls[0]["text"]
+    assert "请 @B 演示上线流程。" in dws.calendar_update_calls[0]["description"]

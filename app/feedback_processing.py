@@ -26,8 +26,13 @@ FEEDBACK_REOPEN_INVALID = "feedback_reopen_invalid"
 FEEDBACK_REOPEN_PROCESSING = "feedback_reopen_processing"
 FEEDBACK_REOPEN_HISTORY_INCOMPLETE = "feedback_reopen_history_incomplete"
 FEEDBACK_ITERATION_SKILL_NAME = "ceo-feedback-iteration"
+
 FEEDBACK_ITERATION_DISABLED_ERROR = "feedback_iteration_disabled"
 FEEDBACK_ITERATION_ASSOCIATION_MISMATCH_ERROR = "feedback_iteration_association_mismatch"
+
+
+def feedback_business_revision_key(round_id: int) -> str:
+    return f"automatic-feedback:revision:{round_id}"
 
 
 class FeedbackProcessingClaimError(ValueError):
@@ -273,6 +278,10 @@ class ResolutionEvidence(_StrictProcessingModel):
     # Optional association map used by API callers.  The store also verifies
     # the durable per-item associations, so callers cannot bypass that check.
     associations: dict[str, FeedbackProcessingAssociation] = Field(default_factory=dict)
+
+    def has_engineering_evidence(self) -> bool:
+        """Association IDs identify the work and do not describe a code or config change."""
+        return bool(self.model_dump(exclude={"associations"}, exclude_defaults=True))
 
 
 class SkillOnlyResolutionEvidence(ResolutionEvidence):

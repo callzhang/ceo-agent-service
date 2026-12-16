@@ -13,6 +13,21 @@ CODEX_DECISION_SCHEMA_PATH = (
 AGENT_ENVELOPE_SCHEMA_PATH = (
     Path(__file__).resolve().parent / "schemas" / "agent_envelope.schema.json"
 )
+
+
+def output_schema_instructions(schema_path: Path | None) -> str:
+    """The output JSON Schema as instruction text, for a turn that cannot take it natively."""
+    schema = json.dumps(
+        json.loads((schema_path or CODEX_DECISION_SCHEMA_PATH).read_text(encoding="utf-8")),
+        ensure_ascii=False, separators=(",", ":"),
+    )
+    return (
+        "# Output JSON Schema\n\n"
+        "Return exactly one JSON object that validates against this schema.\n\n"
+        f"```json\n{schema}\n```"
+    )
+
+
 # The CEO worker owns DWS readiness and authorization gating. Codex exec resume
 # does not support `-s`, so use the explicit bypass flag for both new and resumed
 # decision threads.

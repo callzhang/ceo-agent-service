@@ -107,6 +107,9 @@ class CachedDwsClient:
     def get_current_user_id(self) -> str:
         return self.dws.get_current_user_id()
 
+    def get_current_user_profile(self) -> DwsUserProfile:
+        return self.dws.get_current_user_profile()
+
     def search_department_ids(self, query: str) -> set[str]:
         return self.dws.search_department_ids(query)
 

@@ -1185,7 +1185,17 @@ def test_meeting_history_page_uses_adopted_message_without_reading_native_run(
     assert unavailable["detail_url"] == f"/meeting-attempts/{run_ids[0]}"
 
 
-def test_console_meeting_detail_uses_meeting_run_id(tmp_path: Path):
+@pytest.mark.parametrize(
+    ("job_status", "calendar_status", "receipt", "delivery_progress"),
+    [
+        ("sent", "updated", '{"status":"sent","send_result":{"messageId":"confirmed"}}', "消息已发送，日历已更新"),
+        ("ready_to_send", "failed", '{"status":"sent","send_result":{"messageId":"confirmed"}}', "消息已发送，日历待更新"),
+        ("ready_to_send", "not_started", '{}', "已审核，待发送会议对齐消息"),
+    ],
+)
+def test_console_meeting_detail_uses_meeting_run_id(
+    tmp_path: Path, job_status, calendar_status, receipt, delivery_progress
+):
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     job_id = store.upsert_meeting_alignment_job(
         meeting_id="meeting-console-1",
@@ -1198,12 +1208,14 @@ def test_console_meeting_detail_uses_meeting_run_id(tmp_path: Path):
     )
     store.update_meeting_alignment_job(
         job_id,
-        status="sent",
+        status=job_status,
+        calendar_summary_status=calendar_status,
+        send_result_json=receipt,
         target_kind="group",
         target_id="cid-meeting-console",
         final_message="会后对齐：请确认上线范围。",
     )
-    run_id = store.create_professional_run(job_id, session_id="internal-session-must-not-leak", status="sent", error="")
+    run_id = store.create_professional_run(job_id, session_id="internal-session-must-not-leak", status=job_status, error="")
 
     with _client(tmp_path) as client:
         response = client.get(f"/api/console/meeting-attempts/{run_id}")
@@ -1212,6 +1224,7 @@ def test_console_meeting_detail_uses_meeting_run_id(tmp_path: Path):
     item = response.json()["item"]
     assert item["id"] == run_id
     assert item["title"] == "项目评审会"
+    assert {"label": "当前任务投递进度", "value": delivery_progress} in item["metadata"]
     assert item["decision"] == {}
     assert item["native_available"] is False
     assert item["tool_events_available"] is False
@@ -1219,6 +1232,36 @@ def test_console_meeting_detail_uses_meeting_run_id(tmp_path: Path):
     assert item["actions"]["dingtalk_url"] == "/open-dingtalk-popup?conversation_id=cid-meeting-console"
     assert item["output"] == "会后对齐：请确认上线范围。"
     assert "codex_session_id" not in json.dumps(item)
+
+
+@pytest.mark.parametrize(
+    ("status", "action", "expected"),
+    [
+        ("ready_to_send", "决定是否确认上线范围。", {"action": "决定是否确认上线范围。", "reason": "会议把最终决定交给本人。"}),
+        ("ready_to_send", "", {"action": "会议把最终决定交给本人。", "reason": ""}),
+        ("failed", "决定是否确认上线范围。", None),
+    ],
+)
+def test_meeting_detail_shows_approved_principal_action(tmp_path, monkeypatch, status, action, expected):
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    job_id = store.upsert_meeting_alignment_job(
+        meeting_id="principal-notification-test", title="项目评审会", source_json="{}",
+        participants_json="[]", ended_at="2026-08-29T10:00:00Z", eligible_at="2026-08-29T10:05:00Z", status="pending",
+    )
+    run_id = store.create_professional_run(job_id, status=status)
+    run = store.get_meeting_alignment_run(run_id)
+    candidate = {"action": "send", "principal_notification_reason": "会议把最终决定交给本人。"}
+    if action:
+        candidate["principal_notification_action"] = action
+    monkeypatch.setattr(
+        AutoReplyStore, "get_meeting_alignment_run",
+        lambda self, requested_id: run.model_copy(update={"decision_json": json.dumps(candidate)})
+        if requested_id == run_id else None,
+    )
+    with _client(tmp_path) as client:
+        item = client.get(f"/api/console/meeting-attempts/{run_id}").json()["item"]
+    assert item["principal_notification"] == expected
+    assert all(field["label"] != "重要事项提醒" for field in item["metadata"])
 
 
 def test_meeting_audit_recovery_rejects_nonlatest_attempt(tmp_path: Path):
@@ -1454,9 +1497,10 @@ def test_console_status_accepts_human_decision_evidence(monkeypatch, tmp_path: P
     monkeypatch.setattr(
         audit_web_module,
         "_human_decision_attention_rows",
-        lambda _store: [{
+        lambda _store, *, represented_oa: [{
             "category": "本次事项选择",
             "id": "42",
+            "reminder_id": "reminder-42",
             "status": "needs_human",
             "context": "Approval",
             "summary": "A rule choice is required",
@@ -1474,6 +1518,7 @@ def test_console_status_accepts_human_decision_evidence(monkeypatch, tmp_path: P
         attention = client.get("/api/console/attention")
 
     assert response.status_code == 200
+    assert response.json()["item"]["human_decision_rows"][0]["reminder_id"] == "reminder-42"
     assert response.json()["item"]["human_decision_rows"][0]["detail"] == (
         "The current policy does not cover this case."
     )
@@ -2556,6 +2601,7 @@ def test_spa_attention_reads_current_snapshot_after_status_cache_is_warm(monkeyp
             "error_code": None,
             "root_cause": None,
             "detail_url": "/history/errors/12830",
+            "affected_tasks": [],
         },
     ]
     monkeypatch.setattr(audit_web_module, "_queue_attention_rows", lambda _store: rows)

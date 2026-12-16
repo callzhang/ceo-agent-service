@@ -33,8 +33,19 @@ def ready_account_state(store) -> dict | None:
 
 
 def build_reader(*, socket_path=None):
-    """Build the IPC facade used for all WeChat reads."""
+    """Build the reader used for all WeChat reads.
+
+    ``CEO_WECHAT_READER_SOURCE=skill`` reads through the messenger-connector
+    skill's Reader CLI; otherwise the earlier Reader app over its socket.
+    """
     from app import config
+
+    if config.wechat_reader_source() == "skill":
+        from app.channels import CHANNELS
+        from app.wechat.skill_reader import WechatSkillReader
+
+        return WechatSkillReader(CHANNELS["wechat"].reader())
+
     from app.wechat.reader_ipc import WechatReaderClient
 
     return WechatReaderClient(

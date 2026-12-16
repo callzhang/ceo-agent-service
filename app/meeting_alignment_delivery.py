@@ -1,4 +1,5 @@
 import subprocess
+from collections.abc import Sequence
 from datetime import datetime
 from hashlib import sha256
 from typing import Any, Literal, Protocol
@@ -11,17 +12,19 @@ from app.dws_client import DwsError, DwsUserProfile
 from app.feedback_spike import extract_feedback_link_context, prepare_outgoing_reply_text
 from app.outbound_postfix import PreparedOutboundMessage
 from app.meeting_alignment_models import (
+    MEETING_MENTION_TOKEN,
     DeliveryTarget,
     MeetingAlignmentDecision,
     MeetingParticipant,
     MeetingSource,
     OrdinaryMeetingFollowUp,
     SensitivePrivateMessage,
+    meeting_assignment_text,
     meeting_business_direct_recipient,
     meeting_ordinary_followup_recipient,
     meeting_source_direct_recipient,
 )
-from app.service_message_sender import ServiceMessageSender
+from app.service_message_sender import MeetingSendAwaitingProof, ServiceMessageSender
 
 
 class MeetingDeliveryError(RuntimeError):
@@ -109,6 +112,8 @@ def meeting_followup_message(
 class MeetingDeliveryDws(Protocol):
     def get_conversation_info(self, conversation_id: str) -> dict[str, Any]: ...
 
+    def get_user_profile(self, user_id: str) -> DwsUserProfile: ...
+
     def search_user_profiles(self, query: str) -> list[DwsUserProfile]: ...
 
     def list_group_member_open_dingtalk_ids(self, conversation_id: str) -> set[str]: ...
@@ -172,6 +177,7 @@ def deliver_meeting_alignment(
     direct_user_id = ""
     direct_open_dingtalk_id = ""
     target_title = source.title
+    business_recipient = None
     private_messages = decision.sensitive_private_messages
     ordinary_followups = decision.ordinary_follow_up_messages
     if target is None and not private_messages:
@@ -188,6 +194,14 @@ def deliver_meeting_alignment(
         }
     except ValueError as exc:
         raise MeetingPreDispatchTargetError(f"sensitive_private_messages: {exc}") from exc
+    for index, todo in enumerate(decision.follow_up_todos):
+        if todo.executor_open_dingtalk_id:
+            try:
+                excerpt = meeting_assignment_text(source, todo.assignment_paragraphs)
+            except ValueError as exc:
+                raise MeetingPreDispatchTargetError(f"follow_up_todos[{index}]: {exc}") from exc
+            if excerpt != todo.source_excerpt:
+                raise MeetingPreDispatchTargetError(f"follow_up_todos[{index}]: original assignment changed")
     ordinary_recipients = {}
     for index, item in enumerate(ordinary_followups):
         try:
@@ -214,8 +228,8 @@ def deliver_meeting_alignment(
             )
         if target.kind == "direct":
             try:
-                meeting_business_direct_recipient(
-                    source, target, participant_only=True
+                business_recipient = meeting_business_direct_recipient(
+                    source, target, participant_only=True, directory=dws,
                 )
             except ValueError as exc:
                 raise MeetingDeliveryError(str(exc)) from exc
@@ -250,13 +264,8 @@ def deliver_meeting_alignment(
             message_text=first.message_text, sensitive_private_deliveries=private_deliveries,
         )
     if target.kind == "group":
-        if (
-            not target.candidates
-            or target.candidates[0].conversation_id != target.conversation_id
-        ):
-            raise MeetingDeliveryError(
-                "group delivery must use the first ranked target candidate"
-            )
+        if all(item.conversation_id != target.conversation_id for item in target.candidates):
+            raise MeetingDeliveryError("group delivery must match the selected candidate ID")
         info = dws.get_conversation_info(target.conversation_id)
         group_state = _group_delivery_state(info, target.conversation_id)
         if group_state != "sendable":
@@ -273,9 +282,9 @@ def deliver_meeting_alignment(
             recent_messages = dws.read_recent_messages(conversation, limit=50)
             target_kind = "group"
             target_id = target.conversation_id
-            target_title = target.title
+            target_title = conversation.title
     else:
-        counterpart = _direct_target_participant(source, target)
+        counterpart = business_recipient or _direct_target_participant(source, target)
         direct_open_dingtalk_id = counterpart.open_dingtalk_id.strip()
         if counterpart.user_id:
             if target.direct_user_id != counterpart.user_id:
@@ -298,6 +307,7 @@ def deliver_meeting_alignment(
                 direct_open_dingtalk_id = (profile.open_dingtalk_id or "").strip()
         target_kind = "direct"
         target_id = direct_user_id or direct_open_dingtalk_id
+        target_title = counterpart.name
 
     if target_kind == "direct":
         principal_id = source.current_user_id.strip()
@@ -316,21 +326,40 @@ def deliver_meeting_alignment(
                 "target: private target must not be the principal or a verified alias"
             )
 
-    resolved_mentions, unresolved_names = _resolve_mentions(
-        decision.mention_names,
-        source,
-        dws,
-        recent_messages,
-    )
-    final_message = _normalize_leading_mention_roster(
-        decision.final_message,
-        resolved_mentions,
-    )
-    mention_ids = [mention.open_dingtalk_id for mention in resolved_mentions]
-    mention_display_names = []
-    for mention in resolved_mentions:
-        embedded_name = _embedded_mention_name(final_message, mention)
-        mention_display_names.append(embedded_name or mention.display_name)
+    if MEETING_MENTION_TOKEN.search(decision.final_message):
+        targets = {person.user_id: person for person in decision.mention_targets}
+        resolved_mentions = []
+        for user_id in dict.fromkeys(MEETING_MENTION_TOKEN.findall(decision.final_message)):
+            person = targets.get(user_id)
+            if person is None or not person.open_dingtalk_id:
+                raise MeetingPreDispatchTargetError(f"Approved meeting mention has no bound account: {user_id}")
+            resolved_mentions.append(ResolvedMention(
+                mention_name=person.name, display_name=person.name, user_id=person.user_id,
+                open_dingtalk_id=person.open_dingtalk_id,
+            ))
+        final_message = MEETING_MENTION_TOKEN.sub(
+            lambda match: (f"<@{targets[match[1]].open_dingtalk_id}>" if target_kind == "group"
+                           else targets[match[1]].name),
+            decision.final_message,
+        )
+        mention_ids = list(dict.fromkeys(mention.open_dingtalk_id for mention in resolved_mentions))
+        mention_display_names = []
+        unresolved_names = []
+    else:
+        resolved_mentions, unresolved_names = _resolve_mentions(
+            decision.mention_names,
+            source,
+            dws,
+            recent_messages,
+            [MeetingParticipant(name=todo.executor_name, user_id=todo.executor_user_id,
+                                open_dingtalk_id=todo.executor_open_dingtalk_id)
+             for todo in decision.follow_up_todos if todo.executor_open_dingtalk_id],
+        )
+        final_message = _normalize_leading_mention_roster(decision.final_message, resolved_mentions)
+        mention_ids = [mention.open_dingtalk_id for mention in resolved_mentions]
+        mention_display_names = [
+            _embedded_mention_name(final_message, mention) or mention.display_name for mention in resolved_mentions
+        ]
     merged_private = next(
         (
             message for message in private_messages
@@ -389,14 +418,13 @@ def deliver_meeting_alignment(
         )
         if message_sender.store.get_outbound_postfix("dingtalk", split_key) is not None:
             raise MeetingDeliveryError("merged primary conflicts with a prepared sensitive action")
+    ordinary_plan, private_plan = meeting_followup_delivery_plan(decision, base_delivery_key, delivery_key)
     prepared_private = _prepare_direct_deliveries(
-        [(message, _private_delivery_key(decision, message, legacy_key=delivery_key, base_key=base_delivery_key))
-         for message in private_messages if message is not merged_private],
+        [(message, key) for message, key in private_plan if message is not merged_private],
         private_recipients, decision, source, message_sender=message_sender,
     )
     prepared_ordinary = _prepare_direct_deliveries(
-        [(message, _ordinary_followup_delivery_key(base_delivery_key, message)) for message in ordinary_followups],
-        ordinary_recipients, decision, source, message_sender=message_sender,
+        ordinary_plan, ordinary_recipients, decision, source, message_sender=message_sender,
     )
     message_text = prepared.final_body
     message_title = f"会议跟进｜{decision.message_title}"
@@ -421,7 +449,7 @@ def deliver_meeting_alignment(
                 **direct_target,
                 title=message_title,
             ).provider_result
-    except (DwsError, subprocess.TimeoutExpired, TimeoutError) as exc:
+    except (MeetingSendAwaitingProof, DwsError, subprocess.TimeoutExpired, TimeoutError) as exc:
         raise MeetingDeliveryRetry(f"meeting send failed: {exc}") from exc
     if send_result.get("success") is False:
         raise MeetingDeliveryError("provider rejected primary meeting message")
@@ -449,6 +477,18 @@ def _prepared_content_matches(prepared: PreparedOutboundMessage, body: str) -> b
         feedback_token=prepared.feedback_token,
     )
     return prepared.final_body == expected.text
+
+
+def prepared_meeting_matches_approved_summary(
+    prepared: PreparedOutboundMessage, decision: MeetingAlignmentDecision, *, approved_body: str | None = None,
+) -> bool:
+    # The original preparation owns the service-rendered time and recording note.
+    header, separator, _ = prepared.final_body.partition("\n\n---\n\n")
+    title = " ".join(decision.message_title.split())
+    approved_heading = (f"# {title}\n" if title else "") + "*时间："
+    body = decision.final_message if approved_body is None else approved_body
+    return bool(separator and header.startswith(approved_heading)
+                and _prepared_content_matches(prepared, header + separator + body.strip()))
 
 
 def _primary_message_content(
@@ -482,8 +522,23 @@ def _ordinary_followup_delivery_key(base_key: str, message: OrdinaryMeetingFollo
     return f"{base_key}:target:ordinary-follow-up:{recipient}"
 
 
+def meeting_followup_delivery_plan(
+    decision: MeetingAlignmentDecision, base_key: str, primary_key: str,
+) -> tuple[list[tuple[OrdinaryMeetingFollowUp, str]], list[tuple[SensitivePrivateMessage, str]]]:
+    """Use the same delivery keys for dispatch and readback of separate messages."""
+    ordinary = [
+        (message, _ordinary_followup_delivery_key(base_key, message))
+        for message in decision.ordinary_follow_up_messages
+    ]
+    private = [
+        (message, _private_delivery_key(decision, message, legacy_key=primary_key, base_key=base_key))
+        for message in decision.sensitive_private_messages
+    ]
+    return ordinary, private
+
+
 def _prepare_direct_deliveries(
-    messages: list[tuple[SensitivePrivateMessage | OrdinaryMeetingFollowUp, str]],
+    messages: Sequence[tuple[SensitivePrivateMessage | OrdinaryMeetingFollowUp, str]],
     recipients: dict[str, MeetingParticipant],
     decision: MeetingAlignmentDecision,
     source: MeetingSource,
@@ -524,7 +579,7 @@ def _deliver_direct_messages(
                 user_id=recipient.user_id.strip(),
                 title=f"会议跟进｜{decision.message_title}",
             ).provider_result
-        except (DwsError, subprocess.TimeoutExpired, TimeoutError) as exc:
+        except (MeetingSendAwaitingProof, DwsError, subprocess.TimeoutExpired, TimeoutError) as exc:
             raise MeetingDeliveryRetry(f"{kind} meeting message send failed") from exc
         if send_result.get("success") is False:
             raise MeetingDeliveryError(f"provider rejected {kind} meeting message")
@@ -583,12 +638,7 @@ def _direct_target_participant(
         raise MeetingDeliveryError(
             "direct target must identify the eligible meeting recipient"
         )
-    counterpart = matches[0]
-    if _canonical(target.title) != _canonical(counterpart.name):
-        raise MeetingDeliveryError(
-            "direct target must name the selected meeting participant"
-        )
-    return counterpart
+    return matches[0]
 
 
 def _resolve_mentions(
@@ -596,6 +646,7 @@ def _resolve_mentions(
     source: MeetingSource,
     dws: MeetingDeliveryDws,
     recent_messages: list[DingTalkMessage],
+    assigned_participants: list[MeetingParticipant],
 ) -> tuple[list[ResolvedMention], list[str]]:
     resolved: list[ResolvedMention] = []
     unresolved: list[str] = []
@@ -603,7 +654,7 @@ def _resolve_mentions(
     for mention_name in mention_names:
         participants = [
             participant
-            for participant in source.participants
+            for participant in (*source.participants, *assigned_participants)
             if _canonical(participant.name) == _canonical(mention_name)
         ]
         if len(participants) > 1:

@@ -1117,6 +1117,75 @@ def test_production_imap_invalid_permanentflags_is_readback_contract_failure(
     assert not any(call[:2] == ("uid", "STORE") for call in session.calls)
 
 
+@pytest.mark.parametrize("action_type, target", [(EmailAction.MOVE, "Projects"), (EmailAction.TRASH, "Trash")])
+@pytest.mark.parametrize("evidence", ["verified", "not_found", "duplicate_target", "reallocated_source"])
+def test_imap_reconciles_lost_move_response_using_exact_read_only_evidence(action_type, target, evidence):
+    module = import_module("app.email_provider_actions")
+    writer = FakeWritableImapSession(timeout_after_move=True)
+    readers = []
+
+    def connect_readback():
+        if evidence == "not_found":
+            writer.messages[target].clear()
+        elif evidence == "duplicate_target":
+            writer.messages[target][23] = ("<message@example.com>", set())
+        elif evidence == "reallocated_source":
+            writer.messages["INBOX"][9] = ("<message@example.com>", set())
+        reader = FakeWritableImapSession(mailboxes=writer.mailboxes, messages=writer.messages)
+        readers.append(reader)
+        return module.ImapDeterministicProvider(reader, account_id="account-1")
+
+    executor = module.DeterministicEmailActionExecutor(
+        module.ImapDeterministicProvider(writer, account_id="account-1"),
+        readback_provider_factory=connect_readback,
+    )
+    parameters = {"target_folder": target} if action_type is EmailAction.MOVE else {}
+    result = executor.execute(_action(action_type, parameters))
+
+    assert sum(call[:2] == ("uid", "MOVE") for call in writer.calls) == 1
+    reader, = readers
+    assert all(call[1] in ("SEARCH", "FETCH") for call in reader.calls if call[0] == "uid")
+    assert all(call[2] is True for call in reader.calls if call[0] == "select")
+    if evidence == "verified":
+        assert result.status == "done"
+        assert result.provider_operation == "reconciled_readback"
+        assert result.updated_locator.folder == target
+    else:
+        assert result.status == "failed"
+        assert result.error == "provider_apply_failed:TimeoutError"
+        assert result.retryable is False
+
+
+@pytest.mark.parametrize("target_copy", [False, True])
+def test_rejected_move_automatically_retries_only_after_exact_no_effect_readback(target_copy):
+    module = import_module("app.email_provider_actions")
+
+    class RejectMove(FakeWritableImapSession):
+        def uid(self, command, *args):
+            if command == "MOVE":
+                self.calls.append(("uid", command, *args))
+                return "NO", [b"temporary refusal"]
+            return super().uid(command, *args)
+
+    original = RejectMove()
+    if target_copy:
+        original.messages["Projects"] = {8: ("<message@example.com>", set())}
+    reader = FakeWritableImapSession(messages=original.messages)
+    executor = module.DeterministicEmailActionExecutor(
+        module.ImapDeterministicProvider(original, account_id="account-1"),
+        readback_provider_factory=lambda: module.ImapDeterministicProvider(reader, account_id="account-1"),
+    )
+    result = executor.execute(_action(EmailAction.MOVE, {"target_folder": "Projects"}))
+    assert sum(call[:2] == ("uid", "MOVE") for call in original.calls) == 1
+    assert result.status == "failed"
+    assert result.retryable is not target_copy
+    if target_copy:
+        assert not result.provider_result_id
+    else:
+        assert result.error == "provider_move_confirmed_no_effect"
+        assert result.provider_result_id.startswith("reconciled-no-effect:")
+
+
 @pytest.mark.parametrize(
     ("action_type", "parameters", "destination", "uidvalidity", "operation"),
     (

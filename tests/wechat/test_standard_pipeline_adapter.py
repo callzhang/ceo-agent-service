@@ -100,6 +100,24 @@ def test_only_the_triggering_conversation_and_wechat_draft_are_accepted(tmp_path
             _proposal(context, **change), store=store, task=task, context=context, proposal_revision=0)
 
 
+def test_the_draft_capability_and_channel_come_from_the_task_contract(tmp_path):
+    """The binding reads the capability from the task's declared reply contract
+    and keeps the draft target equal to the triggering conversation. A proposal
+    whose capability differs from the declared contract is refused, so a draft can
+    never bind under a capability or conversation the task did not declare."""
+    store, task, context = _context(tmp_path)
+    assert context.required_proposal_action["capability"] == "wechat"
+    prepared = _prepare_outgoing_wechat_messages(
+        _proposal(context), store=store, task=task, context=context, proposal_revision=0)
+    action = prepared.proposal.actions[0]
+    assert action.action_identity.startswith(f"wechat-reply-draft:{task.execution_generation}:0:")
+    assert dict(action.target) == context.required_proposal_action["target"]
+    with pytest.raises(ResultParseError):
+        _prepare_outgoing_wechat_messages(
+            _proposal(context, capability="other-channel"),
+            store=store, task=task, context=context, proposal_revision=0)
+
+
 def test_a_reply_may_not_carry_a_second_action(tmp_path):
     store, task, context = _context(tmp_path)
     result = _proposal(context)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import timedelta
 from hashlib import sha256
 import json
@@ -286,8 +287,44 @@ def review_independent_wechat_trigger(
     return result
 
 
+@dataclass(frozen=True)
+class WechatDeliveryRecoveryBinding:
+    delivery_id: int
+    version: str
+
+
+def _wechat_delivery_binding(task, review, delivery) -> WechatDeliveryRecoveryBinding | None:
+    if (task.status != "failed" or task.error != "external_action_failed"
+            or delivery.status not in {"sent", "skipped", "superseded"}):
+        return None
+    version = sha256(json.dumps([
+        task.execution_generation,
+        review["candidate_id"],
+        review["review_id"],
+        delivery.model_dump(mode="json"),
+    ], sort_keys=True).encode()).hexdigest()
+    return WechatDeliveryRecoveryBinding(delivery.id, version)
+
+
+def preview_wechat_delivery_recovery(store, attempt_id: int) -> WechatDeliveryRecoveryBinding | None:
+    attempt = store.get_reply_attempt(attempt_id)
+    if attempt is None or attempt.channel != "wechat":
+        return None
+    task = store.get_reply_task_by_trigger_message_id(attempt.trigger_message_id, channel="wechat")
+    if task is None or task.status != "failed" or task.conversation_id != attempt.conversation_id:
+        return None
+    try:
+        current, review, _, delivery = _current_wechat_action(store, task.id)
+    except ValueError:
+        return None
+    if attempt.agent_run_id != review["audit_run_id"]:
+        return None
+    return _wechat_delivery_binding(current, review, delivery)
+
+
 def reconcile_failed_wechat_attempt(
     store: Any, attempt_id: int, *, principal_reply_message_id: str = "",
+    expected: WechatDeliveryRecoveryBinding | None = None,
 ) -> dict[str, object]:
     """Verify exact current WeChat effects and settle only their failed Task projection.
 
@@ -307,6 +344,8 @@ def reconcile_failed_wechat_attempt(
     if (task is None or task.status not in {"failed", "done"}
             or task.conversation_id != attempt.conversation_id):
         raise ValueError("wechat_task_not_current_failed")
+    if expected is not None and (task.status != "failed" or principal_reply_message_id):
+        raise ValueError("wechat_delivery_recovery_binding_changed")
     if task.status == "done":
         return _reconcile_completed_no_action(store, task)
     if principal_reply_message_id:
@@ -314,6 +353,8 @@ def reconcile_failed_wechat_attempt(
     current, review, action, delivery = _current_wechat_action(store, task.id)
     if attempt.agent_run_id != review.get("audit_run_id"):
         raise ValueError("wechat_attempt_review_mismatch")
+    if expected is not None and expected != _wechat_delivery_binding(current, review, delivery):
+        raise ValueError("wechat_delivery_recovery_binding_changed")
     handler = WechatSendMessageHandler(store)
 
     if delivery.status == "sent":

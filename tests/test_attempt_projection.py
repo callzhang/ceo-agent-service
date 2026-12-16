@@ -139,7 +139,7 @@ def test_closed_attempt_links_do_not_request_processing(status):
     from app.web_api.attempts import _action_links
 
     attempt = SimpleNamespace(id=1, send_status=status, channel="dingtalk")
-    links = _action_links(attempt, [], None, None, None, RerunPresentation())
+    links = _action_links(attempt, [], None, None, RerunPresentation())
     assert links["terminal"] is True
     assert links["action_label"] == "无需操作"
 

@@ -1822,7 +1822,7 @@ def test_scheduled_service_trigger_persists_consumer_context_on_new_reply_task(
         )
     # The registry must bind exactly the catalogued commands, so take the
     # names from the catalog instead of a hand-kept copy that drifts (it lost
-    # `sync-chrome-cookies`).
+    # `request-minutes-access`).
     registry = ServiceCommandRegistry(
         {
             option.name: (
@@ -3241,6 +3241,17 @@ def test_produce_once_continues_when_mention_recovery_fails(
     assert codex.calls == []
 
 
+def test_produce_once_enqueues_message_with_url_label_in_markdown(tmp_path: Path, monkeypatch):
+    trigger = message("[https://example.com](https://example.com)", single_chat=True)
+    dws = FakeDws([conversation(single_chat=True)], {"cid-1": [trigger]})
+    codex = FakeCodex(CodexDecision(action=CodexAction.NO_REPLY))
+    worker = make_worker(tmp_path, dws, codex, monkeypatch)
+
+    assert worker.produce_once() == 1
+    assert worker.store.count_reply_tasks(status="pending") == 1
+    assert codex.calls == []
+
+
 def test_produce_once_enqueues_candidate_without_calling_codex(
     tmp_path: Path, monkeypatch
 ):
@@ -3370,6 +3381,77 @@ def test_produce_once_fast_path_skips_bare_minutes_link_before_backoff(
     assert "producer skipped message" in caplog.text
     assert "system_or_notification_message" in caplog.text
     assert codex.calls == []
+
+
+@pytest.mark.parametrize(
+    ("message_type", "content", "include_quote", "should_enqueue"),
+    [
+        ("reply", "我问的是项目 SDK", True, True),
+        ("reply", "我问的是项目 SDK", False, True),
+        ("reply", "  ", True, False),
+        ("file", "[文件]", False, False),
+    ],
+)
+def test_produce_once_routes_dingtalk_quoted_reply_text(
+    tmp_path: Path, monkeypatch, message_type, content, include_quote, should_enqueue,
+):
+    direct = conversation(single_chat=True)
+    row = {
+        "conversationId": direct.open_conversation_id,
+        "messageId": "incoming",
+        "messageType": message_type,
+        "sender": "孙伟",
+        "senderUserId": "sender-user-1",
+        "createTime": "2026-05-13 18:00:00",
+        "text": content,
+    }
+    if include_quote:
+        row["quotedMessage"] = {
+            "conversationId": direct.open_conversation_id,
+            "messageId": "original",
+            "sender": "Alex",
+            "createTime": "2026-05-13 17:58:00",
+            "text": "你说的是哪个 SDK？",
+        }
+    [trigger] = DwsClient.parse_messages(
+        {"contractVersion": "im.message-list.v1", "messages": [row]},
+        conversation_title=direct.title,
+        single_chat=True,
+    )
+    dws = FakeDws([direct], {direct.open_conversation_id: [trigger]})
+    worker = make_worker(tmp_path, dws, FakeCodex([]), monkeypatch)
+
+    assert worker.produce_once() == int(should_enqueue)
+    tasks = worker.store.peek_reply_tasks(limit=2, channel="dingtalk")
+    if not should_enqueue:
+        assert tasks == []
+        return
+    [task] = tasks
+    saved = DingTalkMessage.model_validate_json(task.trigger_message_json)
+    assert saved.open_message_id == "incoming"
+    assert saved.content == content
+    assert saved.quoted_message_id == ("original" if include_quote else None)
+    assert saved.quoted_content == ("你说的是哪个 SDK？" if include_quote else None)
+    earlier = message(
+        "能介绍一下 SDK 吗？", message_id="earlier", single_chat=True,
+    )
+    context = worker._build_agent_task_context(
+        conversation=direct, task=task, trigger=saved, context_messages=[earlier],
+    )
+    prompt = context.render()
+    original = _prompt_json_section(prompt, "Original trigger")
+    assert original["message_id"] == "incoming"
+    assert original["conversation_id"] == direct.open_conversation_id
+    assert original["text"] == content
+    assert original.get("quoted_message") == row.get("quotedMessage")
+    assert "quotedMessage" not in original["raw_payload"]
+    assert [entry["message_id"] for entry in _prompt_json_section(
+        prompt, "Recent conversation context",
+    )] == ["earlier"]
+    assert _prompt_json_section(prompt, "Task trigger authority")[
+        "reply_target_message_id"
+    ] == "incoming"
+    assert worker.produce_once() == 0
 
 
 def test_produce_once_fast_path_task_is_claimable_after_backoff(
@@ -10868,7 +10950,11 @@ def test_group_mention_sends_signed_reply(tmp_path: Path, monkeypatch):
     assert "你是 Alex 的钉钉自动回复分身" not in prompt
     assert _prompt_json_section(prompt, "Original trigger")["conversation_title"] == 'Friday'
     assert "@Alex Chen(明哥) @晓民 这个怎么处理？" in prompt
-    assert any(item["sender"] == 'quoted_message' for item in _prompt_json_section(prompt, "Recent conversation context"))
+    original = _prompt_json_section(prompt, "Original trigger")
+    assert original["quoted_message"] == {"messageId": "quoted-1", "text": "这个ACL表看一下"}
+    assert all(item["message_id"] != "quoted-1" for item in _prompt_json_section(
+        prompt, "Recent conversation context",
+    ))
     assert "这个ACL表看一下" in prompt
     assert "前面上下文" in prompt
 
@@ -11866,6 +11952,36 @@ def test_image_download_failure_is_passed_to_codex_prompt(tmp_path: Path, monkey
     assert len(errors) == 1
     assert errors[0].kind == "image_download"
     assert "resource download unavailable" in errors[0].detail
+
+
+def test_quoted_image_download_failure_is_recorded_on_the_trigger(tmp_path: Path, monkeypatch):
+    # Error 16713: the failure was keyed to the quoted image message, which
+    # has no task of its own, so it stayed open after the task finished.
+    monkeypatch.setattr(
+        "app.notification.request.urlopen",
+        lambda *_args, **_kwargs: pytest.fail("no live notification bridge"),
+    )
+    quoted = message("[图片消息](mediaId=@img-token-q)", message_id="quoted-1")
+    trigger = message(
+        "@Alex Chen(明哥) 看下这个图", message_id="msg-trigger-q", quoted_content="[图片]",
+    )
+    dws = FakeDws([conversation()], {"cid-1": [quoted, trigger]})
+    dws.resource_download_urls[("cid-1", "quoted-1", "@img-token-q", "mediaId")] = (
+        DwsError("resource visibility temporarily unavailable")
+    )
+    worker = make_worker(tmp_path, dws, FakeCodex(CodexDecision(
+        action=CodexAction.NO_REPLY, reply_text="",
+    )), monkeypatch)
+    script_agent_result(worker, explicit_agent_result(
+        ScriptOutcome.FAILED, "image unavailable", code="image_read_required",
+    ))
+
+    worker.run_once()
+
+    errors = [error for error in worker.store.list_errors() if error.kind == "image_download"]
+    assert len(errors) == 1
+    assert errors[0].message_id == "msg-trigger-q"
+    assert "quoted-1" in errors[0].detail
 
 
 def test_unavailable_supplemental_image_does_not_block_text_only_result(

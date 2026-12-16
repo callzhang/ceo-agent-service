@@ -265,3 +265,39 @@ def test_exact_dws_prewrite_failure_can_continue_as_new_immutable_plan(tmp_path)
     assert resumed["action_plan"]["action_plan_version"] == 3
     assert resumed["action_plan"]["actions"] == ["flag_important", "mark_read"]
     assert set(store.direct_action_statuses_for_plan(old_plan).values()) == {"failed", "pending"}
+
+
+def test_console_email_recovery_is_bound_to_current_plan_and_readback(tmp_path):
+    store, persisted, original_plan = _store_with_move_and_dependents(tmp_path)
+    app = FastAPI()
+    register_email_routes(app, lambda: store)
+    client = TestClient(app)
+    url = f"/api/console/recovery/email-classification/{persisted['id']}"
+
+    assert client.get(url).json()["item"]["operations"] == []
+    move, flag = _complete_move_and_skip_flag(store, persisted)
+    preview = client.get(url).json()["item"]
+    operation, = preview["operations"]
+    assert operation["move_action_id"] == str(move.action_id)
+    assert store.get_classification(int(persisted["id"]))["current_action_plan_id"] == original_plan
+    request = {
+        "version": preview["version"],
+        "operation": operation["operation"],
+        "move_action_id": operation["move_action_id"],
+    }
+
+    wrong_move = client.post(url, json={**request, "move_action_id": str(flag.action_id)})
+    assert wrong_move.status_code == 409
+    assert wrong_move.json()["details"]["current"] == preview
+    scheduled = client.post(url, json=request)
+    assert scheduled.status_code == 200
+    resumed_id = scheduled.json()["item"]["action_plan_id"]
+    resumed = store.get_classification(int(persisted["id"]))
+    assert resumed["current_action_plan_id"] == resumed_id != original_plan
+    assert resumed["action_plan"]["actions"] == ["flag_important", "mark_read"]
+
+    duplicate = client.post(url, json=request)
+    assert duplicate.status_code == 409
+    assert duplicate.json()["details"]["current"]["operations"] == []
+    assert store.get_classification(int(persisted["id"]))["current_action_plan_id"] == resumed_id
+    assert store.direct_action_statuses_for_plan(original_plan)[int(move.action_id)] == "done"

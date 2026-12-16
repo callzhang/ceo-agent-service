@@ -541,3 +541,65 @@ def test_readback_of_principal_reply_resolves_the_task_without_a_send(
         assert "本人已回复" in detail["status"]["message"]
         assert detail["historical_attempt"]["status"] == "failed"
         assert detail["delivery"] is None
+
+
+@pytest.mark.parametrize("matches", [True, False])
+def test_common_wechat_recovery_reads_only_the_bound_delivery(tmp_path, monkeypatch, matches):
+    from datetime import datetime, timedelta, timezone
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app import task_entity_storage
+    from app.action_storage import update_action
+    from app.web_api.recovery import register_reply_attempt_recovery_routes
+    from tests.wechat.test_send_message_handler import _account, _setup
+
+    store, task, review, action, _, runner, prepared = _setup(tmp_path)
+    delivery_id = store.create_standard_wechat_delivery(
+        candidate_id=review["candidate_id"], review_id=review["review_id"],
+        action_identity=action.action_identity,
+    )
+    store.mark_wechat_delivery_sending(delivery_id)
+    store.set_wechat_delivery_status(delivery_id, "sent")
+    attempt_id = store.record_reply_attempt(
+        conversation_id=task.conversation_id, conversation_title=task.conversation_title,
+        trigger_message_id=task.trigger_message_id, trigger_sender=task.trigger_sender,
+        trigger_text=task.trigger_text, action="send_reply", sensitivity_kind="normal",
+        send_status="failed", channel="wechat",
+    )
+    with store._connect() as db:
+        update_action(db, "reply_attempts", attempt_id, {"agent_run_id": review["audit_run_id"]})
+        task_entity_storage.update_task_cas(
+            db, task_id=task.id, expected={"status": task.status},
+            changes={"status": "failed", "error": "external_action_failed"},
+        )
+    reader = _Reader([_message(
+        body=prepared.final_body if matches else "unrelated",
+        conversation_id=task.conversation_id, account_id="acct-1",
+        sent_at=(datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat(),
+    )])
+    monkeypatch.setattr(wechat_reconciliation, "WechatSendMessageHandler", lambda store: WechatSendMessageHandler(
+        store, reader_factory=lambda: reader, account_factory=_account,
+        sender_factory=lambda: pytest.fail("readback must not construct Sender"),
+    ))
+    app = FastAPI()
+    register_reply_attempt_recovery_routes(app, lambda: store, dws_factory=None)
+    client = TestClient(app)
+    url = f"/api/console/recovery/reply-attempt/{attempt_id}"
+    preview = client.get(url).json()["item"]
+    operation, = preview["operations"]
+    assert operation["operation"] == "check_wechat_delivery"
+    assert operation["delivery_id"] == delivery_id
+    command = {"operation": operation["operation"], "delivery_id": delivery_id, "version": preview["version"]}
+
+    assert client.post(url, json={**command, "delivery_id": delivery_id + 1}).status_code == 409
+    assert not reader.calls
+    result = client.post(url, json=command)
+    assert result.status_code == (200 if matches else 409), result.text
+    assert store.get_reply_task(task.id).status == ("done" if matches else "failed")
+    if matches:
+        assert client.post(url, json=command).status_code == 409
+    assert len(reader.calls) == 1
+    assert store.get_reply_attempt(attempt_id).send_status == "failed"
+    assert not runner.calls

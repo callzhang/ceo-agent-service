@@ -27,6 +27,7 @@ def _skill_text() -> str:
     [
         ("clear_value", "accept", "no"),
         ("worth_holding_but_uncertain", "tentative", "no"),
+        ("self_organized_conflict", "report_conflict", "no"),
         ("no_principal_input_needed", "decline", "no"),
         ("missing_attendance_value", "clarify_inviter", "yes"),
         ("missing_description_but_clear_title", "accept", "no"),

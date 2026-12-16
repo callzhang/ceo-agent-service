@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch Dingteam OKR data through the user's authorized Chrome tab.
+"""Fetch Dingteam OKR data through the user's authorized Ego Lite tab.
 
 This wrapper makes the direct source deterministic by navigating the existing
 Dingteam tab to the requested user's profile before auth-header capture.
@@ -52,7 +52,7 @@ def main() -> int:
 def _navigate_profile(user_id: str) -> None:
     profile_url = f"{BASE_URL}#/okr/profile?profileUserId={user_id}"
     script = f"""
-tell application "Google Chrome"
+tell application id "com.citrolabs.ego.lite"
   repeat with w in windows
     repeat with t in tabs of w
       if (URL of t) contains "dingokr.dingteam.com" then

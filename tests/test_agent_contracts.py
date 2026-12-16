@@ -238,7 +238,7 @@ def test_registered_oa_action_target_identifiers_are_nonempty_strings(operation,
         "capability": "dingtalk-oa",
         "operation": operation,
         "target": target,
-        "payload": {},
+        "payload": {"remark": "Verified."},
     }
     schema = ProposedAction.model_json_schema()
     validator = Draft202012Validator(schema)
@@ -1433,3 +1433,78 @@ def test_pinned_consumer_schema_rejects_unbound_human_question_and_option():
     }]}
     with pytest.raises(JsonSchemaValidationError):
         Draft202012Validator(schema).validate(invalid_option)
+
+
+def test_oa_decision_without_remark_is_returned_before_review():
+    # Task 423071: an approve without remark passed Audit and then failed at
+    # execution with oa_remark_missing; the proposal itself must be corrected.
+    action = {
+        **_proposal()["actions"][0], "capability": "dingtalk-oa", "operation": "approve",
+        "target": {"process_instance_id": "P-101", "task_id": "801"}, "payload": {},
+    }
+    with pytest.raises(ValidationError, match="payload.remark"):
+        ProposedAction.model_validate(action)
+    action["payload"] = {"remark": "Receipt and budget verified."}
+    assert ProposedAction.model_validate(action).payload["remark"]
+
+
+@pytest.mark.parametrize("payload", [{"no_reply": True}, {"stage": "read skill pages first"}, {"content": "  "}])
+def test_dingtalk_message_action_without_text_is_returned_before_review(payload):
+    action = {
+        **_proposal()["actions"][0], "capability": "dingtalk-chat", "operation": "reply_to_message",
+        "target": {"conversation_id": "cid-1", "message_id": "msg-1"}, "payload": payload,
+    }
+    with pytest.raises(ValidationError, match="requires the message text"):
+        ProposedAction.model_validate(action)
+    action["payload"] = {"content": "收到，我来看。"}
+    assert ProposedAction.model_validate(action).payload["content"]
+
+
+def _static_action(capability, operation, target, payload):
+    return ProposedAction(
+        action_identity="static-field-case", capability=capability, operation=operation,
+        description="d", target=target, payload=payload,
+    )
+
+
+@pytest.mark.parametrize(
+    ("capability", "operation", "target", "payload", "code"),
+    [
+        ("dingtalk-oa", "revert_task", {"process_instance_id": "p", "task_id": "t", "target_activity_id": "x"},
+         {"revert_action": "a"}, "oa_revert_parameters_missing"),
+        ("dingtalk-oa", "comment", {"process_instance_id": "p"}, {"content": " "}, "oa_comment_parameters_invalid"),
+        ("dingtalk-doc", "create_document", {"name": "n", "extra": "x"}, {"content": "c"},
+         "document_creation_parameters_invalid"),
+        ("dingtalk-doc", "create_doc_comment", {"node_id": "n"}, {}, "document_comment_parameters_invalid"),
+        ("dingtalk-chat", "add_message_emoji", {"conversation_id": "c"}, {"emoji": "ok"}, "reaction_target_invalid"),
+        ("dingtalk-chat", "add_message_emoji", {"conversation_id": "c", "message_id": "m"}, {}, "emoji_missing"),
+        ("dingtalk-calendar", "respond_calendar_event", {"event_id": "e"}, {"response_status": "maybe"},
+         "calendar_response_identity_missing_or_invalid"),
+        ("dingtalk-chat", "create_message_text_emotion", {"resource": "other"},
+         {"text": "t", "emotion_name": "n"}, "text_emotion_creation_parameters_invalid"),
+        ("dingtalk-chat", "create_message_text_emotion", {"resource": "text_emotion_template"},
+         {"text": "t"}, "text_emotion_creation_parameters_invalid"),
+    ],
+)
+def test_static_action_field_error_names_each_missing_field(capability, operation, target, payload, code):
+    from app.agent_contracts import static_action_field_error
+
+    error = static_action_field_error(_static_action(capability, operation, target, payload))
+
+    assert error is not None and error[0] == code
+
+
+def test_static_action_field_error_accepts_complete_actions():
+    from app.agent_contracts import static_action_field_error
+
+    complete = [
+        ("dingtalk-oa", "revert_task", {"process_instance_id": "p", "task_id": "t", "target_activity_id": "x"},
+         {"revert_action": "a", "remark": "r"}),
+        ("dingtalk-doc", "create_document", {"name": "n"}, {"content": "c"}),
+        ("dingtalk-chat", "add_message_emoji", {"conversation_id": "c", "message_id": "m"}, {"emoji": "ok"}),
+        ("dingtalk-chat", "send_direct_message", {"user_id": "u"}, {"content": "hi"}),
+        ("dingtalk-chat", "create_message_text_emotion", {"resource": "text_emotion_template"},
+         {"text": "t", "emotion_name": "n"}),
+    ]
+    for capability, operation, target, payload in complete:
+        assert static_action_field_error(_static_action(capability, operation, target, payload)) is None

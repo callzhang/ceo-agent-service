@@ -16,9 +16,9 @@ import { HistoryPage } from "./HistoryPage";
 import { TaskTime } from "./TaskTime";
 import "./dashboard.css";
 
-type Tab = "failed" | QueueState;
+type Tab = "attention" | QueueState;
 const tabs: { id: Tab; label: string }[] = [
-  { id: "failed", label: "Failed" },
+  { id: "attention", label: "Attention" },
   { id: "active", label: "Active tasks" },
   { id: "queued", label: "Queued" },
 ];
@@ -206,8 +206,8 @@ function QueueRows({
   );
 }
 export function DashboardPage() {
-  const [selected, setSelected] = useState<Tab>("failed");
-  const [failedCount, setFailedCount] = useState<number | null>(null);
+  const [selected, setSelected] = useState<Tab>("attention");
+  const [attentionCount, setAttentionCount] = useState<number | null>(null);
   const [epoch, setEpoch] = useState(0);
   const [service, setService] = useState<WorkerStatus | null>(null);
   const [snapshot, setSnapshot] = useState("");
@@ -222,10 +222,10 @@ export function DashboardPage() {
   const queueState: QueueState = selected === "queued" ? "queued" : "active";
   const previousQueueState = useRef(queueState);
   const countChanged = useCallback((count: number) => {
-    setFailedCount(count);
+    setAttentionCount(count);
     if (!initialSelection.current) {
       initialSelection.current = true;
-      if (!userSelected.current) setSelected(count > 0 ? "failed" : "active");
+      if (!userSelected.current) setSelected(count > 0 ? "attention" : "active");
     }
   }, []);
   useEffect(() => {
@@ -383,15 +383,9 @@ export function DashboardPage() {
                 }}
               >
                 {tab.label}{" "}
-                <span
-                  className={
-                    tab.id === "failed" && failedCount
-                      ? "dashboard-count-failed"
-                      : "dashboard-count"
-                  }
-                >
-                  {tab.id === "failed"
-                    ? (failedCount ?? "—")
+                <span className="dashboard-count">
+                  {tab.id === "attention"
+                    ? (attentionCount ?? "—")
                     : (queue?.counts[tab.id] ?? "—")}
                 </span>
               </button>
@@ -399,9 +393,9 @@ export function DashboardPage() {
           </div>
           <div
             role="tabpanel"
-            id="dashboard-panel-failed"
-            aria-labelledby="dashboard-tab-failed"
-            hidden={selected !== "failed"}
+            id="dashboard-panel-attention"
+            aria-labelledby="dashboard-tab-attention"
+            hidden={selected !== "attention"}
           >
             <AttentionPanel
               compact

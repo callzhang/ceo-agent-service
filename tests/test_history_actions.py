@@ -467,3 +467,31 @@ def test_failed_follow_up_with_confirmed_non_delivery_offers_safe_resolution():
     assert state.reason == "The recipient is inactive; no message was delivered."
     assert state.external_effect == "已确认未发送跟进消息"
     assert [action.key for action in state.actions] == ["details"]
+
+
+def test_meeting_calendar_retry_reports_the_confirmed_message():
+    job = MeetingAlignmentJob.model_construct(
+        status="ready_to_send", attempts=2, available_at="2026-12-11T11:20:00Z",
+        send_result_json='{"status":"sent","send_result":{"messageId":"message"}}',
+        calendar_summary_status="failed",
+        error='{"kind":"meeting_calendar_summary","message":"Calendar temporarily unavailable"}',
+    )
+    run = MeetingAlignmentRun.model_construct(audit_summary="Approved", error="")
+    state = meeting_history_attention(run, job)
+    assert state is not None
+    assert state.kind == "automatic_recovery"
+    assert state.external_effect == "消息已发送，日历待更新"
+    assert state.reason == "Calendar temporarily unavailable"
+    assert state.retry_at == job.available_at
+
+
+def test_meeting_source_login_failure_explains_the_operator_action():
+    job = MeetingAlignmentJob.model_construct(
+        status="failed", attempts=1, send_result_json="{}",
+        error='{"kind":"meeting_source","recovery_reason":"source_login_required","message":"Expired"}',
+    )
+    run = MeetingAlignmentRun.model_construct(audit_summary="Approved", error="")
+    state = meeting_history_attention(run, job)
+    assert state is not None
+    assert state.kind == "needs_manager"
+    assert state.reason == "请重新登录钉钉，再继续读取会议来源。"

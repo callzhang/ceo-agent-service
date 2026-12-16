@@ -134,9 +134,10 @@ def test_consumer_role_keeps_report_documents_without_controlled_write_tools(tmp
         "audit", task_id=1, db_path=db_path,
     ).list_tools())}
 
-    assert {"read_scheduled_context", "read_service_activity",
-            "consumer_run_skill_script",
-            "consumer_document_write"} <= consumer
+    assert {"consumer_run_skill_script", "consumer_document_write"} <= consumer
+    assert {"read_scheduled_context", "read_service_activity", "read_meeting_archive"}.isdisjoint(
+        consumer | audit
+    )
     assert "consumer_document_write" not in audit
     assert {"read_dingtalk_oa", "read_dingtalk_document"} <= consumer & audit
     assert {"send_approved_dingtalk_message", "execute_reviewed_write",

@@ -30,6 +30,6 @@ it("lists drafts with reminders disabled and copies the exact reply on an explic
   await waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith(reply));
   expect(await screen.findByText("已复制，请在微信中粘贴发送。")).toBeVisible();
   expect(fetch.mock.calls).toHaveLength(1);
-  expect(fetch).toHaveBeenCalledWith("/api/console/wechat/reply-drafts", expect.objectContaining({ signal: expect.any(AbortSignal) }));
+  expect(fetch).toHaveBeenCalledWith("/api/console/channels/wechat/reply-drafts", expect.objectContaining({ signal: expect.any(AbortSignal) }));
   expect(screen.getByText("测试会话")).toBeVisible();
 });

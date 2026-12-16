@@ -68,3 +68,27 @@ def occurrence_query(where: str = "", *, order: str = "", limit: str = "") -> st
     suffix += (" order by " + order if order else "")
     suffix += (" limit " + limit if limit else "")
     return f"select {OCCURRENCE_COLUMNS} from schedule_occurrences{suffix}"
+
+
+def scheduled_service_recovery_sql(conversation: str, event: str, created_at: str) -> str:
+    """A later completion of the same scheduled command resolves its bound incident."""
+    return f"""
+        exists (
+            select 1
+            from schedule_occurrences as failed_run
+            join configs as failed_config on failed_config.schedule_snapshot_public_id=failed_run.snapshot_id
+                and failed_config.record_type='scheduled_task_config_versions'
+            join schedule_occurrences as recovered_run on recovered_run.scheduled_task_id=failed_run.scheduled_task_id
+                and recovered_run.id>failed_run.id
+            join configs as recovered_config on recovered_config.schedule_snapshot_public_id=recovered_run.snapshot_id
+                and recovered_config.record_type='scheduled_task_config_versions'
+            where failed_run.event_id={event}
+                and {conversation}='scheduled-task:' || cast(failed_run.scheduled_task_id as text)
+                and recovered_run.dispatch_status='dispatched'
+                and recovered_run.execution_kind='service_command'
+                and coalesce(recovered_run.execution_id, '')<>''
+                and recovered_run.execution_id=json_extract(failed_config.schedule_config_snapshot_json, '$.command')
+                and recovered_run.execution_id=json_extract(recovered_config.schedule_config_snapshot_json, '$.command')
+                and datetime(recovered_run.dispatched_at)>=datetime({created_at})
+        )
+    """

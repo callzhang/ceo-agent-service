@@ -70,6 +70,9 @@ if _browser_spec is None or _browser_spec.loader is None:
     raise RuntimeError("Dingteam OKR browser source is unavailable")
 browser = importlib.util.module_from_spec(_browser_spec)
 _browser_spec.loader.exec_module(browser)
+if browser.PROFILE_DIR == Path.home() / ".agents/runtime/dingteam-okr-chrome":
+    browser.PROFILE_DIR = browser.PROFILE_DIR.with_name("dingteam-okr-chrome-ego-lite")
+    browser.CACHE_PATH = browser.PROFILE_DIR / "token_cache.json"
 
 
 def _get_headless_headers() -> dict[str, str]:
@@ -199,13 +202,11 @@ def _nudge_dingteam_pages(context) -> None:
 
 @contextmanager
 def _service_browser(playwright):
-    """Run the OKR capture through the shared real-Chrome service launcher."""
-    from app.service_browser import launch_service_chrome
+    """Run the OKR capture through the shared Ego Lite service launcher."""
+    from app.service_browser import launch_service_browser
 
     browser.PROFILE_DIR.mkdir(parents=True, exist_ok=True)
-    context = launch_service_chrome(
-        playwright, browser.PROFILE_DIR, initialize_from_snapshot=False
-    )
+    context = launch_service_browser(playwright, browser.PROFILE_DIR)
     try:
         yield context
     finally:
@@ -214,7 +215,7 @@ def _service_browser(playwright):
 
 @contextmanager
 def _headless_browser_lock():
-    """Serialize Chrome startup across the service's OKR workers."""
+    """Serialize Ego Lite startup across the service's OKR workers."""
     with (Path(tempfile.gettempdir()) / "ceo-okr-headless.lock").open("a", encoding="utf-8") as lock:
         deadline = time.monotonic() + HEADLESS_LOCK_TIMEOUT_SECONDS
         while True:

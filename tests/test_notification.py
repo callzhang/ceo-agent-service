@@ -216,7 +216,7 @@ def test_a_notification_click_reuses_the_open_console_tab(monkeypatch):
     )
     script = calls[0][2]
     assert '"http://127.0.0.1:8765/attempts/9997"' in script
-    assert "Google Chrome" in script
+    assert 'application id "com.citrolabs.ego.lite"' in script
     assert len(calls) == 1
 
 

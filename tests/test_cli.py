@@ -6825,10 +6825,17 @@ def test_meeting_delivery_loop_resolves_service_error_after_successful_cycle(
     store = FakeStore(tmp_path / "worker.sqlite3")
     monkeypatch.setattr(cli, "AutoReplyStore", lambda _path: store)
     monkeypatch.setattr(cli, "_create_meeting_dws", lambda _settings: object())
+    calls = []
+
+    def readback(_store, _dws, *, after_id, limit):
+        calls.append("check prior receipt")
+        assert (after_id, limit) == (0, 5)
+        return 12
+
+    monkeypatch.setattr(cli, "reconcile_failed_meeting_receipts", readback)
     monkeypatch.setattr(
-        cli,
-        "deliver_ready_meeting_alignment_jobs",
-        lambda *_args, **_kwargs: [],
+        cli, "deliver_ready_meeting_alignment_jobs",
+        lambda *_args, **_kwargs: calls.append("run queued delivery"),
     )
 
     with pytest.raises(StopLoop):
@@ -6838,6 +6845,7 @@ def test_meeting_delivery_loop_resolves_service_error_after_successful_cycle(
             network_ready=lambda: True,
         )
 
+    assert calls == ["check prior receipt", "run queued delivery"]
     assert store.resolutions == [
         (
             "meeting_alignment_delivery",
@@ -7492,22 +7500,23 @@ def test_agent_cron_dispatcher_owns_all_migrated_consumer_queues(
     assert callable(captured["tick_observer"])
     tick_at = datetime(2026, 9, 8, 12, 0)
     captured["tick_observer"](tick_at)
-    [health] = AutoReplyStore(
-        tmp_path / "worker.sqlite3"
-    ).list_service_health_components()
-    assert health["component"] == "agent-cron-dispatcher"
-    assert health["state"] == "healthy"
-    assert health["status"] == "running"
-    assert health["detail"] == ""
-    assert health["latest_tick_at"] == tick_at.isoformat()
-    assert health["latest_error"] == ""
-    assert health["latest_error_at"] == ""
+    health = AutoReplyStore(tmp_path / "worker.sqlite3").list_service_health_components()
+    assert {row["component"] for row in health} == {"agent-cron-dispatcher", "service-worker"}
+    for row in health:
+        assert row["state"] == "healthy"
+        assert row["status"] == "running"
+        assert row["detail"] == ""
+        assert row["latest_tick_at"] == tick_at.isoformat()
+        assert row["latest_error"] == ""
+        assert row["latest_error_at"] == ""
 
 
-def test_agent_cron_dispatcher_dry_run_leaves_todo_outbox_unclaimed(
-    monkeypatch, tmp_path
+@pytest.mark.parametrize(("capacity", "meeting_slots"), [(2, 1), (3, 2)])
+def test_agent_cron_dispatcher_isolates_meeting_runs_in_dry_run(
+    monkeypatch, tmp_path, capacity, meeting_slots
 ):
     captured = {}
+    meeting_runs = {}
 
     class StopDispatcher(Exception):
         pass
@@ -7518,6 +7527,14 @@ def test_agent_cron_dispatcher_dry_run_leaves_todo_outbox_unclaimed(
 
         def run(self, *, stop_event):
             del stop_event
+            consume = captured["consumers"]["meeting"]
+            pool = captured["executors"]["meeting"]
+            futures = [
+                pool.submit(consume, SimpleNamespace(source_id=str(job_id)), object())
+                for job_id in (101, 102)
+            ]
+            for future in futures:
+                future.result(timeout=5)
 
         def drain(self):
             captured["drained"] = True
@@ -7530,7 +7547,13 @@ def test_agent_cron_dispatcher_dry_run_leaves_todo_outbox_unclaimed(
     monkeypatch.setattr(cli, "_scheduled_task_option_service", lambda *_: object())
     monkeypatch.setattr(cli, "_create_service_worker", lambda *_: object())
     monkeypatch.setattr(cli, "_create_meeting_dws", lambda *_: object())
-    monkeypatch.setattr(cli, "MeetingAlignmentCodexRunner", lambda **_: object())
+    monkeypatch.setattr(
+        AutoReplyStore, "get_meeting_alignment_job", lambda _, job_id: job_id
+    )
+    monkeypatch.setattr(
+        cli, "consume_claimed_meeting_alignment_job",
+        lambda _store, _dws, runner, job, **_: meeting_runs.__setitem__(job, runner),
+    )
     monkeypatch.setattr(cli, "TaskAgentCodexRunner", lambda **_: object())
     monkeypatch.setattr(cli, "TaskAgentRunner", lambda *_: object())
     monkeypatch.setattr(cli, "_build_okr_review_runner", lambda *_: object())
@@ -7545,7 +7568,10 @@ def test_agent_cron_dispatcher_dry_run_leaves_todo_outbox_unclaimed(
 
     with pytest.raises(StopDispatcher):
         cli.run_agent_cron_dispatcher_loop(
-            WorkerSettings(db_path=tmp_path / "worker.sqlite3", dry_run=True),
+            WorkerSettings(
+                db_path=tmp_path / "worker.sqlite3", dry_run=True,
+                consumer_workers=capacity,
+            ),
             object(),
             wake_event=threading.Event(),
         )
@@ -7557,8 +7583,11 @@ def test_agent_cron_dispatcher_dry_run_leaves_todo_outbox_unclaimed(
     assert captured["drained"] is True
     assert set(captured["executors"]) == set(captured["consumers"])
     assert len({id(executor) for executor in captured["executors"].values()}) == 6
-    assert captured["max_in_flight"]["meeting"] == 1
-    assert captured["shared_max_in_flight"] == 2
+    assert captured["max_in_flight"]["meeting"] == meeting_slots
+    assert captured["max_in_flight"]["work_summary"] == 1
+    assert captured["shared_max_in_flight"] == capacity
+    assert meeting_runs[101] is not meeting_runs[102]
+    assert meeting_runs[101].routed_execution is not meeting_runs[102].routed_execution
 
 
 def test_run_service_requeues_processing_reply_tasks_on_startup(tmp_path, monkeypatch):
@@ -7718,8 +7747,9 @@ def test_run_service_keeps_terminal_user_rejected_wechat_delivery(tmp_path, monk
     )
 
     delivery = store.get_wechat_delivery_by_id(delivery_id)
-    assert delivery.status == "skipped"
+    assert delivery.status == "failed"
     assert delivery.error == "user_rejected"
+    assert not store.list_wechat_deliveries_by_status("ready_to_send")
     assert calls[-1] == ("wait",)
 
 
@@ -8209,7 +8239,6 @@ def test_service_command_registry_binds_the_catalog_to_service_operations(
         "scan-oa-approvals",
         "scan-meeting-todos-once",
         "request-minutes-access",
-        "sync-chrome-cookies",
         "sync-minutes-once",
     }
     assert registry.run("produce-once") == "produce-once queued=3"

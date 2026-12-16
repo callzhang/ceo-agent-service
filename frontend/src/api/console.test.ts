@@ -170,6 +170,34 @@ describe("console API helpers", () => {
     }
   });
 
+  it.each([
+    { affectedTasks: [] },
+    { affectedTasks: [{ id: 42, title: "Waiting reply", detail_url: "/history/tasks/42" }] },
+  ])("accepts affected task links in both Status row types: $affectedTasks", async ({ affectedTasks }) => {
+    const originalFetch = globalThis.fetch;
+    const payload = statusEnvelope();
+    const row = {
+      category: "Reply task",
+      id: "2",
+      status: "pending",
+      context: "Decision",
+      summary: "Waiting for action",
+      updated_at: "now",
+      error: "",
+      affected_tasks: affectedTasks,
+    };
+    (payload.item.attention_rows as unknown[]).push(row);
+    Object.assign(payload.item, { human_decision_rows: [{
+      ...row, detail_label: "Decision basis", detail: "Verified facts.",
+    }] });
+    globalThis.fetch = async () => new Response(JSON.stringify(payload), { status: 200 });
+    try {
+      await expect(getStatus()).resolves.toEqual(payload);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it.each([null, { checked: 2, unavailable: 3 }])("accepts existing native delivery coverage %j", async (coverage) => {
     const originalFetch = globalThis.fetch;
     const payload = statusEnvelope();
@@ -243,7 +271,14 @@ describe("console API helpers", () => {
     }
   });
 
-  it.each([{ error_code: 123 }, { error_code: "provider_failure", undeclared_diagnostic: true }])(
+  it.each([
+    { error_code: 123 },
+    { error_code: "provider_failure", undeclared_diagnostic: true },
+    { affected_tasks: null },
+    { affected_tasks: [{ id: "42", title: "Waiting reply", detail_url: "/history/tasks/42" }] },
+    { affected_tasks: [{ id: 42, title: "Waiting reply" }] },
+    { affected_tasks: [{ id: 42, title: "Waiting reply", detail_url: "/history/tasks/42", unexpected: true }] },
+  ])(
     "rejects malformed or undeclared Attention diagnostics %j", async (diagnostics) => {
       const originalFetch = globalThis.fetch;
       const payload = statusEnvelope();

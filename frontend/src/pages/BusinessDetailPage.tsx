@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 
 import { command, displayValue, getResource } from "../api/console";
 import { ConsolePageLayout } from "../components/layout/ConsolePageLayout";
+import { RecoveryPanel } from "../components/RecoveryPanel";
 import { SnapshotBadge } from "../components/status/SnapshotBadge";
 import { StatusBadge } from "../components/status/StatusBadge";
 import type { ApprovalReview } from "../api/attempts";
@@ -10,7 +11,7 @@ import { ApprovalOverview } from "../components/approval/ApprovalOverview";
 import { SummaryText } from "../components/data/SummaryText";
 import "../meeting-attempt.css";
 
-type MeetingMetadata = { label: string; value: string };
+type MeetingMetadata = { label: string; value: string; href?: string };
 type MeetingToolUse = {
   title?: string;
   tool?: string;
@@ -160,11 +161,12 @@ function MeetingAttemptContent({ endpoint, runId }: { endpoint: string; runId: s
       <section className="console-card compact-card meeting-conversation-banner">
         <div className="meeting-conversation-main"><div className="meeting-conversation-label">{payload.conversation.label}</div><div className="meeting-conversation-title">{payload.conversation.title}</div>{payload.conversation.subtitle && <div className="meeting-conversation-sub">{payload.conversation.subtitle}</div>}</div>
         <div className="meeting-banner-actions">
+          <RecoveryPanel url={`/api/console/recovery/meeting-attempt/${payload.id}`} enabled={payload.status === "failed"} />
           {payload.actions.dingtalk_url && <a className="compact-button open-dingtalk-action" href={payload.actions.dingtalk_url} target="ceo-open-dingtalk" rel="noopener">查看钉钉消息</a>}
           {payload.actions.agent_url ? <Link className="agent-log-button" to={payload.actions.agent_url}>agent 执行记录</Link> : <span className="muted">No agent execution record</span>}
         </div>
       </section>
-      <section className="console-card meeting-metadata-card"><div className="meeting-metadata-grid">{payload.metadata.map((field) => <div className="meeting-metadata-item" key={field.label}><span>{field.label}</span><strong>{field.value || "未记录"}</strong></div>)}</div></section>
+      <section className="console-card meeting-metadata-card"><div className="meeting-metadata-grid">{payload.metadata.map((field) => <div className="meeting-metadata-item" key={`${field.label}:${field.value}`}><span>{field.label}</span><strong>{field.href ? <a href={field.href}>{field.value}</a> : field.value || "未记录"}</strong></div>)}</div></section>
       <section className="console-card meeting-review-card"><div className="meeting-reply-meta"><StatusBadge value={payload.status} /></div><MeetingSection title={payload.trigger.title} value={payload.trigger.text} /><MeetingSection title={payload.audit_explanation.title} value={payload.native_available ? payload.audit_explanation.text : "原生 Agent 过程不可用，无法查看审计说明。"} /><MeetingSection title={payload.generated_reply.title} value={payload.generated_reply.text} /></section>
       <section className="console-card meeting-summary-card"><h2>Audit summary</h2><SummaryText value={payload.native_available ? payload.audit_summary : "原生 Agent 过程不可用，无法查看审计摘要。"} lines={4} /></section>
       <MeetingToolUses uses={payload.tool_uses} available={payload.tool_events_available} />

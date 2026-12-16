@@ -21,7 +21,7 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from fastapi import HTTPException, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
@@ -36,6 +36,7 @@ from app.email_classifier_contracts import (
 from app.email_classification_reader import (
     EmailClassificationReader,
     EmailClassificationReadError,
+    planned_unsubscribe_reference,
 )
 from app.email_classifier_model_families import model_family_catalog
 from app.email_category_config import (
@@ -75,6 +76,7 @@ from app.email_provider_actions import ImapMessageUnavailable, ImapProviderError
 from app.email_store import EmailPersistenceCorruption
 from app.email_task_adapter import EmailClassificationTaskAdapter
 from app.email_training_snapshot import TRAINING_SNAPSHOT_ID_PATTERN
+from app.web_api.recovery import register_email_recovery_routes
 
 
 @dataclass(frozen=True)
@@ -963,6 +965,8 @@ def register_email_routes(
             raise _EmailStoreUnavailable
         return availability.store
 
+    register_email_recovery_routes(app, require_store)
+
     def secret_environment() -> dict[str, str]:
         return app_config.effective_env_values(email_env_path)
 
@@ -1527,8 +1531,8 @@ def register_email_routes(
         item = classification_reader.get_classification(classification_id)
         if item is None:
             return error_response("not_found", "Email classification not found", 404)
-        unsubscribe_entry_available = (
-            email_store.get_email_unsubscribe_entry_url(classification_id) is not None
+        unsubscribe_entry_available = bool(
+            planned_unsubscribe_reference(item) or email_store.get_email_unsubscribe_entry_url(classification_id)
         )
         provider_state = email_store.get_provider_classification_state(classification_id)
         return {
@@ -1554,17 +1558,22 @@ def register_email_routes(
         }
 
     @app.get("/api/console/email/classifications/{classification_id}/unsubscribe-entry")
-    def email_unsubscribe_entry(classification_id: int):
+    def email_unsubscribe_entry(classification_id: int, navigate: bool = False):
         entry_url = require_store().get_email_unsubscribe_entry_url(classification_id)
+        if navigate and entry_url is None:
+            entry_url = classification_reader.unsubscribe_entry_url(classification_id)
         if entry_url is None:
             return error_response(
                 "unsubscribe_entry_unavailable",
                 "Unsubscribe entry is unavailable for this email",
                 404,
             )
+        headers = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+        if navigate:
+            return RedirectResponse(entry_url, status_code=303, headers=headers)
         return JSONResponse(
             {"ok": True, "entry_url": entry_url},
-            headers={"Cache-Control": "no-store"},
+            headers=headers,
         )
 
     @app.post(

@@ -55,6 +55,7 @@ def record_component_heartbeats(
             state="healthy",
             status="running",
             latest_tick_at=moment,
+            heartbeat_only=True,
         )
     return recorded
 

@@ -5,7 +5,13 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.dws_client import DwsCalendarAttendee, DwsCalendarEvent, DwsClient, DwsError
+from app.dws_client import (
+    DwsCalendarAttendee,
+    DwsCalendarEvent,
+    DwsClient,
+    DwsError,
+    DwsUserProfile,
+)
 from app.meeting_alignment_models import (
     MeetingParticipant,
     MeetingSource,
@@ -163,7 +169,11 @@ class MeetingSourceDws(Protocol):
 
     def get_all_minutes_transcription(self, meeting_id: str) -> dict[str, Any]: ...
 
-    def get_current_user_id(self) -> str: ...
+    def get_current_user_profile(self) -> DwsUserProfile: ...
+
+    def resolve_minutes_speaker_ids(self, union_ids: Sequence[str]) -> dict[str, str]: ...
+
+    def get_user_profiles(self, user_ids: list[str]) -> list[DwsUserProfile]: ...
 
 
 def read_meeting_source(
@@ -197,29 +207,63 @@ def read_meeting_source(
                 "ASR transcript cannot establish meeting participants"
             )
         transcription = transcription_override
-    current_user_id = dws.get_current_user_id()
+    current_user = dws.get_current_user_profile()
     source = normalize_meeting_source(
         _merge_calendar_evidence(
             info,
             calendar_evidence,
-            current_user_id,
+            current_user,
             transcription,
             creator,
         ),
         transcription,
-        current_user_id=current_user_id,
+        current_user_id=current_user.user_id,
         summary=summary,
         meeting_id=meeting_id,
         creator=_select_meeting_creator(calendar_evidence, creator),
         attendee_evidence=calendar_evidence.source,
         attendee_roster_complete=(calendar_evidence.source == "calendar"),
     )
-    return _append_later_recordings(
+    assembled = _append_later_recordings(
         source,
         dws,
         extra_segment_ids=extra_segment_ids,
         resummary=resummary,
     )
+    if transcription_override is not None:
+        return assembled
+    return _include_verified_minutes_speakers(assembled, dws)
+
+
+def _include_verified_minutes_speakers(source: MeetingSource, dws: MeetingSourceDws) -> MeetingSource:
+    known_user_ids = {person.user_id for person in source.participants if person.user_id}
+    known_names = {person.name.strip().casefold() for person in source.participants if person.user_id}
+    speaker_names = {}
+    union_names = {}
+    for line in source.transcript:
+        name = line.speaker_name.strip()
+        if not name:
+            continue
+        if line.speaker_user_id and line.speaker_user_id not in known_user_ids:
+            speaker_names.setdefault(line.speaker_user_id, name)
+        elif not line.speaker_user_id and line.speaker_union_id and name.casefold() not in known_names:
+            union_names.setdefault(line.speaker_union_id, name)
+    if union_names:
+        for union_id, user_id in dws.resolve_minutes_speaker_ids(list(union_names)).items():
+            if user_id not in known_user_ids:
+                speaker_names.setdefault(user_id, union_names[union_id])
+    if not speaker_names:
+        return source
+    profiles = dws.get_user_profiles(list(speaker_names))
+    participants = list(source.participants)
+    for profile in profiles:
+        if profile.user_id in speaker_names and profile.user_id not in known_user_ids:
+            participants.append(MeetingParticipant(
+                name=speaker_names[profile.user_id], user_id=profile.user_id,
+                open_dingtalk_id=(profile.open_dingtalk_id or "").strip(),
+            ))
+            known_user_ids.add(profile.user_id)
+    return source.model_copy(update={"participants": participants})
 
 
 def _append_later_recordings(
@@ -438,18 +482,27 @@ def _payload_data(payload: Any) -> dict[str, Any]:
 def _merge_calendar_evidence(
     info: dict[str, Any],
     evidence: CalendarMeetingEvidence,
-    current_user_id: str,
+    current_user: DwsUserProfile,
     transcription: dict[str, Any] | list[dict[str, Any]],
     creator: MeetingParticipant | None,
 ) -> dict[str, Any]:
     live = dict(_payload_data(info))
     _validate_metadata_aliases(live)
     _verify_calendar_evidence(
-        live, evidence, current_user_id, transcription, creator=creator
+        live, evidence, current_user.user_id, transcription, creator=creator
     )
-    live["participants"] = [
-        participant.model_dump() for participant in evidence.participants
-    ]
+    participants = [participant.model_dump() for participant in evidence.participants]
+    open_id = (current_user.open_dingtalk_id or "").strip()
+    if open_id and not any(
+        participant["open_dingtalk_id"] == open_id for participant in participants
+    ):
+        for participant in participants:
+            if (
+                participant["user_id"] == current_user.user_id
+                and not participant["open_dingtalk_id"]
+            ):
+                participant["open_dingtalk_id"] = open_id
+    live["participants"] = participants
     return {"result": live}
 
 
@@ -719,13 +772,24 @@ def _verify_calendar_evidence(
 def transcript_speaker_names(
     transcription: dict[str, Any] | list[dict[str, Any]],
 ) -> list[str]:
+    return list(transcript_speaker_ids(transcription))
+
+
+def transcript_speaker_ids(
+    transcription: dict[str, Any] | list[dict[str, Any]],
+) -> dict[str, set[str]]:
+    """Group explicit staff IDs by the transcript's displayed speaker names."""
     names: dict[str, str] = {}
+    ids: dict[str, set[str]] = {}
     for line in _transcript_lines(transcription):
         name = line.speaker_name.strip()
         key = _normalized_title(name)
-        if key and key not in names:
-            names[key] = name
-    return list(names.values())
+        if key:
+            display_name = names.setdefault(key, name)
+            user_ids = ids.setdefault(display_name, set())
+            if user_id := line.speaker_user_id.strip():
+                user_ids.add(user_id)
+    return ids
 
 
 def _normalized_title(value: str) -> str:

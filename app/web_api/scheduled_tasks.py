@@ -159,6 +159,7 @@ def _run_payload(
     run: ScheduledTaskRun,
     *,
     attempts: tuple[tuple[int, str], ...] = (),
+    execution_status: str | None = None,
 ) -> dict[str, object]:
     return {
         "id": run.id,
@@ -171,6 +172,7 @@ def _run_payload(
         "dispatch_status": run.dispatch_status,
         "skip_or_error_reason": run.skip_or_error_reason,
         "execution_kind": run.execution_kind,
+        "execution_status": execution_status if run.execution_kind == "reply_task" else None,
         "execution_id": run.execution_id,
         "result_summary": run.result_summary,
         "created_at": _utc_text(run.created_at),
@@ -205,7 +207,7 @@ def _task_payload(
     task: ScheduledTask,
     *,
     now: datetime,
-    recent_run: ScheduledTaskRun | None,
+    recent_run: dict[str, object] | None,
 ) -> dict[str, object]:
     schedule = CronSchedule.parse(task.cron_expression, task.timezone_name)
     return {
@@ -228,7 +230,7 @@ def _task_payload(
         "enabled": task.enabled,
         "version": task.version,
         "skill_refs": [_skill_ref_payload(ref) for ref in task.skill_refs],
-        "recent_run": _run_payload(recent_run) if recent_run is not None else None,
+        "recent_run": recent_run,
         "created_at": _utc_text(task.created_at),
         "updated_at": _utc_text(task.updated_at),
         "deleted_at": _utc_text(task.deleted_at),
@@ -344,12 +346,14 @@ def register_scheduled_task_routes(
     def rendered_task(
         task: ScheduledTask,
         recent_run: ScheduledTaskRun | None,
+        statuses: dict[str, str] | None = None,
     ) -> dict[str, object]:
-        return _task_payload(
-            task,
-            now=current_time(),
-            recent_run=recent_run,
-        )
+        recent = None
+        if recent_run is not None:
+            if statuses is None:
+                statuses = store_factory().scheduled_reply_execution_statuses((recent_run,))
+            recent = _run_payload(recent_run, execution_status=statuses.get(recent_run.execution_id))
+        return _task_payload(task, now=current_time(), recent_run=recent)
 
     def latest_run(task_id: int) -> ScheduledTaskRun | None:
         return store_factory().latest_scheduled_task_runs((task_id,)).get(task_id)
@@ -360,8 +364,9 @@ def register_scheduled_task_routes(
         recent = store_factory().latest_scheduled_task_runs(
             tuple(task.id for task in tasks)
         )
+        statuses = store_factory().scheduled_reply_execution_statuses(tuple(recent.values()))
         return {
-            "items": [rendered_task(task, recent.get(task.id)) for task in tasks],
+            "items": [rendered_task(task, recent.get(task.id), statuses) for task in tasks],
             "meta": {
                 "snapshot_at": snapshot_at(),
                 "total": len(tasks),
@@ -588,10 +593,15 @@ def register_scheduled_task_routes(
         attempts_by_run = store_factory().list_scheduled_task_run_attempts(
             run_ids
         )
+        recent = latest_run(task.id)
+        statuses = store_factory().scheduled_reply_execution_statuses(
+            (*runs, *(run for run in (latest_attempt_run, recent) if run is not None))
+        )
         return {
-            "scheduled_task": rendered_task(task, latest_run(task.id)),
+            "scheduled_task": rendered_task(task, recent, statuses),
             "items": [
-                _run_payload(run, attempts=attempts_by_run.get(run.id, ()))
+                _run_payload(run, attempts=attempts_by_run.get(run.id, ()),
+                             execution_status=statuses.get(run.execution_id))
                 for run in runs
             ],
             "latest_attempt_run": (
@@ -600,6 +610,7 @@ def register_scheduled_task_routes(
                 else _run_payload(
                     latest_attempt_run,
                     attempts=attempts_by_run.get(latest_attempt_run.id, ()),
+                    execution_status=statuses.get(latest_attempt_run.execution_id),
                 )
             ),
             "meta": {

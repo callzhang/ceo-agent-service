@@ -31,6 +31,8 @@ def cron_human_description(expression: str) -> str:
     seconds, minutes, hours, days, months, weekdays = fields
     second_interval = _bounded_step(seconds, 59)
     minute_interval = _bounded_step(minutes, 59)
+    hour_interval = _bounded_step(hours, 23)
+    day_interval = _bounded_step(days, 31)
     if seconds == "0" and minutes == "*" and hours == "*" and days == months == weekdays == "*":
         return "每分钟执行"
 
@@ -54,7 +56,9 @@ def cron_human_description(expression: str) -> str:
         and minute_interval is not None
         and hours == days == months == weekdays == "*"
     ):
-        return f"每{minute_interval}分钟执行"
+        if 60 % minute_interval == 0:
+            return f"每{minute_interval}分钟执行"
+        return f"每小时从第0分钟起，每隔{minute_interval}分钟执行"
 
     if seconds == minutes == "0" and hours == "*" and days == months == weekdays == "*":
         return "每小时整点执行"
@@ -68,12 +72,19 @@ def cron_human_description(expression: str) -> str:
         return f"每小时第{int(minutes)}分钟执行"
 
     if (
-        seconds == minutes == "0"
-        and hours.isdigit()
-        and days == months == weekdays == "*"
-        and 0 <= int(hours) <= 23
+        seconds == "0"
+        and minutes.isdigit()
+        and 0 <= int(minutes) <= 59
+        and months == weekdays == "*"
     ):
-        return f"每天{int(hours):02d}:00执行"
+        if hour_interval is not None and days == "*":
+            return f"每天从0时起，每隔{hour_interval}小时在第{int(minutes)}分钟执行"
+        if hours.isdigit() and 0 <= int(hours) <= 23:
+            time_label = f"{int(hours):02d}:{int(minutes):02d}"
+            if days == "*":
+                return f"每天{time_label}执行"
+            if day_interval is not None:
+                return f"每月从1日起，每隔{day_interval}天于{time_label}执行"
 
     if (
         seconds == minutes == "0"

@@ -1,48 +1,67 @@
-"""The one way a service task starts a headless browser that may need a login.
-
-Derek, 2026-09-25: the service keeps a daily copy of his Chrome cookies (see
-`chrome_cookie_snapshot`) and every task that drives a browser starts it here,
-so a login he already has is not asked for again by each task on its own.
-
-The browser is real Chrome, always headless, on a profile directory of the
-caller's own. By default that profile receives the current cookie copy.
-Callers that maintain an existing session explicitly skip this initialization.
-"""
-
-from __future__ import annotations
+"""Ego Lite access for local service browser tasks."""
 
 from pathlib import Path
+from base64 import b64decode
+from time import sleep
 
-from app.chrome_cookie_snapshot import (
-    CHROME_LAUNCH_IGNORED_DEFAULT_ARGS,
-    prepare_profile_from_snapshot,
-)
+from app.email_ego_session import EgoSession
 
 
-def launch_service_chrome(
-    playwright: object,
-    profile_dir: Path,
-    *,
-    headless: bool = True,
-    initialize_from_snapshot: bool = True,
-    **kwargs: object,
+EGO_APP = Path("/Applications/ego lite.app")
+EGO_EXECUTABLE = EGO_APP / "Contents/MacOS/ego lite"
+
+
+def launch_service_browser(
+    playwright: object, profile_dir: Path, *, headless: bool = True, **kwargs: object
 ) -> object:
-    """Open real headless Chrome, optionally initializing the owner's cookies."""
-
     if headless is not True:
         raise ValueError("service browsers must be headless")
-    chromium = getattr(playwright, "chromium", None)
-    launch = getattr(chromium, "launch_persistent_context", None)
-    if not callable(launch):
-        raise ValueError("Chromium persistent context is unavailable")
-    if initialize_from_snapshot:
-        prepare_profile_from_snapshot(profile_dir)
-    return launch(
+    return playwright.chromium.launch_persistent_context(
         user_data_dir=str(profile_dir),
-        channel="chrome",
+        executable_path=str(EGO_EXECUTABLE),
         headless=True,
-        # Playwright's defaults keep Chrome off the keychain, which is what
-        # makes the copied cookies unreadable.
-        ignore_default_args=list(CHROME_LAUNCH_IGNORED_DEFAULT_ARGS),
+        ignore_default_args=["--use-mock-keychain", "--password-store=basic"],
         **kwargs,
     )
+
+
+class EgoServicePage(EgoSession):
+    runner_name = "ego_service_page.mjs"
+    max_reply_bytes = 32 * 1024 * 1024
+
+    def __init__(self):
+        super().__init__(timeout=90)
+
+    def goto(self, url, *, wait_until="domcontentloaded", timeout=45_000):
+        self._call("goto", url=url, timeout=timeout)
+
+    def open_dingteam(self, url):
+        return self._call("openDingteam", url=url)
+
+    @property
+    def url(self):
+        return self._call("url")
+
+    def title(self):
+        return self._call("title")
+
+    def evaluate(self, expression, argument=None):
+        return self._call("evaluate", expression=expression, argument=argument)
+
+    def wait_for_timeout(self, milliseconds):
+        sleep(milliseconds / 1000)
+
+    def click(self, selector, *, timeout=10_000):
+        self._call("click", selector=selector, timeout=timeout)
+
+    def fill(self, selector, value):
+        self._call("fill", selector=selector, value=value)
+
+    def wait_for_url(self, pattern, *, timeout):
+        self._call("waitForURL", pattern=pattern, timeout=timeout)
+
+    def preview_page_nodes(self, selector):
+        return self._call("previewPages", selector=selector)
+
+    def screenshot_preview_page(self, node):
+        return b64decode(self._call("capturePreview", node=node), validate=True)

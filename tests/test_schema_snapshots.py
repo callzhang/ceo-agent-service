@@ -158,6 +158,19 @@ def test_pinned_snapshot_equals_its_model(file_name: str) -> None:
     )
 
 
+def test_meeting_planner_schema_declares_all_visible_object_fields_as_required() -> None:
+    # The structured-output provider validates nested objects before loading a meeting.
+    schema = _snapshot("meeting_alignment_decision.schema.json")
+    for name, node in [("root", schema), *schema["$defs"].items()]:
+        if node.get("type") == "object":
+            assert set(node["required"]) == set(node["properties"]), name
+            assert all("default" not in prop for prop in node["properties"].values()), name
+    assert set(schema["$defs"]["MeetingCalendarReference"]["properties"]) == {"event_id"}
+    assert set(schema["$defs"]["MeetingFollowUpTodo"]["properties"]) == {
+        "kind", "title", "executor_user_id", "assignment_paragraphs", "due",
+    }
+
+
 def _refs_with_siblings(node: object, path: tuple[str, ...] = ()) -> list[str]:
     found: list[str] = []
     if isinstance(node, dict):

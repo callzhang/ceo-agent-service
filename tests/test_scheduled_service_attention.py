@@ -1,3 +1,4 @@
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import app.audit_web as audit_web_module
@@ -45,6 +46,13 @@ def test_scheduled_service_attention_shows_latest_occurrence_per_command(tmp_pat
         f"scheduled-task:{task.id}", "missing-event",
         "scheduled_task_service_command_failed", "unbound error",
     )
+    with store._immediate_write_transaction() as db:
+        snapshot_id = intern_scheduled_config(db, base.to_json())
+        insert_scheduled_occurrence(db, {
+            "event_id": "poll-failed-without-new-incident", "scheduled_task_id": task.id,
+            "trigger_kind": "manual", "scheduled_for": "2026-11-07T12:00:00+00:00",
+            "dispatch_status": "failed", "snapshot_id": snapshot_id,
+        })
 
     rows = audit_web_module._queue_attention_rows(store)
     shown = {row["summary"] for row in rows if row["category"] == "Scheduled task"}
@@ -52,14 +60,15 @@ def test_scheduled_service_attention_shows_latest_occurrence_per_command(tmp_pat
     assert len(store.list_errors()) == 7
     assert all(not error.resolved_at for error in store.list_errors())
 
+    completed_at = (datetime.now(UTC) + timedelta(seconds=1)).isoformat()
     with store._immediate_write_transaction() as db:
         snapshot_id = intern_scheduled_config(db, base.to_json())
         insert_scheduled_occurrence(db, {
             "event_id": "poll-success", "scheduled_task_id": task.id,
-            "trigger_kind": "manual", "scheduled_for": "2026-11-07T12:00:00+00:00",
+            "trigger_kind": "manual", "scheduled_for": completed_at,
             "dispatch_status": "dispatched", "snapshot_id": snapshot_id,
             "execution_kind": "service_command", "execution_id": "sync-minutes-once",
-            "dispatched_at": "2026-11-07T12:00:00+00:00",
+            "dispatched_at": completed_at,
         })
     shown = {
         row["summary"] for row in audit_web_module._queue_attention_rows(store)
@@ -67,4 +76,8 @@ def test_scheduled_service_attention_shows_latest_occurrence_per_command(tmp_pat
     }
     assert shown == {"other-command", "report-first", "report-second", "unbound error"}
     assert all(not error.resolved_at for error in store.list_errors())
+    assert store.resolve_errors_recovered_by_scheduled_service_command() == 3
+    assert {error.message_id for error in store.list_errors() if not error.resolved_at} == {
+        "other-command", "report-first", "report-second", "missing-event",
+    }
 

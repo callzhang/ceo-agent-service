@@ -351,6 +351,7 @@ class EmailBrowserProfile:
             ) from exc
         known_roots = {
             Path.home() / "Library/Application Support/Google/Chrome",
+            Path.home() / "Library/Application Support/Citro Labs/ego lite",
             Path.home() / "Library/Application Support/Chromium",
             Path.home() / "AppData/Local/Google/Chrome/User Data",
             Path.home() / "AppData/Local/Chromium/User Data",
@@ -502,15 +503,15 @@ def launch_persistent_email_context(
     headless: bool = True,
     **kwargs: object,
 ) -> object:
-    """Launch headless Chrome only through the validated dedicated profile."""
+    """Launch headless Ego Lite only through the validated dedicated profile."""
 
     if headless is not True:
         raise EmailBrowserProfileError("email browser must be headless")
     profile_path = profile.prepare()
-    from app.service_browser import launch_service_chrome
+    from app.service_browser import launch_service_browser
 
     try:
-        return launch_service_chrome(
+        return launch_service_browser(
             playwright, profile_path, accept_downloads=False, **kwargs
         )
     except ValueError as exc:

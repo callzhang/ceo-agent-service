@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import tomllib
 
 from jsonschema import Draft202012Validator
 
 from app.agent_wire_contracts import consumer_wire_model
+from app.codex_runner import output_schema_instructions
 from app.native_agent_output import (
     CONSUMER_DECISION_FIELDS,
     _JSON_VALUE_SCHEMA,
@@ -45,11 +47,19 @@ def _encode(value, node: dict, definitions: dict):
 
 def native_consumer_stream_for_command(stdout: str, command: list[str]) -> str:
     """Convert valid legacy fixtures; leave malformed fixtures untouched."""
-    if "--output-schema" not in command:
-        return stdout
-    path = command[command.index("--output-schema") + 1]
-    purpose = next((name for name in ("general", "oa")
-                    if path == str(native_output_schema_path("consumer", purpose=name))), None)
+    if "--output-schema" in command:
+        path = command[command.index("--output-schema") + 1]
+        purpose = next((name for name in ("general", "oa")
+                        if path == str(native_output_schema_path("consumer", purpose=name))), None)
+    else:
+        # OpenAI-compatible routes receive the schema in their instructions.
+        instructions = "".join(
+            tomllib.loads(part)["developer_instructions"]
+            for part in command if part.startswith("developer_instructions=")
+        )
+        purpose = next((name for name in ("oa", "general")
+                        if output_schema_instructions(
+                            native_output_schema_path("consumer", purpose=name)) in instructions), None)
     if purpose is None:
         return stdout
     model = consumer_wire_model(purpose)

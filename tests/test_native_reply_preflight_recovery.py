@@ -199,3 +199,44 @@ def test_formal_retry_preserves_a_completed_task_while_reconciling_its_old_actio
         assert response.status_code == 200, response.json()
     assert store.get_reply_task(task.id) == before
     assert store.list_candidate_action_attempts(prior['execution_id'])[0]['status'] == 'confirmed_no_effect'
+
+
+@pytest.mark.parametrize("invalid", [None, "already-sent"])
+def test_common_dingtalk_reply_check_uses_the_bound_audit_action(tmp_path, monkeypatch, invalid):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.action_storage import update_action
+    from app.web_api.recovery import register_reply_attempt_recovery_routes
+
+    store, task, attempt_id, prior = fixture(tmp_path, monkeypatch, invalid)
+    execution = store.get_candidate_execution(prior["execution_id"])
+    with store._connect() as db:
+        audit_run_id = db.execute("select audit_run_id from run_adopted_reviews where id=?",
+                                  (execution["review_id"],)).fetchone()[0]
+        update_action(db, "reply_attempts", attempt_id, {"agent_run_id": audit_run_id})
+    app = FastAPI()
+    register_reply_attempt_recovery_routes(app, lambda: store, dws_factory=None)
+    client = TestClient(app)
+    url = f"/api/console/recovery/reply-attempt/{attempt_id}"
+
+    preview = client.get(url).json()["item"]
+    choice, = preview["operations"]
+    assert choice["operation"] == "check_dingtalk_reply"
+    assert choice["action_attempt_id"] == prior["id"]
+    assert preview["execution_generation"] == task.execution_generation
+    binding = {"operation": choice["operation"], "action_attempt_id": prior["id"],
+               "execution_generation": preview["execution_generation"]}
+
+    stale = client.post(url, json={**binding, "action_attempt_id": prior["id"] + 1})
+    assert stale.status_code == 409
+    assert stale.json()["code"] == "recovery_changed"
+    original = store.get_reply_attempt(attempt_id)
+    result = client.post(url, json=binding)
+    assert result.status_code == (409 if invalid else 200), result.text
+    assert store.get_reply_attempt(attempt_id) == original
+    assert store.get_reply_task(task.id).status == "failed"
+    state = store.list_candidate_action_attempts(prior["execution_id"])[0]
+    assert state["status"] == ("uncertain" if invalid else "confirmed_no_effect")
+    if not invalid:
+        assert client.post(url, json=binding).json()["code"] == "recovery_changed"

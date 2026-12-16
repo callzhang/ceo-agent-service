@@ -119,7 +119,7 @@ export function EmailList({configs, status, onBusy}: {configs:EmailCategoryConfi
     return ()=>window.clearTimeout(timer);
   },[open,selected]);
   useEffect(()=>{
-    setCategory("");setDetail(null);setDetailError("");setSaveError("");
+    setCategory("");setDetail(previous=>previous?.item.id===selected ? previous : null);setDetailError("");setSaveError("");
     if(!open)return;
     const controller=new AbortController();
     getEmailClassification(selected,controller.signal).then(result=>{
@@ -239,7 +239,7 @@ export function EmailList({configs, status, onBusy}: {configs:EmailCategoryConfi
     </div>
     </section>
     {open && <EmailReadingPanel key={selected} detail={detail} error={detailError} saving={saving} loading={loading} category={editableCategory} saveError={saveError} saved={saved} configs={configs} options={options} position={rows.findIndex(item=>item.id===selected)} count={rows.length} expanded={expanded}
-      onCategory={value=>{setCategory(value);setSaved(false);setSaveError("");}} onSave={()=>void save()} onClose={closeReading} onRetry={()=>setDetailRevision(value=>value+1)} onSignalChanged={()=>setRevision(value=>value+1)} onExpand={()=>setExpanded(value=>!value)}
+      onCategory={value=>{setCategory(value);setSaved(false);setSaveError("");}} onSave={()=>void save()} onClose={closeReading} onRetry={()=>setDetailRevision(value=>value+1)} onSignalChanged={()=>setRevision(value=>value+1)} onRecoveryChanged={()=>{setRevision(value=>value+1);setDetailRevision(value=>value+1);}} onExpand={()=>setExpanded(value=>!value)}
       onPrevious={()=>{const index=rows.findIndex(item=>item.id===selected);if(index>0){navigate(page,pageSize,rows[index-1].id);setSaved(false);}}}
       onNext={()=>{const index=rows.findIndex(item=>item.id===selected);if(index>=0&&index<rows.length-1){navigate(page,pageSize,rows[index+1].id);setSaved(false);}}}/>}
     {(checked.size>0||bulkBusy||bulkError||bulkDone!==null||signalError)&&<div className="email-bulk-popup" role="group" aria-label="批量标注">

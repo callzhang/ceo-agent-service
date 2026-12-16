@@ -530,6 +530,30 @@ def test_report_document_client_has_only_fixed_dws_commands() -> None:
     ]
 
 
+@pytest.mark.parametrize("role", ["consumer", "audit"])
+@pytest.mark.parametrize("channel", ["dingtalk", "scheduled"])
+def test_role_catalog_matches_task_channel_for_scheduled_reads(tmp_path, role, channel):
+    from app.store import AutoReplyStore
+
+    store = AutoReplyStore(tmp_path / "role-catalog.sqlite3")
+    task = store.ensure_reply_task(
+        channel=channel,
+        conversation_id="thread",
+        conversation_title="Thread",
+        single_chat=True,
+        trigger_message_id="message",
+        trigger_create_time="2026-10-01 01:00:00",
+        trigger_sender="sender",
+        trigger_text="Request",
+    )
+    server = agent_cli.build_role_server(role, task_id=task.id, db_path=store.path)
+    names = {tool.name for tool in asyncio.run(server.list_tools())}
+
+    assert "read_dingtalk_minutes" in names
+    scheduled_only = {"read_scheduled_context", "read_service_activity", "read_meeting_archive"}
+    assert names & scheduled_only == (scheduled_only if channel == "scheduled" else set())
+
+
 def test_consumer_document_write_requires_a_bound_scheduled_task(tmp_path) -> None:
     with pytest.raises(ValueError, match="scheduled task required"):
         agent_cli._bound_scheduled_run(tmp_path / "empty.sqlite3", 1)

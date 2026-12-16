@@ -187,7 +187,7 @@ def test_action_schema_reuses_fixed_models_without_sharing_mutable_output(monkey
     assert builds == [CurrentContent]
 
 
-@pytest.mark.parametrize("action", ["handoff_authentication", "handoff_email_approval"])
+@pytest.mark.parametrize("action", ["handoff_authentication", "handoff_email_approval", "handoff_principal"])
 def test_dingtalk_operator_handoff_has_no_outbound_plan(action):
     from app.agent_wire_contracts import consumer_wire_model
 

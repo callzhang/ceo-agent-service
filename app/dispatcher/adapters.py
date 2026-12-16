@@ -580,6 +580,20 @@ class ReplyQueueAdapter(_TaskQueueAdapter):
             return "exists(select 1 from task_inputs current_input where current_input.id=tasks.current_input_id and current_input.channel in ('dingtalk','wechat'))"
         return f"{alias}.channel in ('dingtalk','wechat')"
 
+    def unclaimed_due_tasks(self, now: datetime) -> list[tuple[int, str]]:
+        """Describe due Reply Tasks that still need this dispatcher."""
+        due, params = self._due(_sqlite_time(now))
+        with self.store._connect() as db:
+            return [
+                (int(row["id"]), str(row["conversation_title"] or ""))
+                for row in db.execute(
+                    f"select task.id, task.conversation_title from ({self.source}) task "
+                    f"where {due} and task.status='pending' and coalesce(task.claim_owner,'')='' "
+                    "order by task.id",
+                    params,
+                )
+            ]
+
     def complete(self, envelope: DispatchEnvelope, *, owner: str, now: datetime) -> None:
         with self.store._immediate_write_transaction() as db:
             _complete_ledger_in_db(db, envelope=envelope, owner=owner, now=_sqlite_time(now))

@@ -8,6 +8,8 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
 
@@ -15,6 +17,7 @@ POLL_INTERVAL_SECONDS = 0.2
 SHUTDOWN_GRACE_SECONDS = 1.0
 CHILD_RESTART_DELAY_SECONDS = 1.0
 SERVICE_STARTUP_READY_ENV = "CEO_SERVICE_STARTUP_READY_FD"
+SERVICE_WORKER_COMPONENT = "service-worker"
 SYSTEM_PROXY_CONFIGURED_ENV = "CEO_SYSTEM_PROXY_CONFIGURED"
 SYSTEM_PROXY_ENV_KEYS = frozenset({
     "http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "no_proxy", "NO_PROXY",
@@ -68,6 +71,7 @@ def run_supervisor(
     popen: Callable[..., subprocess.Popen] = subprocess.Popen,
     sleep: Callable[[float], None] = time.sleep,
     monotonic: Callable[[], float] = time.monotonic,
+    report_worker_exit: Callable[[str], None] | None = None,
 ) -> int:
     shutdown_requested = False
 
@@ -110,9 +114,11 @@ def run_supervisor(
                     pass_fds=(ready_write_fd,),
                     env=child_env,
                 )
-            except OSError:
+            except OSError as exc:
                 os.close(ready_read_fd)
                 os.close(ready_write_fd)
+                if report_worker_exit is not None:
+                    report_worker_exit(f"无法启动任务工作进程（{type(exc).__name__}）")
                 sleep(CHILD_RESTART_DELAY_SECONDS)
                 continue
             finally:
@@ -135,6 +141,8 @@ def run_supervisor(
             stop_children((child,), sleep=sleep, monotonic=monotonic)
             children.pop("worker")
             if not shutdown_requested:
+                if report_worker_exit is not None:
+                    report_worker_exit("任务工作进程在完成启动恢复前退出")
                 print(
                     "service exited before startup recovery was ready; restarting",
                     flush=True,
@@ -173,6 +181,8 @@ def run_supervisor(
                         flush=True,
                     )
                     if name == "worker":
+                        if report_worker_exit is not None:
+                            report_worker_exit(f"任务工作进程已退出（退出码 {returncode}）")
                         email_worker = children.pop("email-worker", None)
                         if email_worker is not None:
                             stop_children((email_worker,), sleep=sleep, monotonic=monotonic)
@@ -236,6 +246,29 @@ def build_env_migration_command() -> list[str]:
     return [sys.executable, "-m", "app.agent_runtime_migration"]
 
 
+def _record_worker_exit(database: Path, detail: str) -> None:
+    if not database.is_file():
+        return
+    try:
+        from app.store import AutoReplyStore
+
+        store = AutoReplyStore(database, busy_timeout_seconds=1)
+        component = next((row for row in store.list_service_health_components()
+                          if row["component"] == SERVICE_WORKER_COMPONENT), None)
+        existing_failure_at = (
+            component["latest_error_at"] if component and component["state"] == "degraded" else ""
+        )
+        store.set_service_health_component(
+            SERVICE_WORKER_COMPONENT, state="degraded", status="failed",
+            detail=detail, latest_error=detail,
+            latest_error_at=existing_failure_at or datetime.now(UTC).isoformat(),
+        )
+        if not existing_failure_at:
+            store.record_error(None, None, SERVICE_WORKER_COMPONENT, detail)
+    except Exception as exc:  # reporting must not interrupt the supervisor's restart
+        print(f"could not record worker exit health: {type(exc).__name__}", flush=True)
+
+
 def main() -> int:
     args = build_parser().parse_args()
     if args.system_proxy:
@@ -249,6 +282,7 @@ def main() -> int:
         build_child_command("service", args),
         build_child_command("audit-web", args),
         build_child_command("email-worker", args),
+        report_worker_exit=partial(_record_worker_exit, args.db),
     )
 
 

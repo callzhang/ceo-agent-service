@@ -265,7 +265,7 @@ export interface HistoryItem { id: string; occurred_at: string; title: string; t
 /** One History type as the service names it (Derek 2026-09-25: the filter lists every kind of work the service runs). */
 export interface HistoryTypeOption { value: string; label: string; }
 export interface HistoryChart { labels: string[]; series: Array<{ name: string; data: number[] }>; total: number; range: string; }
-export interface AttentionItem { statuses?: string[]; id: string; category: string; root_cause: string; context: string; severity: string; count: number; summary: unknown; error: unknown; detail_label: string; detail: unknown; updated_at: string; links: Array<{ label: string; href: string }>; }
+export interface AttentionItem { affectedTasks?: Array<{ id: number; title: string; href: string }>; statuses?: string[]; id: string; category: string; root_cause: string; context: string; severity: string; count: number; summary: unknown; error: unknown; detail_label: string; detail: unknown; updated_at: string; links: Array<{ label: string; href: string; reminderId?: string }>; }
 export interface FeedbackReference { label: string; route: string; }
 export interface FeedbackProcessingRound {
   id: number;
@@ -347,6 +347,19 @@ export interface StatusEmailHealth {
   accounts: StatusEmailHealthEntry[];
   checks: StatusEmailHealthEntry[];
 }
+interface StatusAttentionRow {
+  category: string;
+  id: string;
+  status: string;
+  context: string;
+  summary: string;
+  updated_at: string;
+  error: string;
+  error_code?: string | null;
+  root_cause?: string | null;
+  detail_url?: string | null;
+  affected_tasks?: Array<{ id: number; title: string; detail_url: string }>;
+}
 export interface WorkerStatus {
   service: StatusService;
   system_health: StatusSystemHealth;
@@ -356,8 +369,8 @@ export interface WorkerStatus {
   wechat: { reader: { enabled: boolean; status: string; error: string }; sender: { enabled: boolean; status: string; error: string }; preflight: { status: string; error: string }; account: { ready: boolean; account_id: string } };
   queues: Array<{ name: string; table: string; counts: Record<string, number>; pending: number; processing: number; failed: number; retryable: number; latest_updated_at: string; latest_error: string }>;
   dispatcher_queues: StatusDispatcherQueue[];
-  attention_rows: Array<{ category: string; id: string; status: string; context: string; summary: string; updated_at: string; error: string; error_code?: string | null; root_cause?: string | null; detail_url?: string | null }>;
-  human_decision_rows?: Array<{ category: string; id: string; status: string; context: string; summary: string; updated_at: string; error: string; error_code?: string | null; root_cause?: string | null; detail_url?: string | null; detail_label: string; detail: string }>;
+  attention_rows: StatusAttentionRow[];
+  human_decision_rows?: Array<StatusAttentionRow & { detail_label: string; detail: string }>;
   database: { path: string };
   summary: { queue_count: number; pending: number; processing: number; failed: number; retryable: number; attention: number };
 }
@@ -977,16 +990,6 @@ export function getEmailClassification(id: string, signal?: AbortSignal) {
   });
 }
 
-export function getEmailUnsubscribeEntryUrl(id: string, signal?: AbortSignal) {
-  return request<unknown>(`/api/console/email/classifications/${id}/unsubscribe-entry`, { signal }).then((value) => {
-    const payload = asRecord(value);
-    if (payload.ok !== true || typeof payload.entry_url !== "string" || !payload.entry_url) {
-      throw new Error("invalid unsubscribe entry response");
-    }
-    return payload.entry_url;
-  });
-}
-
 export function confirmEmailClassification(
   id: string,
   category: string,
@@ -1168,10 +1171,28 @@ export function getHistoryChart(range = "24h", signal?: AbortSignal) {
   });
 }
 
+export function closeOperatorReminder(id: string, note = "") {
+  return request<{ token: string }>(`/api/console/attention/reminders/${encodeURIComponent(id)}/close`, {
+    method: "POST", body: JSON.stringify({ note }),
+  });
+}
+
+export function undoOperatorReminder(id: string, token: string) {
+  return request<{ token: string }>(`/api/console/attention/reminders/${encodeURIComponent(id)}/undo`, {
+    method: "POST", body: JSON.stringify({ token }),
+  });
+}
+
+export function checkOperatorReminder(id: string, minutesUrl = "") {
+  return request<{ closed: boolean }>(`/api/console/attention/reminders/${encodeURIComponent(id)}/check`, {
+    method: "POST", body: JSON.stringify({ minutes_url: minutesUrl }),
+  });
+}
+
 export function listAttention(signal?: AbortSignal) {
   return request<ConsoleList<Record<string, unknown>>>("/api/console/attention", { signal }).then((page) => ({
     ...page,
-    items: page.items.map((value) => {
+    items: page.items.map((value): AttentionItem => {
       const row = asRecord(value);
       const records = Array.isArray(row.records) ? row.records : [];
       const links = records.map((record) => {
@@ -1183,9 +1204,14 @@ export function listAttention(signal?: AbortSignal) {
           : detailUrl.startsWith("/meeting-attempts/")
             ? `查看 Meeting Attempt #${detailUrl.split("/").pop()}`
             : displayValue(item.category) === "Service error" ? "查看错误详情" : "查看详情";
-        return { label, href: detailUrl };
-      }).filter((link): link is { label: string; href: string } => Boolean(link));
-      return { statuses: [...new Set(records.map((record) => displayValue(asRecord(record).status)))], id: `${displayValue(row.category)}:${displayValue(row.root_cause)}:${displayValue(row.context)}`, category: displayValue(row.category), root_cause: displayValue(row.root_cause), context: displayValue(row.context), severity: displayValue(row.severity), count: Number(row.count || records.length), summary: row.summary, error: row.error, detail_label: displayValue(row.detail_label || "状态"), detail: row.detail ?? row.error, updated_at: displayValue(row.updated_at), links } satisfies AttentionItem;
+        const reminderId = typeof item.reminder_id === "string" && item.reminder_id ? item.reminder_id : undefined;
+        return { label, href: detailUrl, reminderId };
+      }).filter((link) => link !== null);
+      const affectedTasks = (Array.isArray(row.affected_tasks) ? row.affected_tasks : []).map((item) => {
+        const task = asRecord(item);
+        return { id: Number(task.id), title: displayValue(task.title), href: String(task.detail_url || "") };
+      }).filter((task) => task.id > 0 && task.href);
+      return { affectedTasks, statuses: [...new Set(records.map((record) => displayValue(asRecord(record).status)))], id: `${displayValue(row.category)}:${displayValue(row.root_cause)}:${displayValue(row.context)}`, category: displayValue(row.category), root_cause: displayValue(row.root_cause), context: displayValue(row.context), severity: displayValue(row.severity), count: Number(row.count || records.length), summary: row.summary, error: row.error, detail_label: displayValue(row.detail_label || "状态"), detail: row.detail ?? row.error, updated_at: displayValue(row.updated_at), links };
     }),
   }));
 }
@@ -1290,9 +1316,14 @@ function dispatcherQueueStatus(value: unknown): value is StatusDispatcherQueue {
 
 function attentionRow(value: unknown, detailFields: string[]): boolean {
   const fields = ["category", "id", "status", "context", "summary", "updated_at", "error", ...detailFields];
-  const row = exactRecord(value, fields, ["error_code", "root_cause", "detail_url"]);
+  const diagnostics = ["error_code", "root_cause", "detail_url"];
+  const row = exactRecord(value, fields, [...diagnostics, "affected_tasks"]);
   return row !== null && strings(row, fields)
-    && ["error_code", "root_cause", "detail_url"].every((key) => !(key in row) || row[key] === null || typeof row[key] === "string");
+    && diagnostics.every((key) => !(key in row) || row[key] === null || typeof row[key] === "string")
+    && (!("affected_tasks" in row) || (Array.isArray(row.affected_tasks) && row.affected_tasks.every((value) => {
+      const task = exactRecord(value, ["id", "title", "detail_url"]);
+      return task !== null && Number.isInteger(task.id) && strings(task, ["title", "detail_url"]);
+    })));
 }
 
 function workerStatus(value: unknown): value is WorkerStatus {
@@ -1451,7 +1482,7 @@ export function listWechatTargets(params: Record<string, string | number | undef
 export function saveWechatReplyScope(accountId: string, targets: WechatScopeTarget[]) {
   return command("/api/console/wechat/reply-scope", { account_id: accountId, targets });
 }
-const wechatReplyDraftsPath = "/api/console/wechat/reply-drafts";
+const wechatReplyDraftsPath = "/api/console/channels/wechat/reply-drafts";
 
 export function getWechatReplyDrafts(signal?: AbortSignal) {
   return request<ConsoleResource<WechatReplyDrafts>>(wechatReplyDraftsPath, { signal });

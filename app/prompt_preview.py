@@ -13,7 +13,7 @@ from app.consumer_agent import (consumer_developer_sections_by_runtime, audit_de
 from app.business_skills import frozen_task_skill_binding, frozen_task_skill_names, render_task_skill_discovery
 from app.prompt_composition import (PromptSection, append_runtime_context, load_prompt_configuration,
     prompt_section_facts, render_prompt_sections)
-from app.runtime_prompt_context import render_runtime_context, runtime_prompt_snapshot
+from app.runtime_prompt_context import render_runtime_context, runtime_prompt_snapshot, runtime_turn_input
 from app.store import AgentRole, AutoReplyStore
 from app.task_artifacts import task_artifact_directory
 
@@ -210,6 +210,7 @@ def current_prompt_preview(
     developer = append_runtime_context(developer, runtime_context)
     result.update(runtime_prompt_snapshot(role=role, route=route, runtime_attempt_id=0, task=task,
         developer_instructions=developer, task_prompt=prompt, runtime_context=runtime_context, current_time=rendered_at,
+        submitted_input=runtime_turn_input(route, task_prompt=prompt, developer_instructions=developer),
         invocation_facts={"prompt_configuration": fingerprints,
                           "prompt_sections": prompt_section_facts(developer_sections, task_sections)}))
     result.pop("type")

@@ -60,6 +60,7 @@ from app.email_unsubscribe import (
     ConnectedMailboxOtp,
     EmailOtpChallenge,
     UnsubscribeAuthenticationEvidence,
+    UnsubscribeOperationKind,
     extract_unsubscribe_entries,
 )
 from app.email_unsubscribe_audit import EmailUnsubscribeAuditOperation
@@ -5370,6 +5371,7 @@ def test_build_audited_email_unsubscribe_operation_wires_real_runtime_seams(
     effect = SimpleNamespace(
         account_id="account-1",
         entry_reference=entry.reference,
+        operations=(),
     )
     owner = {"owner_id": "audit", "generation": 1, "lease_token": "lease"}
     assert (
@@ -5390,6 +5392,13 @@ def test_build_audited_email_unsubscribe_operation_wires_real_runtime_seams(
     assert callable(operation.open_user_handoff)
     assert "automatic" not in execution_calls[0][2]
     assert execution_calls[0][2]["executed_prefix_length"] == 0
+    assert execution_calls[0][2]["one_click_judge"] is None
+
+    judge = object()
+    monkeypatch.setattr(module, "_build_email_unsubscribe_page_judge", lambda *_args: judge)
+    effect.operations = (SimpleNamespace(kind=UnsubscribeOperationKind.POST_ONE_CLICK),)
+    operation.execute_effect(effect, (entry,), owner=owner, executed_prefix_length=0)
+    assert execution_calls[1][2]["one_click_judge"] is judge
 
 
 def test_execution_resolves_selected_candidate_before_executing(
@@ -9998,8 +10007,10 @@ def test_email_agent_consumer_defers_transient_provider_failures_with_backoff():
         def claim_reply_tasks(self, limit, *, channel):
             return [task]
 
-        def defer_reply_task(self, task_id, error, *, expected_execution_generation, available_at):
-            calls.append(("defer", task_id, error, expected_execution_generation, bool(available_at)))
+        def defer_reply_task(
+            self, task_id, error, *, expected_execution_generation, available_at, refund_attempt=True,
+        ):
+            calls.append(("defer", task_id, error, expected_execution_generation, bool(available_at), refund_attempt))
 
         def fail_reply_task(self, *args, **kwargs):
             calls.append(("fail", args))
@@ -10016,7 +10027,7 @@ def test_email_agent_consumer_defers_transient_provider_failures_with_backoff():
         max_cycles=1,
     )
 
-    assert calls == [("defer", 51, "email_provider_transient:TimeoutError", "generation-51", True)]
+    assert calls == [("defer", 51, "email_provider_transient:TimeoutError", "generation-51", True, False)]
 
 
 def test_email_agent_consumer_fails_transient_provider_error_after_retry_budget():
@@ -10050,7 +10061,7 @@ def test_email_agent_consumer_fails_transient_provider_error_after_retry_budget(
         max_cycles=1,
     )
 
-    assert calls == [("fail", 52, "email_consumer_runtime_error:ConnectionResetError", "generation-52")]
+    assert calls == [("fail", 52, "email_provider_transient:ConnectionResetError", "generation-52")]
 
 
 def test_email_agent_consumer_leaves_superseded_task_to_its_new_generation():
@@ -10487,3 +10498,33 @@ def test_classification_worker_shows_the_agent_the_owners_similar_labels(tmp_pat
     assert [item["category"] for item in seen["similar_examples"]] == ["work"]
     assert seen["similar_examples"][0]["subject"] == "Launch decision earlier"
     clear_cache()
+
+
+def test_direct_unsubscribe_selects_the_configured_ego_space(monkeypatch, tmp_path):
+    from app import agent_runtime_production, email_unsubscribe_direct, email_worker
+
+    context = SimpleNamespace(
+        email_store=SimpleNamespace(
+            get_account=lambda _id: {"email_address": "mailbox@example.com"},
+            get_classification=lambda _id: {
+                "account_id": "account", "stable_message_identity": "message",
+                "recipients": ["recipient@example.com"],
+            },
+        ),
+        task_store=object(), browser_profile=object(), source_factory=object(),
+        browser_session_manager=object(), resolve_entries=lambda _effect: (),
+    )
+    monkeypatch.setattr(email_worker, "_build_email_unsubscribe_context", lambda _settings: context)
+    monkeypatch.setattr(email_worker, "_build_connected_mailbox_otp_resolver", lambda *_args: None)
+    monkeypatch.setattr(agent_runtime_production, "build_production_routed_codex_execution", lambda **_kwargs: object())
+    monkeypatch.setattr(email_unsubscribe_direct, "run_unsubscribe_in_dedicated_profile",
+                        lambda *args, **kwargs: kwargs)
+    worker = email_worker.build_direct_email_unsubscribe_operation(SimpleNamespace(workspace=tmp_path))
+    result = worker.run_effect(
+        SimpleNamespace(account_id="account", classification_id=7, stable_message_identity="message",
+                        action_identity="unsubscribe"),
+        object(), one_click_verified=False,
+    )
+    assert result["ego_window"] is True
+    assert result["session_manager"] is context.browser_session_manager
+    assert result["unsubscribe_recipient"] == "recipient@example.com"

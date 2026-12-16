@@ -35,7 +35,8 @@ Interpret event and participant times using source-supported timezones and the m
 - Convert the invitation start time to the principal's local timezone. If it starts after 23:00 and overlaps any active occupied event, decline the new invitation directly and notify the verified new inviter that a conflicting local-night commitment prevents attendance; do not compare meeting importance.
 - When two meetings overlap, compare their purpose, urgency, required participants, ownership, and the principal's required contribution from live event details. Do not decide from a title alone.
 - If the existing meeting is more important, keep it, decline the new invitation, and notify the verified new inviter with the concrete conflict reason.
-- If the new meeting is more important, accept it, decline the existing meeting, and notify the verified existing inviter with the concrete conflict reason.
+- If the new meeting is more important, accept it if the principal is an invitee. Decline the existing meeting and notify its verified inviter only if the principal is an invitee of that meeting.
+- DingTalk invitation responses apply to invitees. When the live event shows the principal is its organizer (`organizer.self` or the organizer’s stable ID), keep that event as a real conflict and explain the overlap. Leave its RSVP alone. Moving or canceling an organized event is a separate scheduling decision.
 - If the available facts cannot establish which meeting is more important, do not accept or decline either one. Notify the verified new inviter about the conflict and ask them to coordinate with the existing inviter or provide the missing importance reason; then reassess from the new facts.
 - A missing description alone is not a reason to clarify. Decide from the other confirmed facts when they establish the value.
 - A title can establish the attendance value by itself, and then the inviter is not asked why the principal should attend or what input is expected. Accept, subject to the hard boundaries and conflict rules above, when the title does either of these:
@@ -59,6 +60,7 @@ Interpret event and participant times using source-supported timezones and the m
 | `clear_value` | `accept` | `no` | Propose acceptance. |
 | `clear_value_already_accepted` | `accept_already_confirmed` | `no` | Reread the live event, preserve the accepted state, and perform no duplicate calendar write. |
 | `worth_holding_but_uncertain` | `tentative` | `no` | Propose a tentative hold. |
+| `self_organized_conflict` | `report_conflict` | `no` | Keep the organized event in the conflict analysis and report the overlap without an RSVP action on it. |
 | `no_principal_input_needed` | `decline` | `no` | Propose decline. |
 | `missing_attendance_value` | `clarify_inviter` | `yes` | Ask what decision or input is required. |
 | `missing_description_but_clear_title` | `accept` | `no` | Do not clarify only for the description. |

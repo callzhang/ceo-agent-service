@@ -160,7 +160,8 @@ def test_readback_failure_never_dispatches_again(tmp_path):
     assert adapter.sends == 1
 
 
-def test_exact_native_readback_confirms_reply_without_task_id_and_strips_feedback_suffix(monkeypatch):
+@pytest.mark.parametrize("footer_mode", ["omitted", "retained", "changed"])
+def test_exact_native_readback_confirms_reply_without_task_id(monkeypatch, footer_mode):
     client = DwsClient()
     conversation = DingTalkConversation(open_conversation_id="cid", title="Group", single_chat=False, unread_point=0)
     trigger = DingTalkMessage(
@@ -168,13 +169,19 @@ def test_exact_native_readback_confirms_reply_without_task_id_and_strips_feedbac
         single_chat=False, sender_name="Mina", create_time="2026-10-01T21:00:00Z", content="Status?",
     )
     authored = "@Mina Public status"
-    outbound = (
-        "@Mina Public status\n\n反馈：[👍 有帮助](https://example.test/api/dingtalk-feedback-spike?feedback_token=x)"
+    footer = (
+        "反馈：[👍 有帮助](https://example.test/api/dingtalk-feedback-spike?feedback_token=x)"
         "｜[👎 需改进](https://example.test/api/dingtalk-feedback-spike?feedback_token=y)"
     )
+    outbound = f"{authored}\n\n{footer}"
+    rendered = "@Mina  Public status"
+    if footer_mode == "changed":
+        footer = footer.replace("feedback_token=y", "feedback_token=z")
+    if footer_mode != "omitted":
+        rendered += f"  \n{footer}"
     message = trigger.model_copy(update={
         "open_message_id": "sent-id", "quoted_message_id": "trigger",
-        "sender_user_id": "self", "content": "@Mina  Public status",
+        "sender_user_id": "self", "content": rendered,
     })
     monkeypatch.setattr(client, "read_complete_group_messages_in_window", lambda *args: [message])
     monkeypatch.setattr(client, "get_current_user_id", lambda: "self")
@@ -182,10 +189,13 @@ def test_exact_native_readback_confirms_reply_without_task_id_and_strips_feedbac
     receipt = client.reconcile_reply_to_trigger(conversation, trigger, outbound)
 
     assert receipt is not None
+    if footer_mode == "changed":
+        assert receipt["errorCode"] == "complete_readback_no_exact_match"
+        return
     assert receipt["result"]["openMessageId"] == "sent-id"
     assert receipt["readbackVerification"]["quotedMessageId"] == "trigger"
     assert client.verify_message_send_result(receipt)["state"] == "sent"
-    assert authored in outbound
+    assert receipt["readback"]["content"] == rendered
 
 
 @pytest.mark.parametrize("field,value", [

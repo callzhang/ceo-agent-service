@@ -40,6 +40,7 @@ from app.email_important import ImportantSignals
 from app.email_classifier_runtime import EmailClassifierRuntimeMode
 from app.email_training_snapshot import build_folder_training_snapshot
 from app.email_store import (
+    DIRECT_ACTION_MAX_ATTEMPTS,
     EMAIL_UNSUBSCRIBE_EFFECT_SQL,
     EMAIL_UNSUBSCRIBE_STEP_SQL,
     EmailFolderBindingConflict,
@@ -265,20 +266,43 @@ def _signal_failed_move_plan(
     )
 
 
-def test_processing_progress_counts_a_failed_action_the_way_the_list_filter_does(tmp_path: Path):
+@pytest.mark.parametrize(
+    ("error", "will_retry"),
+    [
+        ("provider_read_failed:ImapMessageUnavailable", True),
+        ("provider_read_failed:ImapPermissionsError", False),
+    ],
+)
+def test_processing_progress_counts_a_failed_action_the_way_the_list_filter_does(
+    tmp_path: Path, error: str, will_retry: bool,
+):
     client, store, identity = _signal_client(tmp_path, _FakeSignalProvider(set()))
-    # The failure is long past (outside the 24-hour window) and still failed.
-    _signal_failed_move_plan(
-        store, identity, attempts=3, error="provider_read_failed:ImapMessageUnavailable"
-    )
+    # The failure is outside the 24-hour window and the normal retry budget is spent.
+    _signal_failed_move_plan(store, identity, attempts=DIRECT_ACTION_MAX_ATTEMPTS, error=error)
 
     progress = client.get("/api/console/email/processing-progress").json()
-    listed = client.get("/api/console/email/classifications?status=processed&action_status=failed").json()
+    endpoint = "/api/console/email/classifications?status=processed&action_status="
+    listed = client.get(endpoint + "failed").json()
+    retriable = client.get(endpoint + "failed_retriable").json()
+    not_retriable = client.get(endpoint + "failed_not_retriable").json()
+    (state,) = store.list_mailbox_action_states([identity])[identity]
 
     assert progress["provider_actions"]["failed"] == 1 == listed["meta"]["total"]
-    # Exhausted with no service-transient reason recognized: not retriable.
-    assert progress["provider_actions"]["failed_not_retriable"] == 1
-    assert progress["provider_actions"]["failed_retriable"] == 0
+    assert state["retriable"] is will_retry
+    assert progress["provider_actions"]["failed_retriable"] == retriable["meta"]["total"] == int(will_retry)
+    assert progress["provider_actions"]["failed_not_retriable"] == not_retriable["meta"]["total"] == int(not will_retry)
+    from app.audit_web import _email_action_queue_snapshot, _queue_attention_rows
+    from app.store import AutoReplyStore
+
+    with store._connect() as db:
+        queue = _email_action_queue_snapshot(db)
+    assert queue["retryable"] == int(will_retry)
+    assert queue["failed"] == int(not will_retry)
+    attention = _queue_attention_rows(AutoReplyStore(store.path))
+    assert sum(row["category"] == "Email action" for row in attention) == int(not will_retry)
+
+    retry = store.claim_next_direct_action(claimed_at="2026-09-22T07:00:00+00:00")
+    assert (retry is not None) is will_retry
 
 
 def test_processing_progress_and_the_list_filter_split_failed_actions_by_whether_they_retry(tmp_path: Path):
@@ -2812,6 +2836,13 @@ def test_email_unsubscribe_entry_url_requires_explicit_verified_receipt(
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
     assert response.json() == {"ok": True, "entry_url": fixture.entry_url}
+    opened = fixture.client.get(
+        f"/api/console/email/classifications/{fixture.classification_id}/unsubscribe-entry?navigate=true",
+        follow_redirects=False,
+    )
+    assert opened.status_code == 303
+    assert opened.headers["location"] == fixture.entry_url
+    assert opened.headers["referrer-policy"] == "no-referrer"
 
     with fixture.store._connect(foreign_keys=False) as db:
         source_rowid = db.execute(
@@ -4745,20 +4776,46 @@ def test_the_detail_carries_the_mailbox_actions_of_the_message(tmp_path: Path) -
     assert item["mailbox_actions"] == [{"type": "move", "status": "pending", "error": ""}]
 
 
-def test_a_failed_action_says_whether_it_will_be_retried() -> None:
-    from app.email_store import _direct_action_retry_outlook as outlook
+@pytest.mark.parametrize(
+    ("attempts", "retryable_last", "operation", "error", "retriable", "note"),
+    [
+        (1, True, "READ", "imap_timeout", True, f"将自动重试（已试 1/{DIRECT_ACTION_MAX_ATTEMPTS} 次）"),
+        (1, False, "READ", "imap_timeout", False, "这个错误不可重试"),
+        (
+            DIRECT_ACTION_MAX_ATTEMPTS, False, "READ", "provider_read_failed:ImapMessageUnavailable",
+            True, f"已试 {DIRECT_ACTION_MAX_ATTEMPTS} 次，稍后仍会自动再试",
+        ),
+        (
+            DIRECT_ACTION_MAX_ATTEMPTS, False, "READ", "imap_timeout",
+            False, f"已试 {DIRECT_ACTION_MAX_ATTEMPTS} 次仍失败，不再自动重试",
+        ),
+        (
+            DIRECT_ACTION_MAX_ATTEMPTS, False, "move_readback_unresolved",
+            "provider_apply_failed:ImapMoveOutcomeUnknown", False, "原邮件移动结果仍待核实",
+        ),
+    ],
+)
+def test_a_failed_action_says_whether_it_will_be_retried(
+    tmp_path: Path, attempts: int, retryable_last: bool, operation: str, error: str,
+    retriable: bool, note: str,
+) -> None:
+    store = _store_with_three_classifications(tmp_path)
+    plan_id = store.get_classification(102)["current_action_plan_id"]
+    (action_id,) = store.direct_action_ids_for_plan(plan_id)
+    fail_action(
+        store, action_id, attempts=attempts, retryable_last=retryable_last,
+        error=error, provider_operation=operation,
+    )
+    client = TestClient(FastAPI())
+    register_email_routes(client.app, lambda: store)
 
-    def failed(attempts, next_at, *, error="provider_read_failed:ImapConnectionError", operation="READ", action="move"):
-        return {"attempt_count": attempts, "next_attempt_at": next_at, "error": error,
-                "provider_operation": operation, "action_type": action}
+    response = client.get("/api/console/email/classifications/102")
 
-    assert outlook(failed(1, "2099-01-01T00:00:00+00:00")) == {
-        "retriable": True, "retry_note": "将自动重试（已试 1/4 次）"}
-    assert outlook(failed(1, "")) == {"retriable": False, "retry_note": "这个错误不可重试"}
-    assert outlook(failed(4, "", error="provider_read_failed:ImapMessageUnavailable"))["retriable"] is True
-    assert outlook(failed(4, "", error="provider_read_failed:ImapMessageUnavailable", action="move"))["retriable"] is True
-    # A trash whose message is briefly unreadable keeps being tried after the budget.
-    assert outlook(failed(4, "", error="provider_read_failed:ImapMessageUnavailable", action="trash"))["retriable"] is True
+    assert response.status_code == 200
+    assert response.json()["item"]["mailbox_actions"] == [{
+        "type": "move", "status": "failed", "error": error,
+        "retriable": retriable, "retry_note": note,
+    }]
 
 
 def test_a_listed_message_carries_its_mailbox_actions_and_why_one_failed(tmp_path: Path) -> None:

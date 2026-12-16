@@ -2303,6 +2303,87 @@ def test_finalize_orchestration_preserves_independently_recorded_delivery(
         assert raw[0] == "" and raw[1] == oa_receipt_id
 
 
+@pytest.mark.parametrize(
+    ("operation", "previous_approval", "expected_status"),
+    [
+        ("comment", False, "pending"), ("review", False, "pending"),
+        ("approve", False, "done"), ("comment", True, "done"), ("review", True, "done"),
+    ],
+)
+def test_oa_orchestration_preserves_followup_received_during_review(
+    tmp_path: Path, operation: str, previous_approval: bool, expected_status: str,
+) -> None:
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    source = {
+        "conversation_id": "oa_pending_scan:proc-1",
+        "conversation_title": "审批待办",
+        "single_chat": True,
+        "trigger_create_time": "2026-12-06 10:00:00",
+        "trigger_sender": "Derek OA",
+        "oa_url": "https://aflow.dingtalk.com/detail?procInstId=proc-1&taskId=task-1",
+    }
+    task = store.ensure_reply_task(
+        **source, trigger_message_id="oa-1", trigger_text="初次审阅",
+    )
+    claimed = store.claim_reply_task(task.id)
+    assert claimed is not None
+    audit = _claim_audit_run(store, task.id, claimed.execution_generation, owner="audit").run
+    audit = store.complete_agent_run(audit.id, {"outcome": "executed"}, owner="audit")
+    if previous_approval:
+        from app.action_entity_storage import append_action_receipt, create_action
+
+        with store._connect() as db:
+            action = create_action(db, values={
+                "operation": "approve", "status": "done",
+                "business_object_key": claimed.business_object_key,
+                "action_identity": "oa-approve", "external_action_key": "verified-approval",
+            })
+            append_action_receipt(db, action["id"], values={
+                "operation": "approve", "status": "verified", "agent_run_id": audit.id,
+            })
+    updated = store.ensure_reply_task(
+        **source, trigger_message_id="oa-2", trigger_text="增加了审批依据",
+    )
+    assert updated.id == claimed.id
+    assert updated.input_version > claimed.input_version
+
+    send_status = "skipped" if operation == "review" else "completed"
+    attempt_id = store.finalize_orchestrated_reply_task(
+        task_id=claimed.id,
+        expected_execution_generation=claimed.execution_generation,
+        run_id=audit.id,
+        task_status="done",
+        task_error="",
+        available_at="",
+        conversation_id=claimed.conversation_id,
+        conversation_title=claimed.conversation_title,
+        trigger_message_id=claimed.trigger_message_id,
+        trigger_sender=claimed.trigger_sender,
+        trigger_text=claimed.trigger_text,
+        audit_tool_events_json="[]",
+        audit_summary="已核实本轮结果。",
+        send_status=send_status,
+        send_error="",
+        channel=claimed.channel,
+        oa_action=operation,
+    )
+
+    attempt = store.get_reply_attempt(attempt_id)
+    assert attempt is not None
+    assert (attempt.trigger_message_id, attempt.oa_action, attempt.send_status) == (
+        "oa-1", operation, send_status,
+    )
+    current = store.get_reply_task(task.id)
+    assert current is not None
+    assert current.status == expected_status
+    if expected_status == "pending":
+        next_claim = store.claim_reply_task(task.id)
+        assert next_claim is not None
+        assert next_claim.execution_generation != claimed.execution_generation
+        assert next_claim.trigger_message_id == "oa-2"
+        assert next_claim.trigger_text == "增加了审批依据"
+
+
 def test_finalize_orchestration_never_projects_failed_current_run_as_done(
     tmp_path: Path,
 ) -> None:
@@ -9859,7 +9940,11 @@ def test_scheduled_service_incident_resolution_uses_task_history_index(tmp_path,
     statement = next(sql for sql in statements if "update actions as error_event" in sql)
     with store._connect() as db:
         plan = [row[3] for row in db.execute("explain query plan " + statement)]
-    assert any("SEARCH run" in step and "scheduled_task_id=?" in step for step in plan), plan
+    assert any("SEARCH" in step and "event_id=?" in step for step in plan), plan
+    assert any(
+        "SEARCH" in step and "idx_schedule_occurrences_latest" in step and "scheduled_task_id=?" in step
+        for step in plan
+    ), plan
 
 
 def test_resolve_errors_recovered_by_scheduled_service_command(tmp_path: Path):
@@ -9886,6 +9971,15 @@ def test_resolve_errors_recovered_by_scheduled_service_command(tmp_path: Path):
     )
     with store._immediate_write_transaction() as db:
         snapshot_id = intern_scheduled_config(db, ScheduledTaskSnapshot.from_task(task).to_json())
+        _insert_scheduled_occurrence(db, {
+            'event_id': 'event-failed',
+            'scheduled_task_id': task.id,
+            'trigger_kind': 'scheduled',
+            'scheduled_for': '2026-09-10T12:00:00+00:00',
+            'first_scheduled_for': '2026-09-10T12:00:00+00:00',
+            'dispatch_status': 'failed',
+            'snapshot_id': snapshot_id,
+        })
         parts, parameters = error_set_parts({"created_at": "2026-09-10 12:00:00"})
         db.execute(
             f"update actions set {parts} where record_type='errors' and error_message_id='event-failed'",
@@ -9914,6 +10008,61 @@ def test_resolve_errors_recovered_by_scheduled_service_command(tmp_path: Path):
         "recovered by later successful scheduled service command"
     )
     assert unrelated.resolved_at == ""
+
+
+@pytest.mark.parametrize("already_deleted", [False, True])
+def test_retired_schedule_closes_only_its_failed_command_incidents(tmp_path, already_deleted):
+    from app.agent_cron.models import ScheduledTaskSnapshot
+    from app.scheduled_config_storage import intern_scheduled_config
+    from app.schedules_storage import delete_schedule
+
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    retired, inactive = [
+        store.create_scheduled_task(
+            name=name, command="scan-meetings-once", cron_expression="* * * * *", timezone_name="UTC",
+        )
+        for name in ("Retired scan", "Disabled scan")
+    ]
+    store.set_scheduled_task_enabled(inactive.id, enabled=False, expected_version=inactive.version)
+    for task in (retired, inactive):
+        event_id = f"failed:{task.id}"
+        store.record_error(
+            f"scheduled-task:{task.id}", event_id, "scheduled_task_service_command_failed", "scan failed",
+        )
+        with store._immediate_write_transaction() as db:
+            snapshot_id = intern_scheduled_config(db, ScheduledTaskSnapshot.from_task(task).to_json())
+            _insert_scheduled_occurrence(db, {
+                "event_id": event_id,
+                "scheduled_task_id": task.id,
+                "trigger_kind": "scheduled",
+                "scheduled_for": "2026-09-10T12:01:00+00:00",
+                "first_scheduled_for": "2026-09-10T12:01:00+00:00",
+                "dispatch_status": "failed",
+                "snapshot_id": snapshot_id,
+            })
+    store.record_error(
+        f"scheduled-task:{retired.id}", f"failed:{inactive.id}",
+        "scheduled_task_service_command_failed", "different occurrence owner",
+    )
+
+    if already_deleted:
+        with store._immediate_write_transaction() as db:
+            delete_schedule(db, retired.id, retired.version, "2026-09-10T12:02:00+00:00")
+        assert store.resolve_errors_recovered_by_scheduled_service_command() == 1
+    else:
+        store.delete_scheduled_task(retired.id, expected_version=retired.version)
+    assert store.resolve_errors_recovered_by_scheduled_service_command() == 0
+
+    errors = store.list_errors()
+    closed = [error for error in errors if error.resolved_at]
+    assert [(error.message_id, error.detail, error.resolution) for error in closed] == [
+        (f"failed:{retired.id}", "scan failed", "scheduled service command retired"),
+    ]
+    with store._connect() as db:
+        assert db.execute(
+            "select dispatch_status from schedule_occurrences where event_id=?",
+            (f"failed:{retired.id}",),
+        ).fetchone()[0] == "failed"
 
 
 def test_resolve_errors_recovered_by_scheduled_reply_task(tmp_path: Path):
@@ -12993,3 +13142,30 @@ def test_requeue_reply_task_fails_stale_run_and_records_terminal_event(tmp_path)
             "retryable": True,
         })
     ]
+
+
+def test_operator_can_close_any_failed_reply_task_keeping_its_error(tmp_path: Path) -> None:
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    store.enqueue_reply_task(
+        conversation_id="cid-stale", conversation_title="Stale", single_chat=True,
+        trigger_message_id="msg-stale", trigger_create_time="2026-10-22 09:00:00",
+        trigger_sender="Casey", trigger_text="Old request",
+    )
+    [task] = store.claim_reply_tasks(limit=1)
+    with store._connect() as db:
+        _update_current_task8(
+            db, "reply_tasks", {"status": "failed", "error": "agent_reported_failure"},
+            where_sql="and id=?", parameters=(task.id,),
+        )
+
+    assert store.skip_unresolved_reply_task(
+        task.id, expected_execution_generation=task.execution_generation,
+        reason="Closed by Derek: stale failure from October.",
+    )
+    updated = store.get_reply_task(task.id)
+    assert updated is not None
+    assert (updated.status, updated.error) == ("skipped", "agent_reported_failure")
+    assert not store.skip_unresolved_reply_task(
+        task.id, expected_execution_generation=task.execution_generation,
+        reason="again",
+    )

@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -278,6 +279,12 @@ class DwsCalendarEvent(BaseModel):
     @property
     def has_description(self) -> bool:
         return bool(self.description.strip())
+
+    def is_organized_by(self, user_id: str) -> bool:
+        if self.organizer_details.get("self") is True:
+            return True
+        organizer_id = DwsClient._first_identifier(self.organizer_details, "userId", "userid", "user_id")
+        return bool(organizer_id and organizer_id == user_id)
 
 
 class DwsMinutesPermissionRequest(BaseModel):
@@ -1512,8 +1519,6 @@ class DwsClient:
             raise ValueError("DingTalk todo title is required")
         if not executor_user_id.strip():
             raise ValueError("DingTalk todo executor_user_id is required")
-        if not due.strip():
-            raise ValueError("DingTalk todo due is required")
         if priority not in {10, 20, 30, 40}:
             raise ValueError("DingTalk todo priority must be one of 10, 20, 30, 40")
         return [
@@ -1525,8 +1530,7 @@ class DwsClient:
             title,
             "--executors",
             executor_user_id,
-            "--due",
-            due,
+            *(["--due", due] if due.strip() else []),
             "--priority",
             str(priority),
             "--format",
@@ -1984,6 +1988,31 @@ class DwsClient:
             )
         )
         return self.parse_messages(payload, conversation_title="", single_chat=False)
+
+    def recent_group_activity(self) -> dict[str, datetime]:
+        """Last message time of the most recently active groups, one page.
+
+        DingTalk returns about seventy groups, newest first, and no usable next
+        page; that page is what meeting group discovery ranks by.
+        """
+        payload = self.run_json([
+            self.dws_bin, "chat", "+chat-list", "--page-size", "100", "--format", "json",
+        ])
+        chats = payload.get("chats") if isinstance(payload, dict) else None
+        if not isinstance(chats, list):
+            raise DwsError("group list response has no chats")
+        activity: dict[str, datetime] = {}
+        for chat in chats:
+            if not isinstance(chat, dict):
+                continue
+            group_id = str(chat.get("openConversationId") or "")
+            try:
+                last = datetime.fromisoformat(str(chat.get("lastMsgCreateAt") or ""))
+            except ValueError:
+                continue
+            if group_id and last.tzinfo is not None:
+                activity[group_id] = last
+        return activity
 
     def search_conversations(self, query: str) -> list[DingTalkConversation]:
         payload = self.run_json(self.build_search_conversations_command(query))
@@ -3279,6 +3308,47 @@ class DwsClient:
     def list_completed_todo_tasks(self, *, page: int = 1, size: int = 20) -> dict[str, Any]:
         return self.run_json(self.build_completed_todo_list_command(page=page, size=size))
 
+    def search_todo_tasks(self, title: str) -> list[dict[str, Any]]:
+        payload = self.run_json([
+            self.dws_bin, "todo", "+search", "--query", title, "--status", "false", "--format", "json",
+        ])
+        result = payload.get("data") if isinstance(payload, dict) else None
+        if (
+            not isinstance(result, dict) or result.get("complete") is not True
+            or not isinstance(result.get("todos"), list)
+        ):
+            raise DwsError("DingTalk TODO search did not return a complete task list")
+        return result["todos"]
+
+    def resolve_todo_executor_uid(self, *, user_id: str, name: str) -> str:
+        """Resolve the TODO executor identifier from a result binding both ID domains."""
+        payload = self.run_json([
+            self.dws_bin, "aisearch", "person", "--query", name,
+            "--dimension", "name", "--format", "json",
+        ])
+        results = payload.get("result") if isinstance(payload, dict) else None
+        if not isinstance(results, list) or payload.get("success") is not True:
+            raise DwsError("DingTalk directory did not return executor identity evidence")
+        uids = set()
+        for person in results:
+            if not isinstance(person, dict):
+                continue
+            evidence = person.get("_searchEvidence")
+            refs = evidence.get("identityRefs") if isinstance(evidence, dict) else None
+            if not isinstance(refs, list) or not any(
+                isinstance(ref, dict) and ref.get("domain") == "contact.userId" and ref.get("value") == user_id
+                for ref in refs
+            ):
+                continue
+            uids.update(
+                ref["value"] for ref in refs if isinstance(ref, dict)
+                and ref.get("domain") == "aisearch.actor"
+                and isinstance(ref.get("value"), str) and ref["value"].isdigit()
+            )
+        if len(uids) != 1:
+            raise DwsError("DingTalk directory did not uniquely bind the TODO executor to the enterprise user")
+        return uids.pop()
+
     def get_todo_task(self, task_id: str) -> dict[str, Any]:
         payload = self.run_json(self.build_todo_get_command(task_id))
         if not isinstance(payload, dict):
@@ -3692,13 +3762,13 @@ class DwsClient:
     ) -> dict[str, Any] | None:
         """Return a delivery proof only for one exact original-target readback.
 
-        The provider may omit the service feedback callback suffix when it
-        renders a reply. Compare the authored message body while preserving
-        the callback text in the stored outbound receipt.
+        The provider may omit the approved feedback suffix or retain it with
+        a different line break. Keep the original delivered text in the receipt.
         """
         from app.feedback_spike import message_body_without_feedback_callbacks
 
         authored_body = message_body_without_feedback_callbacks(text)
+        approved_footer = text[len(authored_body):].strip()
         mention = f"@{trigger.sender_name}"
         authored_start = authored_body.lstrip()
         already_mentions_trigger_sender = (
@@ -3718,11 +3788,18 @@ class DwsClient:
             conversation.open_conversation_id, trigger.create_time, end_time,
         )
         expected_body = "".join(expected_message_body.split())
+        normalized_footer = "".join(approved_footer.split())
+
+        def expected_rendered_body(content: str) -> str:
+            if content.rstrip().endswith(approved_footer):
+                return expected_body + normalized_footer
+            return expected_body
+
         matches = [
             message for message in messages
             if message.open_conversation_id == conversation.open_conversation_id
             and message.quoted_message_id == trigger.open_message_id
-            and "".join(message.content.split()) == expected_body
+            and "".join(message.content.split()) == expected_rendered_body(message.content)
             and not message.is_recalled()
             and self.is_current_user_message(message)
         ]
@@ -3751,7 +3828,7 @@ class DwsClient:
             "".join(message.content.split()).encode("utf-8")
         ).hexdigest()
         expected_digest = hashlib.sha256(
-            expected_body.encode("utf-8")
+            expected_rendered_body(message.content).encode("utf-8")
         ).hexdigest()
         return {
             "success": True,
@@ -4202,11 +4279,34 @@ class DwsClient:
         return robot_code
 
     def get_current_user_id(self) -> str:
+        return self.get_current_user_profile().user_id
+
+    def get_current_user_profile(self) -> DwsUserProfile:
         payload = self.run_json(self.build_get_current_user_command())
         profiles = self.parse_user_profiles(payload)
         if len(profiles) != 1:
             raise DwsError(f"expected one current user profile, got {len(profiles)}")
-        return profiles[0].user_id
+        return profiles[0]
+
+    def resolve_minutes_speaker_ids(self, union_ids: Sequence[str]) -> dict[str, str]:
+        """Read enterprise user IDs for native Minutes speakers using DingTalk's identity API."""
+        if not union_ids:
+            return {}
+        try:
+            token = self._read_dingtalk_app_access_token()
+        except DwsError as exc:
+            if exc.code == "dingtalk_app_credentials_unavailable":
+                return {}
+            raise
+        url = "https://oapi.dingtalk.com/topapi/user/getbyunionid?" + urlencode({"access_token": token})
+        mapped = {}
+        for union_id in dict.fromkeys(union_ids):
+            payload = self._http_json("POST", url, {"unionid": union_id})
+            result = payload.get("result")
+            user_id = result.get("userid") if isinstance(result, dict) else None
+            if payload.get("errcode") == 0 and isinstance(user_id, str) and user_id.strip():
+                mapped[union_id] = user_id.strip()
+        return mapped
 
     def get_user_profiles(self, user_ids: list[str]) -> list[DwsUserProfile]:
         if not user_ids:
@@ -4698,8 +4798,8 @@ class DwsClient:
                     **process_options,
                 )
 
-            # The headless OKR source can spawn Chrome.  Give this one local
-            # command tree its own session so a timeout cannot orphan Chrome.
+            # The headless OKR source can spawn Ego Lite.  Give this one local
+            # command tree its own session so a timeout cannot orphan the browser.
             process = subprocess.Popen(
                 command,
                 text=True,
@@ -4797,7 +4897,12 @@ class DwsClient:
 
     @staticmethod
     def _automatic_retry_allowed(command: list[str]) -> bool:
+        if command[1:4] == ["todo", "task", "create"]:
+            return False
         if len(command) >= 3 and command[1:3] == ["doc", "create"]:
+            return False
+        if command[1:4] == ["mail", "message", "batch-update"]:
+            # The Email worker verifies any ambiguous write through a separate read.
             return False
         if len(command) >= 4 and command[1:4] == ["chat", "message", "send"]:
             arguments = command[4:]

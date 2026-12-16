@@ -292,10 +292,10 @@ def _run_audit_with_replies(tmp_path, replies):
         )
 
     class AuditAdapter(FakeAdapter):
-        def build_command(self, **kwargs):
+        def build_command(self, *, model_only, **kwargs):
+            assert model_only is True
             assert kwargs.pop("project_doc_max_bytes") == 0
-            # model_only post-processing rewrites a real `codex exec` command line.
-            return [*super().build_command(**kwargs), "exec", "--json"]
+            return super().build_command(**kwargs)
 
     runner = MeetingAlignmentCodexRunner(
         routed_execution=RoutedCodexExecution(
@@ -629,7 +629,7 @@ def test_agent_rejects_principal_as_ordinary_business_dm():
         MeetingAlignmentAgent(FakeMeetingCodex(payload)).decide(meeting)
 
 
-@pytest.mark.parametrize("problem", ["empty", "duplicate", "title", "inferred_creator", "missing_evidence"])
+@pytest.mark.parametrize("problem", ["empty", "duplicate", "inferred_creator", "missing_evidence"])
 def test_business_dm_requires_stable_source_identity_and_evidence(problem):
     payload = summary_payload()
     payload["target"] = {
@@ -641,8 +641,6 @@ def test_business_dm_requires_stable_source_identity_and_evidence(problem):
         payload["target"]["direct_user_id"] = ""
     elif problem == "duplicate":
         meeting = meeting.model_copy(update={"participants": [*meeting.participants, meeting.participants[1]]})
-    elif problem == "title":
-        payload["target"]["title"] = "Avery"
     elif problem == "inferred_creator":
         meeting = meeting.model_copy(update={"participants": [meeting.participants[0], meeting.participants[2]], "attendee_evidence": "transcript"})
     else:
@@ -687,8 +685,7 @@ def test_prompt_contains_full_transcript_and_behavioral_contracts():
     assert "后来明确对齐也仍然触发发布" in prompt
     assert "沉默不算对齐" in prompt
     assert "明确同意、承诺或复述一致" in prompt
-    assert "aligned_disagreement" in prompt
-    assert "unresolved_disagreement" in prompt
+    assert "trigger_reasons" not in prompt
     assert "可以提出多个问题" in prompt
     assert "完成对齐所需的最小集合" in prompt
     assert "的观点输出解读" in prompt
@@ -773,7 +770,8 @@ def test_prompt_contains_scheduled_consumer_prompt_and_targeted_skills():
     assert "完整日历 1:1" in prompt
     assert "缺少实质受众证据时明确记录缺口" in prompt
     assert "群不可发送时按参会人规则重新选择" in prompt
-    assert "不得按姓名模糊搜索目标" in prompt
+    assert "用原始通话标题和完整上下文识别对方" in prompt
+    assert "该办法只用于普通总结" in prompt
     assert "只保留 audit_summary 与 confidence" not in prompt
     assert "真实 @" in prompt
     assert "放在对应的任务、问题或信息所在句子中" in prompt
@@ -800,6 +798,20 @@ def test_prompt_decides_business_audience_by_content_even_for_one_to_one():
     assert "target.kind=group" in prompt
     assert "人数和群名称不决定群受众" in prompt
     assert "群不可发送时按参会人规则重新选择" in prompt
+
+
+def test_prompt_directs_group_discussion_reads_to_a_bounded_dws_window():
+    prompt = build_meeting_alignment_prompt(
+        source(), work_profile="", work_profile_source="profile",
+        group_candidates=[{"conversation_id": "cid-project"}],
+    )
+
+    assert (
+        "dws chat +chat-messages --group <会话ID> --start <开始> --end <结束>"
+        " --order asc --page-all --no-reactions --format json"
+    ) in prompt
+    assert "按会议和工作线选择明确的 RFC3339 时间范围" in prompt
+    assert "`complete=true` 且 `hasMore=false`" in prompt
 
 
 def test_prompt_requires_content_based_group_discovery_before_direct_fallback():
@@ -974,7 +986,7 @@ def test_consumer_copies_source_recipient_title_when_only_punctuation_differs(se
 
 
 @pytest.mark.parametrize("other_name", ["Someone Else", "Alex (Lee)"])
-def test_consumer_keeps_conflicting_recipient_title_rejected(other_name):
+def test_consumer_uses_stable_identity_with_a_different_display_title(other_name):
     meeting = source()
     meeting.participants[1].name = "Alex (Lee"
     meeting.participants[2].name = other_name
@@ -983,8 +995,10 @@ def test_consumer_keeps_conflicting_recipient_title_rejected(other_name):
         "kind": "direct", "conversation_id": "", "direct_user_id": "alex",
         "title": other_name, "candidates": [],
     }
-    with pytest.raises(MeetingAlignmentTargetError, match="title must match"):
-        MeetingAlignmentAgent(FakeMeetingCodex(payload)).decide(meeting)
+    decision = MeetingAlignmentAgent(FakeMeetingCodex(payload)).decide(meeting)
+
+    assert decision.target.direct_user_id == "alex"
+    assert decision.target.title == "Alex (Lee"
 
 
 def test_business_direct_identity_error_is_typed_and_preserves_decision():
@@ -1015,6 +1029,42 @@ def test_business_direct_identity_error_is_typed_and_preserves_decision():
     assert raised.value.decision.target.direct_user_id == "guessed-user"
     assert not isinstance(raised.value, MeetingOrganizerIdentityError)
 
+
+def test_ordinary_transcript_summary_resolves_an_agent_selected_name_through_directory():
+    target = {"kind": "direct", "conversation_id": "", "direct_user_id": "", "title": "Kaiqiang", "candidates": []}
+    meeting = source().model_copy(update={
+        "title": "与朱凯强的语音通话",
+        "attendee_evidence": "transcript", "attendee_roster_complete": False,
+        "participants": [source().participants[0], MeetingParticipant(name="发言人", user_id="")],
+    })
+    from app.dws_client import DwsUserProfile
+    profile = DwsUserProfile(user_id="member-1", name="朱凯强", open_dingtalk_id="open-1")
+    queries = []
+
+    def search(query):
+        queries.append(query)
+        return [profile]
+
+    class CapturingCodex(FakeMeetingCodex):
+        def audit(self, *, prompt, run_id):
+            self.audit_input = json.loads(prompt.split("## Read-only source and candidate\n", 1)[1])
+            return MeetingAlignmentAuditResult(outcome="approve", summary="Supported", feedback=None)
+
+    directory = SimpleNamespace(search_user_profiles=search, get_user_profile=lambda user_id: profile)
+    codex = CapturingCodex(send_payload_with_target(target))
+    agent = MeetingAlignmentAgent(codex)
+    decision = agent.decide(meeting, assignee_directory=directory)
+    agent.audit(meeting, decision, run_id=1)
+    assert queries == ["Kaiqiang"]
+    assert decision.target.direct_user_id == "member-1"
+    assert decision.target.title == "朱凯强"
+
+    assert codex.audit_input["verified_summary_recipient"] == {
+        "directory_name": "朱凯强", "user_id": "member-1",
+    }
+    assert codex.audit_input["meeting_source"]["title"] == meeting.title
+    agent.audit(meeting, decision.model_copy(update={"final_message": "Changed"}), run_id=2)
+    assert "verified_summary_recipient" not in codex.audit_input
 
 @pytest.mark.parametrize("problem", ["unverified", "missing", "duplicate", "principal"])
 def test_invalid_business_recipient_is_target_failure_not_human_organizer_gap(problem):
@@ -1892,7 +1942,7 @@ def test_repair_prompt_lists_every_cross_field_rule_even_when_one_fired():
     """Live job 2770: one rule is reported, the next two are the ones it then broke."""
     from app.meeting_alignment_agent import _meeting_alignment_repair_prompt
     from app.meeting_alignment_models import (
-        ALIGNED_TOPIC_NEEDS_TRIGGER_RULE,
+        GROUP_TARGET_CANDIDATE_RULE,
         DIRECT_TARGET_NO_GROUP_FIELDS_RULE,
     )
 
@@ -1906,7 +1956,7 @@ def test_repair_prompt_lists_every_cross_field_rule_even_when_one_fired():
     assert "- target.direct_user_id: Field required" in problems
     for unreported in (
         DIRECT_TARGET_NO_GROUP_FIELDS_RULE,
-        ALIGNED_TOPIC_NEEDS_TRIGGER_RULE,
+        GROUP_TARGET_CANDIDATE_RULE,
     ):
         assert unreported.requirement not in problems
         assert unreported.message in prompt
@@ -1940,6 +1990,188 @@ def test_audit_prompt_explains_how_to_review_a_decision_not_to_send():
     assert "候选是“不发送”的决定" in routed.calls[0]["prompt"]
 
 
+def test_date_only_todo_deadline_survives_planning_audit_and_correction():
+    from app.dws_client import DwsClient
+    from app.meeting_alignment_agent import _meeting_alignment_repair_prompt
+
+    todo = {
+        "kind": "delivery",
+        "title": "争取周一上班时交付测算初稿",
+        "executor_user_id": "mina",
+        "executor_name": "Avery",
+        "source_excerpt": "Avery，争取周一上班时交付测算初稿。",
+        "due": "",
+    }
+    payload = valid_send_decision() | {"follow_up_todos": [todo]}
+    decision = parse_meeting_alignment_decision(json.dumps(payload))
+    routed = FakeRoutedMeetingExecution(_audit_result_json())
+    agent = MeetingAlignmentAgent(MeetingAlignmentCodexRunner(routed_execution=routed))
+    agent.audit(source(), decision, run_id=9)
+    planner_prompt = build_meeting_alignment_prompt(source(), work_profile="", work_profile_source="test")
+    invalid = payload | {"follow_up_todos": [todo | {"due": "2026-12-14"}]}
+    repair_prompt = _meeting_alignment_repair_prompt(json.dumps(invalid))
+    for prompt in (planner_prompt, repair_prompt):
+        assert "把有依据的期限写入待办标题，due 填空字符串" in prompt
+        assert "不得编造钟点" in prompt
+    assert "原文没有明确钟点时，标题保留期限，due 留空即可" in routed.calls[0]["prompt"]
+
+    args = DwsClient().build_todo_create_command(
+        title=decision.follow_up_todos[0].title, executor_user_id="mina",
+        due=decision.follow_up_todos[0].due, priority=20,
+    )
+    assert args[args.index("--title") + 1] == todo["title"]
+    assert "--due" not in args
+
+
+@pytest.mark.parametrize("provided_name", [None, "Different display name"])
+def test_todo_executor_name_is_filled_from_the_verified_id(provided_name):
+    todo = {"kind": "delivery", "title": "提交测算初稿", "executor_user_id": "mina"}
+    if provided_name is not None:
+        todo["executor_name"] = provided_name
+    payload = summary_payload() | {"follow_up_todos": [todo]}
+
+    decision = MeetingAlignmentAgent(FakeMeetingCodex(payload)).decide(source())
+
+    assert decision.follow_up_todos[0].executor_name == "Avery"
+
+
+@pytest.mark.parametrize("source_excerpt", [None, "Avery 负责测算。……争取周一上班时完成。"])
+def test_meeting_todo_reaches_audit_with_assignment_and_deadline_in_different_paragraphs(source_excerpt):
+    from app.meeting_alignment_models import TranscriptLine
+
+    meeting = source()
+
+    meeting.transcript.extend([
+        TranscriptLine(speaker_name="Derek", text="Avery 负责测算。"),
+        TranscriptLine(speaker_name="Avery", text="争取周一上班时完成。"),
+    ])
+    todo = {
+        "kind": "delivery",
+        "title": "争取周一开始上班时交付测算初稿",
+        "executor_user_id": "mina",
+        "executor_name": "Avery",
+        "due": "",
+    }
+    if source_excerpt is not None:
+        todo["source_excerpt"] = source_excerpt
+    payload = summary_payload() | {"follow_up_todos": [todo]}
+
+    decision = MeetingAlignmentAgent(FakeMeetingCodex(payload)).decide(meeting)
+    routed = FakeRoutedMeetingExecution(_audit_result_json())
+    auditor = MeetingAlignmentAgent(MeetingAlignmentCodexRunner(routed_execution=routed))
+    auditor.audit(meeting, decision, run_id=9)
+
+    assert decision.follow_up_todos[0].title == todo["title"]
+    prompt = routed.calls[0]["prompt"]
+    assert "核对负责人、行动和实际期限" in prompt
+    assert "已核实的参会负责人直接从完整逐字稿核对，不要求填写 assignment_paragraphs 或 source_excerpt" in prompt
+    assert "措辞不同或时区表示等价时无需修订" in prompt
+    assert "实际期限缺失、写错或无原文依据时，要求修订" in prompt
+    assert "同一段逐字稿内的连续原文" not in prompt
+
+
+@pytest.mark.parametrize("unusable_due", [
+    "周一", "2026-12-14", "2026-12-14（Asia/Shanghai）",
+    "2026-12-14T09:30:00", "2026-12-14T26:00:00+08:00",
+])
+def test_planner_keeps_the_title_and_clears_an_unusable_optional_due(unusable_due):
+    todo = {
+        "kind": "delivery",
+        "title": "争取周一交付测算初稿",
+        "executor_user_id": "mina",
+        "executor_name": "Avery",
+        "source_excerpt": "争取周一交付测算初稿。",
+        "due": unusable_due,
+    }
+    payload = valid_send_decision() | {"follow_up_todos": [todo]}
+
+    decision = parse_meeting_alignment_decision(json.dumps(payload))
+
+    assert decision.follow_up_todos[0].model_dump() == (todo | {"due": ""})
+
+
+@pytest.mark.parametrize("candidate_fields", [
+    {}, {"title": "评审", "start_time": "2026-07-17T02:00:00Z"},
+])
+def test_meeting_calendar_reference_uses_the_provider_title_and_time(candidate_fields):
+    event = {
+        "event_id": "review",
+        "title": "范围评审",
+        "start_time": "2026-07-17T10:00:00+08:00",
+    }
+    meeting = source()
+    meeting.follow_up_calendar = [event]
+    payload = summary_payload() | {
+        "follow_up_calendar_references": [{"event_id": "review", **candidate_fields}],
+    }
+
+    decision = MeetingAlignmentAgent(FakeMeetingCodex(payload)).decide(meeting)
+
+    assert [item.model_dump() for item in decision.follow_up_calendar_references] == [event]
+
+
+def test_meeting_calendar_reference_still_requires_a_known_event_id():
+    meeting = source()
+    meeting.follow_up_calendar = [
+        {"event_id": "review", "title": "范围评审", "start_time": "2026-07-17T10:00:00+08:00"},
+    ]
+    payload = summary_payload() | {
+        "follow_up_calendar_references": [
+            {"event_id": "unknown", "title": "范围评审", "start_time": "2026-07-17T10:00:00+08:00"},
+        ],
+    }
+
+    with pytest.raises(MeetingAlignmentTargetError, match="must match a current DingTalk event"):
+        MeetingAlignmentAgent(FakeMeetingCodex(payload)).decide(meeting)
+
+
+@pytest.mark.parametrize("invalid_due", ["周一", "2026-12-14", "2026-12-14T09:30:00", "2026-12-14T26:00:00+08:00"])
+def test_todo_due_rejects_non_timestamp_values(invalid_due):
+    from app.meeting_alignment_models import MeetingFollowUpTodo
+
+    with pytest.raises(ValidationError, match="ISO 8601.*timezone"):
+        MeetingFollowUpTodo(
+            kind="delivery", title="提交测算初稿", executor_user_id="mina",
+            executor_name="Avery", source_excerpt="请提交测算初稿。", due=invalid_due,
+        )
+
+
+def test_todo_due_preserves_the_verified_zoned_timestamp():
+    from app.dws_client import DwsClient
+    from app.meeting_alignment_models import MeetingFollowUpTodo
+
+    due = "2026-12-14T09:30:00+08:00"
+    todo = MeetingFollowUpTodo(
+        kind="delivery", title="提交测算初稿", executor_user_id="mina",
+        executor_name="Avery", source_excerpt="周一上午九点半提交测算初稿。", due=due,
+    )
+    args = DwsClient().build_todo_create_command(
+        title=todo.title, executor_user_id=todo.executor_user_id, due=todo.due, priority=20,
+    )
+    assert args[args.index("--due") + 1] == due
+
+
+def test_planner_keeps_current_transcript_and_only_an_excerpt_of_similar_history():
+    from app.meeting_alignment_models import TranscriptLine
+    from app.store import CodexSessionSearchResult
+
+    past = CodexSessionSearchResult(
+        session_id="past-meeting", title="Earlier project review", source_type="meeting",
+        source_id="42", summary_text="Decision from past meeting. " + "历史正文" * 15000 + "unrelated tail",
+        fts_text="",
+    )
+    current = "Current decision. " + "本次逐字稿" * 15000 + "current tail"
+    meeting = source().model_copy(update={"transcript": [TranscriptLine(speaker_name="Alex", text=current)]})
+    prompt = build_meeting_alignment_prompt(
+        meeting, work_profile="", work_profile_source="test", similar_sessions=[past],
+    )
+
+    assert "Decision from past meeting." in prompt
+    assert "/codex/past-meeting" in prompt
+    assert "unrelated tail" not in prompt
+    assert current in prompt
+
+
 def test_planner_and_audit_compare_group_purpose_with_whole_meeting_summary():
     decision = MeetingAlignmentDecision.model_validate(valid_send_decision())
     routed = FakeRoutedMeetingExecution(_audit_result_json())
@@ -1971,6 +2203,7 @@ def test_planner_and_audit_treat_group_coverage_as_sufficient_for_ordinary_actio
     )
     for prompt in (planner_prompt, routed.calls[0]["prompt"]):
         assert "群总结能送达负责人且已写清负责人和行动时，一条群消息就够了" in prompt
+        assert "明确分工的交付负责人不在总结受众内时，给实际负责人创建钉钉待办" in prompt
         assert "仅在有独立提醒需要的具体证据时才单独私信" in prompt
         assert "同一负责人的多项独立提醒合成一条" in prompt
         assert "普通跟进不能私发给当前用户" in prompt
@@ -1981,7 +2214,8 @@ def test_planner_and_audit_treat_group_coverage_as_sufficient_for_ordinary_actio
     assert "有重复私信时要求移除" in audit_prompt
 
 
-def test_audit_gets_verified_non_attendee_evidence_only_for_exact_candidate():
+@pytest.mark.parametrize("summary_kind", ["group", "direct"])
+def test_audit_gets_verified_non_attendee_evidence_only_for_exact_candidate(summary_kind):
     from app.dws_client import DwsUserProfile
     from app.meeting_alignment_models import MeetingAlignmentAuditResult, TranscriptLine
 
@@ -1991,28 +2225,40 @@ def test_audit_gets_verified_non_attendee_evidence_only_for_exact_candidate():
             return MeetingAlignmentAuditResult(outcome="approve", summary="Supported", feedback=None)
 
     class Directory:
-        def search_user_profiles(self, name):
-            assert name == "C"
-            return [DwsUserProfile(name="C", user_id="user-c", open_dingtalk_id="open-c")]
+        def get_user_profile(self, user_id):
+            assert user_id == "user-c"
+            return DwsUserProfile(name="C", user_id="user-c", open_dingtalk_id="open-c")
 
         def list_group_member_open_dingtalk_ids(self, group):
+            assert summary_kind == "group"
             return {"open-a"}
 
     paragraph = "C owns the device account maintenance."
     meeting = source().model_copy(update={"transcript": [TranscriptLine(speaker_name="Alex", text=paragraph)]})
     payload = valid_send_decision()
+    if summary_kind == "direct":
+        payload["target"] = {"kind": "direct", "direct_user_id": "alex", "title": "Alex", "conversation_id": "", "candidates": []}
     payload["ordinary_follow_up_messages"] = [{
-        "target": {"kind": "direct", "conversation_id": "", "direct_user_id": "user-c", "title": "C", "candidates": []},
-        "message": "Please take over device account maintenance.", "assignment_evidence": paragraph,
+        "target": {"kind": "direct", "conversation_id": "", "direct_user_id": "user-c", "title": "Former display name", "candidates": []},
+        "message": "Please take over device account maintenance.", "assignment_paragraphs": [1],
     }]
     codex = CapturingCodex(payload)
     agent = MeetingAlignmentAgent(codex)
     decision = agent.decide(meeting, assignee_directory=Directory())
     agent.audit(meeting, decision, run_id=1)
-    assert codex.audit_input["verified_ordinary_assignees"] == [{
-        "user_id": "user-c", "open_dingtalk_id": "open-c", "directory_name": "C", "matched_name": "C",
-        "group_conversation_id": decision.target.conversation_id, "group_roster_complete": True, "group_member": False,
-    }]
+    expected = {
+        "user_id": "user-c", "open_dingtalk_id": "open-c", "directory_name": "C",
+        "summary_target_kind": summary_kind,
+    }
+    if summary_kind == "group":
+        expected.update(group_conversation_id=decision.target.conversation_id, group_roster_complete=True, group_member=False)
+    assert codex.audit_input["verified_ordinary_assignees"] == [expected]
+    assert "similar_sessions" not in codex.audit_input
+    assert codex.audit_input["meeting_source"]["transcript"][0]["paragraph"] == 1
+    followup = codex.audit_input["candidate"]["ordinary_follow_up_messages"][0]
+    assert followup["assignment_evidence"] == paragraph
+    assert followup["assignment_paragraphs"] == [1]
+    assert followup["target"]["title"] == "C"
     agent.audit(meeting, decision.model_copy(update={"final_message": "Changed"}), run_id=2)
     assert "verified_ordinary_assignees" not in codex.audit_input
 
@@ -2042,6 +2288,75 @@ def test_sensitive_private_is_required_in_planner_and_audit_instead_of_omission(
         assert 'approve only when the gap is explicitly recorded' not in prompt
 
 
+def test_direct_summary_gives_model_a_correction_when_assignee_identity_is_unverified():
+    ordinary_summary = "Alex will coordinate the device maintenance assigned to Casey."
+    payload = {
+        **valid_send_decision(),
+        "target": {"kind": "direct", "conversation_id": "", "direct_user_id": "alex",
+                   "title": "Alex", "candidates": []},
+        "final_message": ordinary_summary,
+        "audit_summary": "Alex owns coordination and is the verified attendee.",
+    }
+    unsupported = {
+        "target": {"kind": "direct", "conversation_id": "", "direct_user_id": "casey",
+                   "title": "Casey", "candidates": []},
+        "message": "Please handle device maintenance.",
+        "assignment_evidence": "Casey will handle device maintenance.",
+    }
+
+    class CorrectingModel:
+        def __init__(self):
+            self.prompts = []
+
+        def decide(self, *, prompt):
+            self.prompts.append(prompt)
+            followups = [unsupported] if len(self.prompts) == 1 else []
+            return MeetingAlignmentDecision.model_validate(
+                {**payload, "ordinary_follow_up_messages": followups}
+            )
+
+    model = CorrectingModel()
+    decision = MeetingAlignmentAgent(model).decide(source())
+    planning, correction = model.prompts
+    assert decision.target.direct_user_id == "alex"
+    assert decision.final_message == ordinary_summary
+    assert decision.ordinary_follow_up_messages == []
+    assert "若没有合适业务群且总结单聊发给已核验参会人" in planning
+    assert "ordinary_follow_up_messages[0].target" in correction
+    assert "通讯录唯一匹配" in correction.split("上一次输出：", 1)[0]
+
+
+def test_native_todo_for_assigned_non_attendee_uses_directory_and_original_paragraph():
+    from app.dws_client import DwsUserProfile
+    from app.meeting_alignment_models import TranscriptLine
+
+    class Directory:
+        def get_user_profile(self, user_id):
+            assert user_id == "casey"
+            return DwsUserProfile(name="Casey", user_id="casey", open_dingtalk_id="open-casey")
+
+    paragraph = "Casey will check the device by Monday."
+    meeting = source().model_copy(update={
+        "transcript": [TranscriptLine(speaker_name="Alex", text=paragraph)],
+    })
+    payload = valid_send_decision() | {"follow_up_todos": [{
+        "kind": "delivery", "executor_user_id": "casey", "title": "Check the device by Monday",
+        "assignment_paragraphs": [1], "source_excerpt": "A planner-provided paraphrase",
+    }]}
+    decision = MeetingAlignmentAgent(FakeMeetingCodex(payload)).decide(meeting, assignee_directory=Directory())
+    routed = FakeRoutedMeetingExecution(_audit_result_json())
+    MeetingAlignmentAgent(MeetingAlignmentCodexRunner(routed_execution=routed)).audit(meeting, decision, run_id=9)
+
+    todo, = decision.follow_up_todos
+    assert todo.executor_user_id == "casey"
+    assert todo.executor_name == "Casey"
+    assert todo.executor_open_dingtalk_id == "open-casey"
+    assert todo.source_excerpt == paragraph
+    assert decision.ordinary_follow_up_messages == []
+    audit_input = json.loads(routed.calls[0]["prompt"].split("## Read-only source and candidate\n", 1)[1])
+    assert audit_input["candidate"]["follow_up_todos"] == [todo.model_dump()]
+
+
 def test_principal_followup_validation_names_the_action_and_overrides_conflicting_audit():
     class CorrectionCodex(FakeMeetingCodex):
         def __init__(self):
@@ -2066,3 +2381,36 @@ def test_principal_followup_validation_names_the_action_and_overrides_conflictin
     assert "ordinary_follow_up_messages[0].target" in correction
     assert "保留会议原文指定的直接联系责任" in correction
     assert "校验约束优先于与它冲突的历史审核意见" in correction
+
+
+def test_planner_passes_stable_mention_identity_with_complete_transcript_to_audit():
+    from app.dws_client import DwsUserProfile
+    from app.meeting_alignment_models import MeetingAlignmentAuditResult, TranscriptLine
+
+    class CapturingCodex(FakeMeetingCodex):
+        def audit(self, *, prompt, run_id):
+            self.audit_input = json.loads(prompt.split("## Read-only source and candidate\n", 1)[1])
+            return MeetingAlignmentAuditResult(outcome="approve", summary="Supported", feedback=None)
+
+    class Directory:
+        def get_user_profile(self, user_id):
+            assert user_id == "casey-2"
+            return DwsUserProfile(name="Casey Xu", user_id=user_id, open_dingtalk_id="open-casey")
+
+    payload = valid_send_decision()
+    payload.pop("mention_names", None)
+    payload["final_message"] = "Please have <@casey-2> demo the integration. Avery will attend."
+    paragraph = "Can we have C. Xu demo the integration for the next review? Yes, let's do that."
+    meeting = source().model_copy(update={"transcript": [TranscriptLine(speaker_name="Alex", text=paragraph)]})
+    codex = CapturingCodex(payload)
+    agent = MeetingAlignmentAgent(codex)
+    decision = agent.decide(meeting, assignee_directory=Directory())
+
+    agent.audit(meeting, decision, run_id=1)
+
+    assert codex.audit_input["meeting_source"]["transcript"][0]["text"] == paragraph
+    assert codex.audit_input["candidate"]["mention_targets"] == [
+        {"name": "Casey Xu", "user_id": "casey-2", "open_dingtalk_id": "open-casey"}
+    ]
+    assert decision.mention_names == []
+    assert decision.follow_up_todos == []

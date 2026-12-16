@@ -137,6 +137,44 @@ def test_read_action_is_noop_when_exact_message_is_already_read():
     assert not any(c[1:4] == ["mail", "message", "batch-update"] for c in dws.commands)
 
 
+@pytest.mark.parametrize("satisfied", [True, False])
+def test_interrupted_dws_readback_never_writes(satisfied):
+    dws = FakeDws(read=satisfied)
+    result = DwsVerifiedMoveActionExecutor(
+        dws, mailbox="derek@stardust.ai", important_signals_reader=lambda: frozenset({"\\Flagged"}),
+        context=CONTEXT,
+    ).reconcile_interrupted_state(action(EmailAction.MARK_READ))
+
+    assert result.status == ("done" if satisfied else "failed")
+    assert result.provider_operation == (
+        "dws_reconciled_state_readback" if satisfied else "state_readback_unresolved"
+    )
+    assert dws.commands
+    assert all(command[1:4] == ["mail", "message", "search"] for command in dws.commands)
+
+
+def test_dws_lost_write_response_is_followed_by_state_readback():
+    class LostResponseDws(FakeDws):
+        def run_json(self, command):
+            result = super().run_json(command)
+            if command[1:4] == ["mail", "message", "batch-update"]:
+                raise TimeoutError("lost response after marking the message")
+            return result
+
+    dws = LostResponseDws(read=False)
+    executor = DwsVerifiedMoveActionExecutor(
+        dws, mailbox="derek@stardust.ai", important_signals_reader=lambda: frozenset({"\\Flagged"}),
+        context=CONTEXT,
+    )
+    claimed = action(EmailAction.MARK_READ)
+
+    first = executor.execute(claimed)
+    assert first.retryable and first.provider_operation == "state_readback_unresolved"
+    recovered = executor.reconcile_interrupted_state(claimed)
+    assert recovered.status == "done" and recovered.provider_operation == "dws_reconciled_state_readback"
+    assert sum(command[1:4] == ["mail", "message", "batch-update"] for command in dws.commands) == 1
+
+
 def test_rfc_source_date_preserves_identity_and_raw_source_value():
     context = {**CONTEXT, "received_at": "Thu, 07 May 2026 08:56:27 +0000"}
     dws = FakeDws(important=False)

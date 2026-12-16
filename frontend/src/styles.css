@@ -1723,6 +1723,8 @@ h1, h2, h3, p { margin-top: 0; }
 .scheduled-task-form textarea { padding: 10px 12px; resize: vertical; line-height: 1.55; }
 .scheduled-task-form input::placeholder, .scheduled-task-form textarea::placeholder { color: var(--ink-soft); opacity: .72; }
 .scheduled-task-form-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(150px, .45fr); gap: 12px; }
+.scheduled-task-schedule-editor { display: grid; gap: 10px; min-width: 0; }
+.scheduled-task-interval-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .scheduled-task-prompt-field { position: relative; }
 .scheduled-task-inherited-setting { margin: 0; color: var(--ink-soft); font-size: .74rem; line-height: 1.5; }
 .scheduled-task-suggestions { position: absolute; z-index: 10; top: 100%; right: 0; left: 0; display: grid; max-height: 220px; overflow: auto; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--surface); box-shadow: var(--shadow); }

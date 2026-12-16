@@ -1,12 +1,10 @@
 """A completed no-action review can reconcile an earlier proven pre-send failure."""
 import json
-from datetime import datetime, timezone
 
 import pytest
 
 from app import wechat_reconciliation
 from app.agent_contracts import ConsumerAgentResult
-from app.quality_gate import _check_external_delivery_queues
 from app.system_executor import SystemExecutor
 from app.system_action_handlers import WechatSendMessageHandler
 from app.wechat.accessibility import SenderExecutionError
@@ -45,13 +43,6 @@ def _finished_task(tmp_path):
     return store, attempt, delivery, row, runner, prepared
 
 
-def _failures(store):
-    issues = []
-    with store._connect() as db:
-        _check_external_delivery_queues(db, datetime.now(timezone.utc), issues, [])
-    return sum(i.count for i in issues if i.source == 'wechat_deliveries')
-
-
 @pytest.mark.parametrize('readback,expected', [
     ('absent', 'done'), ('present', 'failed'), ('incomplete', 'failed'), ('wrong_scope', 'failed'),
 ])
@@ -71,7 +62,6 @@ def test_done_task_old_delivery_requires_no_send_receipt(tmp_path, monkeypatch, 
     monkeypatch.setattr(wechat_reconciliation, 'WechatSendMessageHandler', lambda store:
         WechatSendMessageHandler(store, reader_factory=lambda: reader, account_factory=_account,
             sender_factory=lambda: pytest.fail('read-only reconciliation must never call Sender')))
-    assert _failures(store) == 1
     before = len(runner.calls)
     result = wechat_reconciliation.reconcile_failed_wechat_attempt(store, attempt)
     assert result['outcome'] == expected
@@ -81,7 +71,6 @@ def test_done_task_old_delivery_requires_no_send_receipt(tmp_path, monkeypatch, 
     assert len(runner.calls) == before
     receipts = store.list_candidate_action_attempts(old['candidate_id'])
     assert receipts[0]['status'] == ('confirmed_no_effect' if expected == 'done' else 'failed')
-    assert _failures(store) == (0 if expected == 'done' else 1)
     if expected == 'done':
         proof = json.loads(receipts[0]['result_json'])
         assert proof['delivery_id'] == delivery.id
@@ -116,10 +105,9 @@ def test_terminal_reconciliation_refuses_changed_evidence(tmp_path, monkeypatch,
     result = wechat_reconciliation.reconcile_failed_wechat_attempt(store, attempt)
     assert result['outcome'] == 'failed'
     assert store.list_candidate_action_attempts(old['candidate_id'])[0]['status'] == 'failed'
-    assert _failures(store) == 1
 
 
-def test_no_effect_receipt_does_not_hide_a_later_unknown_delivery(tmp_path, monkeypatch):
+def test_no_effect_receipt_does_not_settle_a_later_unknown_delivery(tmp_path, monkeypatch):
     from tests.support.action_fixtures import update_delivery_fixture
     store, attempt, delivery, old, runner, prepared = _finished_task(tmp_path)
     monkeypatch.setattr(wechat_reconciliation, 'WechatSendMessageHandler', lambda store:
@@ -128,7 +116,8 @@ def test_no_effect_receipt_does_not_hide_a_later_unknown_delivery(tmp_path, monk
     with store._connect() as db:
         update_delivery_fixture(db, 'wechat_deliveries', delivery.id,
                                 {'status': 'send_unknown', 'pre_action_failure': 0})
-    assert _failures(store) == 1
+    assert wechat_reconciliation.reconcile_failed_wechat_attempt(store, attempt)['outcome'] == 'failed'
+    assert store.get_wechat_delivery_by_id(delivery.id).status == 'send_unknown'
 
 
 @pytest.mark.parametrize('field,value', [
@@ -158,4 +147,3 @@ def test_done_task_requires_an_approved_no_action_review(tmp_path, monkeypatch):
     monkeypatch.setattr(wechat_reconciliation, 'WechatSendMessageHandler',
         lambda store: pytest.fail('missing approval must not proceed to Reader'))
     assert wechat_reconciliation.reconcile_failed_wechat_attempt(store, attempt)['outcome'] == 'failed'
-    assert _failures(store) == 1

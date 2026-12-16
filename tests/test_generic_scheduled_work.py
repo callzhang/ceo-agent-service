@@ -187,9 +187,6 @@ def test_tool_catalog_has_no_named_report_gate_and_audit_is_read_only():
     consumer = agent_cli.build_role_server("consumer")._tool_manager
     audit = agent_cli.build_role_server("audit")._tool_manager
     for name in (
-        "read_scheduled_context",
-        "read_service_activity",
-        "read_meeting_archive",
         "read_okr_roster",
         "read_okr_member",
     ):

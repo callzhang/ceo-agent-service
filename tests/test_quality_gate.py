@@ -1373,7 +1373,7 @@ def test_quality_gate_counts_only_latest_oa_failure_per_approval_instance(tmp_pa
     assert issue.count == 1
 
 
-def test_quality_gate_treats_user_rejected_wechat_delivery_as_terminal(tmp_path):
+def test_quality_gate_preserves_retired_wechat_delivery_without_monitoring_it(tmp_path):
     store = AutoReplyStore(tmp_path / "state.sqlite3")
     with store._connect() as db:
         task_id = _insert_canonical_reply_task(db, channel='wechat', conversation_id='conversation', conversation_title='chat', single_chat=1, trigger_message_id='message', trigger_create_time='2026-08-07 00:00:00', trigger_sender='sender', trigger_text='trigger', status='done').lastrowid
@@ -1385,12 +1385,20 @@ def test_quality_gate_treats_user_rejected_wechat_delivery_as_terminal(tmp_path)
         conversation_id="conversation",
         reply_text="reply",
     )
-    store.set_wechat_delivery_status(delivery_id, "failed", error="user_rejected")
+    from tests.support.action_fixtures import update_delivery_fixture
+
+    with store._connect() as db:
+        update_delivery_fixture(db, "wechat_deliveries", delivery_id, {
+            "status": "send_unknown",
+            "error": "read_only_reconciliation_inconclusive",
+        })
 
     report = scan_hourly_quality(store.path, now=NOW)
 
     assert report.ok
-    assert not [item for item in report.violations if item.source == "wechat_deliveries"]
+    assert "wechat_deliveries" not in report.checked_sources
+    assert "wechat_read_state" not in report.checked_sources
+    assert store.get_wechat_delivery_by_id(delivery_id).status == "send_unknown"
 
 
 def test_quality_gate_preserves_historical_todo_links_without_monitoring_them(tmp_path):
@@ -1766,14 +1774,14 @@ def test_no_activation_file_is_not_a_finding(tmp_path):
 
 
 def test_quality_delivery_requires_exact_current_actions_declaration(tmp_path):
-    from app.quality_gate import _check_external_delivery_queues
+    from app.quality_gate import _check_memory_write_queue
 
     store = AutoReplyStore(tmp_path / "quality-final-action-declaration.sqlite3")
     with store._connect() as db:
-        _check_external_delivery_queues(db, NOW, [], [])
+        _check_memory_write_queue(db, [], [])
         db.execute("create index unexpected_quality_action_index on actions(id)")
         with pytest.raises(sqlite3.IntegrityError, match="unsupported or mixed Attempt/Memory action schema"):
-            _check_external_delivery_queues(db, NOW, [], [])
+            _check_memory_write_queue(db, [], [])
 
 
 def _feedback_on_attempt(tmp_path, *, send_status, task_updated_at, received_at):

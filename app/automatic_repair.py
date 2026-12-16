@@ -20,6 +20,7 @@ from app.automatic_repair_store import (
 )
 from app.repair_pull_request import PullRequestReader, assess_feedback, review_fingerprint
 from app.feedback_repair import SOURCE as USER_FEEDBACK_SOURCE
+from app.failure_recovery import FailureCategory
 from app.external_retry import DEFAULT_MAX_RETRY_DELAY_SECONDS, MAX_AUTOMATIC_ATTEMPTS, run_external
 
 
@@ -112,6 +113,16 @@ class AutomaticRepairCoordinator:
         if entry.get('next_readback_at', 0) > time.time():
             return
         is_user_feedback = entry['source'] == USER_FEEDBACK_SOURCE
+        if not is_user_feedback and not (
+            entry.get('failure_category') == FailureCategory.BUG
+            or entry.get('explicit_request')
+            or entry['turn_ids']
+            or entry['pr_url']
+            or entry.get('pending_initial_turn')
+        ):
+            entry.update(status='no_code_change', summary='未记录明确的服务代码缺陷，原故障仍保留。')
+            save_repair(self.store, entry)
+            return
         if is_user_feedback and self.user_feedback is None:
             return
         if is_user_feedback and self.user_feedback.binding(entry) is None:
@@ -215,6 +226,11 @@ class AutomaticRepairCoordinator:
         else:
             detail_url = f'/api/console/history/errors/{identity}'
             source_identity = ''
+        if defect := entry.get('defect'):
+            source_identity += (
+                f"Recorded service failure: {defect['exception_type']} in "
+                f"{defect['module']}.{defect['function']} at line {defect['line']}. "
+            )
         prompt = (
             f"Derek has authorized automatic code repair for this service error. "
             f"Read {Path(__file__).resolve().parents[1]}/docs/automatic-error-repair.md and follow its workflow. "

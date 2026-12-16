@@ -17,7 +17,6 @@ from app.history_actions import (
 )
 from app.web_api.common import json_safe, normalize_display_value
 from app.agent_contracts import parse_persisted_consumer_result
-from app.dingtalk_models import DingTalkConversation
 from app.oa_notification_routing import oa_node_key
 
 
@@ -74,11 +73,10 @@ def build_attempt_trigger(
         return 200, {"title": "Trigger · 审批待办扫描", "text": text}
     if dws_factory is None:
         return 200, unavailable
-    conversation = DingTalkConversation(
-        open_conversation_id=conversation_id, title=source_input["conversation_title"],
-        single_chat=bool(source_input["single_chat"]), unread_point=0,
+    message = dws_factory().read_exact_message_by_id(
+        attempt.trigger_message_id, conversation_title=source_input["conversation_title"],
+        single_chat=bool(source_input["single_chat"]),
     )
-    message = dws_factory().read_message_by_id(conversation, attempt.trigger_message_id)
     if (message is None or message.open_conversation_id != conversation_id
             or message.open_message_id != attempt.trigger_message_id):
         return 200, unavailable
@@ -118,6 +116,13 @@ def _status_message(
         evidence = _stored_json(attempt.resolution, {})
         if isinstance(evidence, dict) and evidence.get("source") == "exact original DingTalk OA process and task readback":
             return "原 OA 流程或节点已结束，此历史处理已跳过；该收口记录未包含具体审批决定。", False
+        from app.operator_reminders import reminder_events
+        events = reminder_events(attempt.resolution)
+        if events:
+            last = events[-1]
+            if last["method"] == "manual":
+                return "提醒已由本人关闭。", False
+            return last["message"], False
         return str(attempt.resolution), False
     if status == "sent":
         return "这条回复已发送，无需你操作。", False
@@ -136,7 +141,7 @@ def _status_message(
     if status == "failed":
         if rerun_block_reason:
             return rerun_block_reason, False
-        return "这次处理没有完成，可重新处理当前事项。", False
+        return "这次处理没有完成。", False
     if attention is not None:
         return "系统正在处理这条事项。", False
     return f"当前状态：{status or '未提供'}。", False
@@ -563,9 +568,9 @@ def _action_links(
     sent_reply: Any,
     rerun: RerunPresentation,
     *,
+    display_status: str,
     rerun_block_reason: str = "",
     reassess_current_oa: bool = False,
-    oa_open_after_review: bool = False,
 ) -> dict[str, Any]:
     from app.audit_web import _sent_reply_has_recall_target
 
@@ -575,7 +580,7 @@ def _action_links(
         and str(getattr(attempt, "action", "") or "").strip().lower()
         == "direct_unsubscribe"
     )
-    terminal = not oa_open_after_review and status in {
+    terminal = display_status.strip().lower() in {
         "done", "sent", "skipped", "completed", "commented", "calendar", "document", "reacted",
     }
     dingtalk_url = ""
@@ -1075,7 +1080,9 @@ def build_attempt_detail(
         reply_history_attention,
     )
 
-    sent_reply = store.get_sent_reply(attempt.conversation_id, attempt.trigger_message_id)
+    sent_reply = store.get_sent_reply(
+        attempt.conversation_id, attempt.trigger_message_id, channel=attempt.channel,
+    )
     terminal_run = None
     agent_runs: list[Any] = []
     if attempt.agent_run_id:
@@ -1283,6 +1290,7 @@ def build_attempt_detail(
              if attempt.send_status == "failed" else RerunPresentation())
     latest_attempt = store.get_latest_reply_attempt_for_trigger(
         historical_attempt.conversation_id, historical_attempt.trigger_message_id,
+        channel=historical_attempt.channel,
     )
     status_message, requires_decision = _status_message(attempt, attention, rerun_block_reason=rerun_block_reason)
     failed_unsubscribe = (
@@ -1425,15 +1433,25 @@ def build_attempt_detail(
         oa_review_keeps_pending(attempt.send_status, attempt.oa_action) and not attempt.resolved_at
         and oa_decision is None and reply_task is not None and reply_task.status == "done"
         and attempt.oa_process_instance_id and attempt.oa_task_id
-        and reply_task.trigger_message_id == attempt.trigger_message_id
+        and not current_generation_changed
     ):
         node_key = oa_node_key(attempt.oa_process_instance_id, attempt.oa_task_id)
         scan = store.get_daily_scan_state("oa_pending")
         cursor = _stored_json(scan["cursor_json"], {}) if scan else {}
-        oa_open_after_review = (
+        if (
             node_key == reply_task.business_object_key
             and node_key in cursor.get("pending_business_object_keys", [])
-        )
+        ):
+            oa_open_after_review = reply_task.trigger_message_id == attempt.trigger_message_id
+            if not oa_open_after_review and 0 < reply_task.claimed_input_version < reply_task.input_version:
+                oa_open_after_review = any(
+                    entry["id"] == reply_task.claimed_input_id
+                    and entry["channel"] == attempt.channel
+                    and entry["conversation_id"] == attempt.conversation_id
+                    and entry["trigger_message_id"] == attempt.trigger_message_id
+                    and entry["business_object_key"] == node_key
+                    for entry in store.list_reply_task_inputs(reply_task.id)
+                )
         if oa_open_after_review:
             waiting_for = (
                 "发起人补正"
@@ -1441,7 +1459,7 @@ def build_attempt_detail(
                 else "你审批"
             )
             status_message = (
-                f"已完成留言，钉钉仍待{waiting_for}。"
+                f"钉钉仍待{waiting_for}。已在原单留言。"
                 if attempt.oa_action == "comment" and attempt.send_status != "skipped"
                 else f"钉钉仍待{waiting_for}，本轮审阅未执行审批动作。"
             )
@@ -1546,21 +1564,36 @@ def build_attempt_detail(
     elif what_happened["reached_the_outside_world"] or what_happened.get("reused_external_actions"):
         external_effect = _external_effect_sentence(what_happened)
     oa_action = oa_decision["operation"] if oa_decision is not None else attempt.oa_action
-    from app.consumer_purpose import EMAIL_APPROVAL_HANDOFF
+    from app.consumer_purpose import (
+        AUTHENTICATION_HANDOFF, EMAIL_APPROVAL_HANDOFF, OPERATOR_HANDOFF_ACTIONS,
+        PRINCIPAL_HANDOFF,
+    )
 
-    pending_email_approval = (
+    pending_operator_handoff = (
         attempt.channel == "dingtalk"
-        and attempt.action == EMAIL_APPROVAL_HANDOFF
+        and attempt.action in OPERATOR_HANDOFF_ACTIONS
         and attempt.send_status == "skipped"
+        and reply_task is not None and reply_task.status == "done"
         and latest_attempt is not None and latest_attempt.id == attempt.id
         and not (attempt.reviewed_at or attempt.resolved_at or sent_reply or current_generation_changed)
     )
-    if pending_email_approval:
-        status_message = "待本人处理。请在原邮件中审阅并回复审批意见。"
+    from app.operator_reminders import reminder_events
+    operator_reminder_events = reminder_events(historical_attempt.resolution)
+    if pending_operator_handoff:
+        status_message = {
+            AUTHENTICATION_HANDOFF: "待本人处理。请通过正常登录流程完成认证。",
+            EMAIL_APPROVAL_HANDOFF: "待本人处理。请在原邮件中审阅并回复审批意见。",
+            PRINCIPAL_HANDOFF: "待本人处理。请查看原消息及审核说明。",
+        }[attempt.action]
         what_happened["open_for_human"] = True
-    display_status = "pending" if oa_open_after_review or pending_email_approval else attempt.send_status
+    display_status = "pending" if oa_open_after_review or pending_operator_handoff else attempt.send_status
     action_pills = [{
-        "label": "审批待处理" if oa_open_after_review else _attempt_action_label_text(attempt),
+        "label": (
+            "审批待处理" if oa_open_after_review
+            else "待本人处理" if pending_operator_handoff
+            else "提醒已关闭" if historical_attempt.resolved_at and operator_reminder_events
+            else _attempt_action_label_text(attempt)
+        ),
         "status": display_status,
     }]
     if oa_action.strip():
@@ -1640,6 +1673,17 @@ def build_attempt_detail(
         "type": normalize_display_value(attempt.action),
         "channel": attempt.channel,
         "manual_wechat_reply": manual_wechat_reply,
+        "operator_reminder": {
+            "open": pending_operator_handoff,
+            "events": operator_reminder_events,
+            "checkable": pending_operator_handoff and attempt.action != AUTHENTICATION_HANDOFF,
+            "accepts_minutes": (pending_operator_handoff and attempt.action != AUTHENTICATION_HANDOFF
+                                and not attempt.oa_process_instance_id),
+            "can_undo": bool(historical_attempt.resolved_at and operator_reminder_events
+                             and operator_reminder_events[-1]["method"] == "manual"
+                             and not current_generation_changed
+                             and latest_attempt is not None and latest_attempt.id == attempt.id),
+        } if pending_operator_handoff or operator_reminder_events else None,
         "conversation": {
             "label": _conversation_label(attempt),
             "title": normalize_display_value(attempt.conversation_title),
@@ -1724,9 +1768,9 @@ def build_attempt_detail(
         },
         "actions": _action_links(
             attempt, agent_sessions, reply_task, sent_reply, rerun,
+            display_status=display_status,
             rerun_block_reason=rerun_block_reason,
             reassess_current_oa=reassess_current_oa,
-            oa_open_after_review=oa_open_after_review,
         ),
         "agent_sessions": agent_sessions,
         "runtime_attempts": runtime_attempts,
