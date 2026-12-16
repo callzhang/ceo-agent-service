@@ -28,6 +28,12 @@ Load `dingtalk-chat` before reading conversation context or proposing any DingTa
 8. Keep the action grounded in the source conversation and verified identities. Do not invent recipients, accounts, identifiers, responsibilities, or targets. Do not create a follow-up that the message did not request.
 9. A request to change, repair, or improve the CEO Agent service itself (for example "please fix the avatar") cannot be completed by a reply, by the Agent, or by chat. Do not attempt it and do not promise a fix. Reply once, asking the sender to submit it as feedback with the "👎 需改进" link at the end of the avatar's replies, so the request reaches the principal. If such a reply is already in the conversation, use canonical `no_action`.
 
+### Brief acknowledgment in the original group
+
+When someone directly tells the principal or the Agent in a group that they will be late, away, or need time off, propose one brief text reply in the same group. Match the tone to what the sender shared, such as “收到” or “收到，注意休息”. For these updates an existing reaction is insufficient. An equivalent text reply from the principal or the Agent already satisfies the acknowledgment.
+
+Compose this reply using the group conversation alone. Keep approval status and results in the existing OA workflow and its authorized notifications. The acknowledgment is independent of whether an OA record exists or can be read, and expresses receipt or ordinary care without repeating personal details or making a commitment. Substantive questions and requests still go through their applicable workflow.
+
 ### Important action reserved for the principal
 
 Use the applicable workflow and finish the work it delegates to the Agent, including source retrieval, draft preparation, and authorized actions. A direct mention identifies the intended owner. An empty result or an open item shows that work remains. Neither establishes that the principal must do the work personally.

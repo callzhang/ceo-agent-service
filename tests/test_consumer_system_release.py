@@ -80,6 +80,17 @@ def test_principal_handoff_rule_starts_with_the_applicable_workflow():
     assert "genuinely requires the principal's own judgment or authority" in handoff
 
 
+def test_group_acknowledgment_has_its_own_reply_rule():
+    root = Path(__file__).resolve().parents[1]
+    triage = (root / "ci/shared-skills/ceo-message-triage/SKILL.md").read_text()
+    rule = triage.split("### Brief acknowledgment in the original group", 1)[1].split("### ", 1)[0]
+
+    assert "an existing reaction is insufficient" in rule
+    assert "equivalent text reply" in rule
+    assert "using the group conversation alone" in rule
+    assert "Keep approval status and results in the existing OA workflow" in rule
+
+
 def _skill(name: str, marker: bool, suffix: str) -> bytes:
     metadata = "metadata:\n  managed_by: ceo-agent-service\n" if marker else ""
     return (
