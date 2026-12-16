@@ -5,6 +5,8 @@
 
 # Concurrent agent file claims
 
+| codex-group-acknowledgment-20261216 | `ci/shared-skills/ceo-message-triage/SKILL.md` group replies, its manifest source hash, architecture/runtime group acknowledgments, and release regression | Apply the approved generic acknowledgment to personal availability and similar directed group updates, using the existing reviewed reply. | 2026-12-16 |
+
 
 
 
