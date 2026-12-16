@@ -5,8 +5,6 @@
 
 # Concurrent agent file claims
 
-| codex-counterpart-commitment-20261216 | `ci/shared-skills/ceo-message-triage/SKILL.md` and its manifest source digest, related architecture/runtime paragraphs | Preserve the existing counterpart-owned follow-up behavior in the decision-only handoff change. | 2026-12-16 |
-
 
 
 

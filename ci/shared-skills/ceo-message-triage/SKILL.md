@@ -128,7 +128,7 @@ Consumer proposes any reply, clarification, or reaction; it does not perform tho
 
 For `handoff_principal`, independently identify the same decision and confirm from the current source or applicable policy that it remains open and is reserved for the principal. When the candidate cites only assignment, a mention, joint follow-up, or lack of completion, return the candidate to continue the applicable workflow.
 
-For `no_action`, determine whether an authorized, useful action remains in this conversation. A current, answerable request still calls for a response. Sufficient acknowledgment and an open task already in the ordinary workflow can justify closing the chat turn. Keep the actual status of any outstanding work.
+For `no_action`, check for a direct request, decision, commitment, or next step from the principal and determine whether an authorized, useful action remains in this conversation. A current, answerable request still calls for a response. A counterpart-owned follow-up that the counterpart explicitly accepted does not by itself create a new action for the principal. An unfinished deliverable is not evidence that the principal must follow up. Sufficient acknowledgment and an open task already in the ordinary workflow can justify closing the chat turn. Keep the actual status of any outstanding work.
 
 ### Audit interpretation of service-change requests
 
