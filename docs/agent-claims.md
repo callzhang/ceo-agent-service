@@ -5,6 +5,8 @@
 
 # Concurrent agent file claims
 
+| codex-principal-decision-only-20261216 | `ci/shared-skills/ceo-message-triage/SKILL.md` generic principal handoff and its Audit interpretation, manifest source hash, architecture/runtime paragraphs, focused tests | User-authorized generic reminder fix for ordinary assignments and joint follow-ups. Review identifies the specific remaining decision reserved for the principal. | 2026-12-16 |
+
 
 
 
