@@ -1,9 +1,9 @@
-"""Read WeChat through the messenger-connector skill instead of the Reader app.
+"""Read WeChat through the messenger-connector skill's Reader app.
 
-``WechatSkillReader`` answers the same calls the producer, the manual-reply and
-send readbacks, the task context and the target picker make on the earlier
-Reader client (``read_messages``, ``list_targets``, ``health``), so those
-callers run unchanged when ``CEO_WECHAT_READER_SOURCE=skill`` selects it.
+``WechatSkillReader`` is ``service.build_reader()``'s only implementation. It
+answers the same calls the producer, the manual-reply and send readbacks, the
+task context and the target picker make (``read_messages``, ``list_targets``,
+``health``) that the retired built-in Reader app used to answer.
 
 The skill Reader returns a conversation's newest messages only, so a time
 window is cut from the newest ``MAX_READ_LIMIT`` messages.  When that read may

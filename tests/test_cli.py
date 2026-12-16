@@ -836,7 +836,6 @@ def test_main_dispatches_skip_stale_wechat_delivery_without_runtime_components(
         "CodexDecisionRunner",
         "TaskAgentCodexRunner",
         "MeetingAlignmentCodexRunner",
-        "_run_wechat_sender_loop",
     ):
         monkeypatch.setattr(cli, component_name, forbidden_component)
     db_path = tmp_path / "worker.sqlite3"
@@ -6854,62 +6853,6 @@ def test_meeting_delivery_loop_resolves_service_error_after_successful_cycle(
     ]
 
 
-@pytest.mark.parametrize("process_error", [None, ValueError("still failing")])
-def test_wechat_sender_loop_resolves_old_errors_only_after_successful_tick(
-    monkeypatch, tmp_path, process_error
-):
-    class StopLoop(Exception):
-        pass
-
-    calls = []
-
-    class FakeStore:
-        def __init__(self, _path):
-            pass
-
-        def resolve_unresolved_errors_by_kind(self, kind, *, resolution):
-            calls.append(("resolve", kind, resolution))
-
-        def record_error(self, *args):
-            calls.append(("error", *args))
-
-    from app import config
-    from app.wechat import accessibility, service
-
-    monkeypatch.setattr(cli, "AutoReplyStore", FakeStore)
-    monkeypatch.setattr(config, "wechat_send_mode", lambda: "confirm")
-    monkeypatch.setattr(config, "wechat_sender_enabled", lambda: True)
-    monkeypatch.setattr(service, "ready_account_state", lambda _store: object())
-    monkeypatch.setattr(service, "account_from_state", lambda _state: object())
-    monkeypatch.setattr(service, "build_reader", lambda: object())
-    monkeypatch.setattr(service, "build_sender", lambda: object())
-
-    def process(*_args, **_kwargs):
-        if process_error is not None:
-            raise process_error
-        return 0
-
-    monkeypatch.setattr(service, "process_ready_wechat_deliveries", process)
-    monkeypatch.setattr(accessibility, "WechatSender", lambda *_a, **_k: object())
-    monkeypatch.setattr(
-        "time.sleep", lambda _seconds: (_ for _ in ()).throw(StopLoop())
-    )
-
-    with pytest.raises(StopLoop):
-        cli._run_wechat_sender_loop(WorkerSettings(db_path=tmp_path / "worker.sqlite3"))
-
-    if process_error is None:
-        assert calls == [(
-            "resolve",
-            "wechat_sender_loop_error",
-            "recovered by later successful WeChat sender tick",
-        )]
-    else:
-        assert calls == [
-            ("error", "wechat", "", "wechat_sender_loop_error", str(process_error))
-        ]
-
-
 def test_meeting_loop_failure_isolated_and_retried(monkeypatch, tmp_path):
     calls = []
 
@@ -8010,205 +7953,6 @@ def test_wechat_service_components_start_no_sender_while_the_channel_is_offline(
 
     assert cli._wechat_service_components(types.SimpleNamespace(db_path=db)) == ()
 
-
-def _wechat_sender_loop_store(tmp_path, monkeypatch):
-    db = tmp_path / "w.sqlite3"
-    store = AutoReplyStore(db)
-    store.upsert_wechat_read_state(
-        account_id="a1", account_dir="/a1", db_dir="/a1/db_storage",
-        app_version="4.1.10", self_user_id="self-1", capability_status="ready",
-    )
-    monkeypatch.setattr("app.wechat.service.build_reader", lambda *a, **k: object())
-    monkeypatch.setattr("app.wechat.service.build_sender", lambda *a, **k: object())
-    return store, WorkerSettings(db_path=db)
-
-
-class _StopLoop(Exception):
-    pass
-
-
-def _stop_after(monkeypatch, count):
-    import threading
-    import time
-
-    sleeps = []
-    original_sleep = time.sleep
-    loop_thread = threading.get_ident()
-
-    def sleep(seconds):
-        if threading.get_ident() != loop_thread:
-            return original_sleep(seconds)
-        sleeps.append(seconds)
-        if len(sleeps) >= count:
-            raise _StopLoop
-
-    monkeypatch.setattr(time, "sleep", sleep)
-    return sleeps
-
-
-def test_sender_sleep_fixture_preserves_background_and_records_each_business_delay(monkeypatch):
-    import threading
-    import time
-
-    sleeps = _stop_after(monkeypatch, 1)
-    background = threading.Thread(target=lambda: time.sleep(0.001))
-    background.start()
-    background.join(timeout=1)
-    assert not background.is_alive()
-    assert sleeps == []
-    with pytest.raises(_StopLoop):
-        time.sleep(0.2)
-    assert sleeps == [0.2]
-
-
-def _deliveries_raise(monkeypatch, factory):
-    monkeypatch.setattr(
-        "app.wechat.service.process_ready_wechat_deliveries",
-        lambda *a, **k: (_ for _ in ()).throw(factory()),
-    )
-
-
-def test_wechat_sender_loop_pauses_after_data_access_denied(monkeypatch, tmp_path):
-    store, settings = _wechat_sender_loop_store(tmp_path, monkeypatch)
-    _deliveries_raise(
-        monkeypatch,
-        lambda: PermissionError(1, "Operation not permitted", "/private/wechat.db"),
-    )
-    sleeps = _stop_after(monkeypatch, 1)
-
-    with pytest.raises(_StopLoop):
-        cli._run_wechat_sender_loop(settings)
-
-    errors = store.list_errors(limit=10)
-    assert [error.kind for error in errors] == ["wechat_data_permission_required"]
-    assert errors[0].detail == (
-        "WeChat data access was denied; sender paused until service restart."
-    )
-    assert sleeps == [3600]
-
-
-def test_wechat_sender_loop_retries_after_transient_reader_ipc_unavailable(
-    monkeypatch, tmp_path
-):
-    from app.wechat.reader_ipc import ReaderIpcError
-
-    store, settings = _wechat_sender_loop_store(tmp_path, monkeypatch)
-    _deliveries_raise(
-        monkeypatch,
-        lambda: ReaderIpcError("WeChat reader unavailable: timed out", code="unavailable"),
-    )
-    sleeps = _stop_after(monkeypatch, 1)
-
-    with pytest.raises(_StopLoop):
-        cli._run_wechat_sender_loop(settings)
-
-    assert store.list_errors(limit=10) == []
-    assert sleeps == [15]
-
-
-def test_wechat_sender_loop_restarts_reader_once_after_repeated_ipc_failures(
-    monkeypatch, tmp_path
-):
-    from app.wechat.reader_ipc import ReaderIpcError
-
-    store, settings = _wechat_sender_loop_store(tmp_path, monkeypatch)
-    _deliveries_raise(monkeypatch, lambda: ReaderIpcError("unavailable", code="unavailable"))
-    restart_calls = []
-    monkeypatch.setattr(cli.subprocess, "run", lambda *a, **k: restart_calls.append((a, k)))
-    _stop_after(monkeypatch, 4)
-
-    with pytest.raises(_StopLoop):
-        cli._run_wechat_sender_loop(settings)
-
-    assert len(restart_calls) == 1
-    assert restart_calls[0][0] == (
-        [
-            "launchctl",
-            "kickstart",
-            "-k",
-            f"gui/{cli.os.getuid()}/{cli.WECHAT_READER_LAUNCHD_LABEL}",
-        ],
-    )
-    [error] = store.list_errors(limit=10)
-    assert error.kind == "wechat_reader_unavailable"
-    assert "sender retrying automatically" in error.detail
-
-
-def test_wechat_sender_loop_uses_fixed_interval_after_unexpected_error(
-    monkeypatch, tmp_path
-):
-    store, settings = _wechat_sender_loop_store(tmp_path, monkeypatch)
-    _deliveries_raise(monkeypatch, lambda: RuntimeError("exercise interval boundary"))
-    sleeps = _stop_after(monkeypatch, 1)
-
-    with pytest.raises(_StopLoop):
-        cli._run_wechat_sender_loop(settings)
-
-    assert sleeps == [15]
-    [error] = store.list_errors(limit=10)
-    assert error.kind == "wechat_sender_loop_error"
-    assert error.detail == "exercise interval boundary"
-
-
-def test_wechat_sender_loop_retries_one_sqlite_lock_without_recording_error(
-    monkeypatch, tmp_path
-):
-    store, settings = _wechat_sender_loop_store(tmp_path, monkeypatch)
-    calls = 0
-
-    def deliveries(*_args, **_kwargs):
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            raise sqlite3.OperationalError("database is locked")
-        return 0
-
-    monkeypatch.setattr("app.wechat.service.process_ready_wechat_deliveries", deliveries)
-    _stop_after(monkeypatch, 2)
-
-    with pytest.raises(_StopLoop):
-        cli._run_wechat_sender_loop(settings)
-
-    assert calls == 2
-    assert store.list_errors(limit=10) == []
-
-
-def test_wechat_sender_loop_records_persistent_sqlite_lock(monkeypatch, tmp_path):
-    store, settings = _wechat_sender_loop_store(tmp_path, monkeypatch)
-    _deliveries_raise(monkeypatch, lambda: sqlite3.OperationalError("database is locked"))
-    _stop_after(monkeypatch, 3)
-
-    with pytest.raises(_StopLoop):
-        cli._run_wechat_sender_loop(settings)
-
-    [error] = store.list_errors(limit=10)
-    assert error.kind == "wechat_sender_loop_error"
-    assert error.detail == "database is locked"
-
-
-def test_wechat_sender_loop_pauses_after_reader_reports_app_data_denial(
-    monkeypatch, tmp_path
-):
-    from app.wechat.reader_ipc import ReaderIpcError
-
-    store, settings = _wechat_sender_loop_store(tmp_path, monkeypatch)
-    _deliveries_raise(
-        monkeypatch,
-        lambda: ReaderIpcError(
-            "Grant App Data permission to CEO WeChat Reader.", code="permission_required"
-        ),
-    )
-    sleeps = _stop_after(monkeypatch, 1)
-
-    with pytest.raises(_StopLoop):
-        cli._run_wechat_sender_loop(settings)
-
-    errors = store.list_errors(limit=10)
-    assert [error.kind for error in errors] == ["wechat_data_permission_required"]
-    assert "sender paused until service restart" in errors[0].detail
-    assert sleeps == [3600]
-
-
 def test_service_command_registry_binds_the_catalog_to_service_operations(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -8250,6 +7994,10 @@ def test_service_command_registry_binds_the_catalog_to_service_operations(
     wechat = registry._implementations["wechat-produce-once"]
     assert isinstance(wechat, WechatProduceOnceCommand)
     assert wechat._restart_reader is cli._restart_wechat_reader_service
+    # The registry wires the real reader_factory default; avoid running it
+    # here (it would spawn the real skill Reader) since this test only
+    # checks registry wiring, not producer behavior with no bound account.
+    wechat._reader_factory = lambda: object()
     assert registry.run("wechat-produce-once") == (
         "wechat produce-once skipped: no ready WeChat account"
     )

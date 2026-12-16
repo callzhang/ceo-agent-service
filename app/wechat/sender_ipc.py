@@ -1,15 +1,9 @@
-"""Owner-only IPC facade for the dedicated WeChat Accessibility sender."""
+"""Client-side IPC facade for the dedicated WeChat Accessibility sender."""
 from __future__ import annotations
 
-from dataclasses import asdict
 import json
-import logging
-import os
 from pathlib import Path
 import socket
-import socketserver
-import stat
-import struct
 from typing import Any
 
 from app.wechat.accessibility import (
@@ -20,173 +14,11 @@ from app.wechat.accessibility import (
 
 
 PROTOCOL_VERSION = 3
-DEFAULT_MAX_REQUEST_BYTES = 32 * 1024
 DEFAULT_MAX_RESPONSE_BYTES = 64 * 1024
-LOGGER = logging.getLogger(__name__)
-_SOL_LOCAL = 0
-_LOCAL_PEERPID = 0x002
 
 
 class SenderIpcError(RuntimeError):
     """A rejected request, unavailable helper, or invalid helper response."""
-
-
-def _bounded_text(
-    params: dict, name: str, *, maximum: int, required: bool = False,
-) -> str:
-    value = params.get(name, "")
-    if not isinstance(value, str) or len(value) > maximum:
-        raise SenderIpcError(f"invalid {name}")
-    if required and not value.strip():
-        raise SenderIpcError(f"{name} is required")
-    return value
-
-
-def _optional_bool(params: dict, name: str) -> bool:
-    value = params.get(name, False)
-    if not isinstance(value, bool):
-        raise SenderIpcError(f"invalid {name}")
-    return value
-
-
-def _peer_pid(connection) -> int:
-    """Read the macOS Unix-domain socket peer PID without inspecting payload data."""
-    try:
-        raw = connection.getsockopt(_SOL_LOCAL, _LOCAL_PEERPID, struct.calcsize("i"))
-        return int(struct.unpack("i", raw)[0])
-    except (AttributeError, OSError, struct.error):
-        return 0
-
-
-class WechatSenderRpcService:
-    """Strict allowlist around the real Accessibility runner."""
-
-    def __init__(self, runner):
-        self.runner = runner
-
-    def dispatch(self, method: str, params: dict) -> Any:
-        if not isinstance(params, dict):
-            raise SenderIpcError("params must be an object")
-        if method == "health":
-            return {"status": "ready", "protocol_version": PROTOCOL_VERSION}
-        if method == "check_readiness":
-            return self.runner.check_readiness()
-        if method == "request_accessibility":
-            return self.runner.request_accessibility()
-        if method == "open_and_identify":
-            return self.runner.open_and_identify(
-                _bounded_text(params, "target_label", maximum=512, required=True),
-                search_query=(
-                    _bounded_text(params, "search_query", maximum=512) or None
-                ),
-                expected_recent_text=(
-                    _bounded_text(
-                        params, "expected_recent_text", maximum=10_000,
-                    ) or None
-                ),
-                restore_focus=not _optional_bool(params, "keep_foreground"),
-            )
-        if method == "send":
-            send_kwargs = {
-                "search_query": _bounded_text(params, "search_query", maximum=512) or None,
-                "expected_recent_text": (
-                    _bounded_text(params, "expected_recent_text", maximum=10_000) or None
-                ),
-            }
-            if _optional_bool(params, "skip_idle_wait"):
-                send_kwargs["skip_idle_wait"] = True
-            result = self.runner.send(
-                _bounded_text(params, "target_label", maximum=512, required=True),
-                _bounded_text(params, "reply_text", maximum=10_000, required=True),
-                **send_kwargs,
-            )
-            return asdict(result)
-        if method == "recall_last_outbound":
-            return bool(self.runner.recall_last_outbound(
-                _bounded_text(params, "text", maximum=10_000, required=True),
-            ))
-        raise SenderIpcError(f"unsupported method: {method}")
-
-
-class _SenderRequestHandler(socketserver.StreamRequestHandler):
-    def handle(self) -> None:
-        server = self.server
-        try:
-            getpeereid = getattr(self.request, "getpeereid", None)
-            if getpeereid is not None and getpeereid()[0] != os.getuid():
-                self._reply_error("forbidden", "peer uid is not allowed")
-                return
-            raw = self.rfile.readline(server.max_request_bytes + 1)
-            if len(raw) > server.max_request_bytes or not raw.endswith(b"\n"):
-                self._reply_error("request_too_large", "request exceeds size limit")
-                return
-            request = json.loads(raw)
-            if not isinstance(request, dict):
-                raise SenderIpcError("request must be an object")
-            if request.get("protocol_version") != PROTOCOL_VERSION:
-                raise SenderIpcError("unsupported protocol version")
-            method = request.get("method", "")
-            params = request.get("params", {})
-            LOGGER.info(
-                "wechat_sender_rpc peer_pid=%s method=%s activate=%s",
-                _peer_pid(self.request),
-                method,
-                params.get("activate", False) if isinstance(params, dict) else False,
-            )
-            result = server.rpc_service.dispatch(
-                method, params,
-            )
-            self._reply({"ok": True, "result": result})
-        except SenderIpcError as exc:
-            self._reply_error("invalid_request", str(exc))
-        except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError):
-            self._reply_error("invalid_request", "invalid request")
-        except Exception:
-            self._reply_error("internal_error", "sender operation failed")
-
-    def _reply_error(self, code: str, message: str) -> None:
-        self._reply({"ok": False, "error": {"code": code, "message": message}})
-
-    def _reply(self, payload: dict) -> None:
-        try:
-            self.wfile.write(
-                json.dumps(payload, separators=(",", ":")).encode("utf-8") + b"\n"
-            )
-        except BrokenPipeError:
-            # The client may time out while the accessibility operation is running.
-            # There is no response to deliver once it has closed the socket.
-            return
-
-
-class WechatSenderUnixServer(socketserver.UnixStreamServer):
-    """Run one Accessibility request at a time against the shared WeChat UI."""
-    allow_reuse_address = False
-
-    def __init__(
-        self,
-        socket_path: str | Path,
-        rpc_service: WechatSenderRpcService,
-        *,
-        max_request_bytes: int = DEFAULT_MAX_REQUEST_BYTES,
-    ):
-        self.socket_path = Path(socket_path).expanduser()
-        self.rpc_service = rpc_service
-        self.max_request_bytes = max_request_bytes
-        self.socket_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if self.socket_path.exists() or self.socket_path.is_symlink():
-            mode = self.socket_path.lstat().st_mode
-            if not stat.S_ISSOCK(mode):
-                raise SenderIpcError("refusing to replace non-socket IPC path")
-            self.socket_path.unlink()
-        super().__init__(str(self.socket_path), _SenderRequestHandler)
-        os.chmod(self.socket_path, 0o600)
-
-    def server_close(self) -> None:
-        super().server_close()
-        try:
-            self.socket_path.unlink()
-        except FileNotFoundError:
-            pass
 
 
 class WechatSenderClient:

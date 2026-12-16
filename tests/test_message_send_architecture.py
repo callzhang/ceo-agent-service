@@ -45,7 +45,6 @@ APPROVED_SENDER_PATHS = frozenset({
     "app/service_message_sender.py:ServiceMessageSender.send_dingtalk_reply_to_trigger_prepared",
     "app/service_message_sender.py:ServiceMessageSender.send_wechat_prepared",
     "app/wechat/accessibility.py:WechatSender.send",
-    "app/wechat/sender_ipc.py:WechatSenderRpcService.dispatch",
     "app/wechat/sender_ipc.py:WechatSenderClient.send",
 })
 
@@ -148,11 +147,6 @@ FOCUSED_SENDER_PATH_TESTS = {
         "tests/wechat/test_accessibility.py",
         "test_verified_binding_sends",
         "send",
-    ),
-    "app/wechat/sender_ipc.py:WechatSenderRpcService.dispatch": (
-        "tests/wechat/test_sender_ipc.py",
-        "test_sender_rpc_exposes_only_bounded_accessibility_operations",
-        "dispatch",
     ),
     "app/wechat/sender_ipc.py:WechatSenderClient.send": (
         "tests/wechat/test_sender_ipc.py",
@@ -860,10 +854,10 @@ def test_architecture_guard_rejects_an_unapproved_call_in_an_allowed_file(
 
 def test_coverage_registry_rejects_a_missing_allowed_sender_entry() -> None:
     incomplete = dict(FOCUSED_SENDER_PATH_TESTS)
-    incomplete.pop("app/wechat/sender_ipc.py:WechatSenderRpcService.dispatch")
+    incomplete.pop("app/wechat/sender_ipc.py:WechatSenderClient.send")
 
     assert _coverage_violations(APPROVED_SENDER_PATHS, incomplete) == [
-        "missing coverage:app/wechat/sender_ipc.py:WechatSenderRpcService.dispatch",
+        "missing coverage:app/wechat/sender_ipc.py:WechatSenderClient.send",
     ]
 
 

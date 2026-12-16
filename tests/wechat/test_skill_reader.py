@@ -184,11 +184,7 @@ def test_account_sync_makes_the_skill_account_the_one_ready_account(tmp_path):
     assert old["capability_status"] == "blocked"
 
 
-def test_build_reader_selects_the_skill_reader_by_setting(monkeypatch, tmp_path):
+def test_build_reader_returns_the_skill_reader():
     from app.wechat import service
-    from app.wechat.reader_ipc import WechatReaderClient
 
-    monkeypatch.delenv("CEO_WECHAT_READER_SOURCE", raising=False)
-    assert isinstance(service.build_reader(socket_path=tmp_path / "s.sock"), WechatReaderClient)
-    monkeypatch.setenv("CEO_WECHAT_READER_SOURCE", "skill")
     assert isinstance(service.build_reader(), WechatSkillReader)

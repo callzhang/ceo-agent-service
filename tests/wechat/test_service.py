@@ -31,10 +31,12 @@ def test_ready_account_requires_self_user_id(tmp_path):
     assert ready_account_state(store) is None
 
 
-def test_build_reader_is_an_ipc_client(tmp_path):
-    reader = build_reader(socket_path=tmp_path / "reader.sock")
+def test_build_reader_is_the_skill_reader():
+    from app.wechat.skill_reader import WechatSkillReader
 
-    assert reader.socket_path == tmp_path / "reader.sock"
+    reader = build_reader()
+
+    assert isinstance(reader, WechatSkillReader)
     assert not hasattr(reader, "backend")
     assert not hasattr(reader, "key_provider")
 

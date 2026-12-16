@@ -226,12 +226,7 @@ def test_console_attempt_details_keep_expired_wechat_delivery_without_send_actio
             reason="expired_after_target_open_retries",
             inactive_before="2026-09-08 20:00:00",
         )
-    retried: list[int] = []
     opened: list[tuple[str, str, str]] = []
-    monkeypatch.setattr(
-        "app.wechat.service.retry_expired_wechat_delivery",
-        lambda _store, _sender, current_delivery_id: retried.append(current_delivery_id) or "sent",
-    )
     monkeypatch.setattr(
         "app.wechat.service.build_sender",
         lambda: SimpleNamespace(
@@ -256,7 +251,6 @@ def test_console_attempt_details_keep_expired_wechat_delivery_without_send_actio
     assert not item["actions"].get("wechat_open_url")
     assert response.status_code == 410
     assert open_response.status_code == 410
-    assert retried == []
     assert opened == []
 
 

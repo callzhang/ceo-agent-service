@@ -1,7 +1,6 @@
 from app.action_storage import REPLY_ATTEMPT_COMMON_SQL
 from app.action_storage import SENT_REPLY_SQL
 import argparse
-import errno
 import json
 import os
 import shlex
@@ -3807,105 +3806,6 @@ def _wechat_service_components(settings: WorkerSettings) -> tuple:
     return ()
 
 
-def _run_wechat_sender_loop(settings: WorkerSettings) -> None:
-    """Deliver ready WeChat replies on a fixed cadence.
-
-    Reading (producer) and deciding (consumer) left this loop: the producer is
-    the ``wechat-produce-once`` scheduled service command and replies are
-    consumed through the unified Dispatcher. Reader health is owned by that
-    command; this loop only reports the failures it meets while sending.
-    """
-    import time
-
-    from app import config as _cfg
-    from app.wechat import service as _wx
-    from app.wechat.accessibility import WechatSender
-    from app.wechat.reader_ipc import ReaderIpcError
-
-    store = AutoReplyStore(settings.db_path)
-    state = None
-    # Account capability is persisted by the dedicated Reader app and may
-    # become ready just after launchd starts the main service. Keep the worker
-    # alive and retry at the normal low-frequency cadence instead of selecting
-    # an empty component set permanently at startup.
-    while state is None:
-        state = _wx.ready_account_state(store)
-        if state is None:
-            time.sleep(15)
-    account = _wx.account_from_state(state)
-    reader = _wx.build_reader()
-    wsender = WechatSender(store, _wx.build_sender())
-    interval = 15
-    consecutive_sqlite_lock_failures = 0
-    consecutive_reader_failures = 0
-    reader_failure_reported = False
-    while True:
-        try:
-            # Auto-sends only in 'auto' mode, else holds for approval.
-            _wx.process_ready_wechat_deliveries(
-                store, wsender,
-                mode=_cfg.wechat_send_mode(),
-                sender_enabled=_cfg.wechat_sender_enabled(),
-                reader=reader,
-                account=account,
-            )
-            store.resolve_unresolved_errors_by_kind(
-                "wechat_sender_loop_error",
-                resolution="recovered by later successful WeChat sender tick",
-            )
-            consecutive_sqlite_lock_failures = 0
-            consecutive_reader_failures = 0
-            reader_failure_reported = False
-        except Exception as exc:  # keep the loop alive; surface via error log
-            if isinstance(exc, OSError) and exc.errno in {errno.EACCES, errno.EPERM}:
-                store.record_error(
-                    "wechat",
-                    "",
-                    "wechat_data_permission_required",
-                    "WeChat data access was denied; sender paused until service restart.",
-                )
-                _pause_wechat_loop_until_service_restart(time.sleep)
-            elif isinstance(exc, ReaderIpcError):
-                if exc.code == "permission_required":
-                    store.record_error(
-                        "wechat",
-                        "",
-                        "wechat_data_permission_required",
-                        "CEO WeChat Reader App Data permission is required; "
-                        "sender paused until service restart.",
-                    )
-                    _pause_wechat_loop_until_service_restart(time.sleep)
-                else:
-                    consecutive_reader_failures += 1
-                    if consecutive_reader_failures >= 3 and not reader_failure_reported:
-                        _restart_wechat_reader_service()
-                        store.set_service_health_component(
-                            "wechat.reader",
-                            state="degraded",
-                            detail="reader unavailable; automatic restart requested",
-                        )
-                        store.record_error(
-                            "wechat",
-                            "",
-                            "wechat_reader_unavailable",
-                            f"WeChat reader unavailable; sender retrying automatically: {exc}",
-                        )
-                        reader_failure_reported = True
-            elif isinstance(exc, sqlite3.OperationalError) and (
-                "database is locked" in str(exc).casefold()
-                or "database is busy" in str(exc).casefold()
-            ):
-                consecutive_sqlite_lock_failures += 1
-                if consecutive_sqlite_lock_failures >= 3:
-                    store.record_error(
-                        "wechat", "", "wechat_sender_loop_error", str(exc)
-                    )
-            else:
-                consecutive_sqlite_lock_failures = 0
-                store.record_error("wechat", "", "wechat_sender_loop_error", str(exc))
-        time.sleep(interval)
-
-
 def _restart_wechat_reader_service() -> None:
     """Restart a hung reader helper after repeated IPC timeouts."""
     try:
@@ -3923,11 +3823,6 @@ def _restart_wechat_reader_service() -> None:
         )
     except (OSError, subprocess.TimeoutExpired):
         return
-
-
-def _pause_wechat_loop_until_service_restart(sleep: Callable[[float], None]) -> None:
-    while True:
-        sleep(3600)
 
 
 def _scheduled_task_option_service(settings: WorkerSettings, runtime_skill_snapshot):

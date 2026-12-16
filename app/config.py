@@ -517,28 +517,11 @@ def wechat_passphrase_file() -> Path:
     return env_path("CEO_WECHAT_PASSPHRASE_FILE", "~/.config/wx_read/passphrase.hex")
 
 
-def wechat_mirror_dir() -> Path:
-    return env_path("CEO_WECHAT_MIRROR_DIR", "~/wx_plain")
-
-
-def wechat_reader_socket() -> Path:
-    return env_path(
-        "CEO_WECHAT_READER_SOCKET",
-        "~/Library/Application Support/CEO Agent/WeChatReader/reader.sock",
-    )
-
-
 def wechat_reader_timeout_seconds() -> float:
     try:
         return max(0.1, float(os.getenv("CEO_WECHAT_READER_TIMEOUT_SECONDS", "120")))
     except ValueError:
         return 120.0
-
-
-def wechat_reader_source() -> str:
-    """``skill`` reads WeChat through the messenger-connector skill's Reader CLI;
-    anything else keeps the earlier Reader app reached over its socket."""
-    return "skill" if os.getenv("CEO_WECHAT_READER_SOURCE", "").strip().lower() == "skill" else "app"
 
 
 def wechat_skill_reader() -> Path:
