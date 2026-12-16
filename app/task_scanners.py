@@ -1750,14 +1750,19 @@ def _oa_pending_approval_revision(
     """Return a revision only when the newest OA record still needs review.
 
     A record written by the principal normally means the approval has been
-    dealt with.  A comment does not: the agent posts one as the principal
+    dealt with. Ignore provider-generated copy events before checking who
+    acted. A comment does not settle the task: the agent posts one as the principal
     whenever it reviews without deciding, and the approval stays `RUNNING`
     and still waiting on them.  Treating that comment as "dealt with" made
     the approval permanently invisible to this scan.
     """
-    records = _oa_operation_records(records_payload)
     latest_operation = max(
-        records,
+        (
+            record
+            for record in _oa_operation_records(records_payload)
+            if _oa_task_field(record, ("operationType", "operation_type", "type"))
+            != "PROCESS_CC"
+        ),
         key=lambda record: (
             _oa_task_field(record, ("operationTime", "operation_time", "date", "time")),
             _oa_task_field(record, ("operationType", "operation_type", "type")),

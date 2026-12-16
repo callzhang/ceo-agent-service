@@ -752,6 +752,8 @@ Audit 不得仅因 OCR/转写来源字节由已配置 AI Services 处理而额�
 
 需要重新执行内部失败的 Attempt 时，调用 `POST /api/console/history/{attempt_id}/rerun`，由原任务流程重新读取并审核当前输入；调用该 API 不要求 Agent 让 Derek 回复聊天确认卡。它与 `/retry` 的外部动作只读对账分开：存在投递或回执时不通过 rerun 重发。
 
+OA 扫描以当前待办节点为目标。判断最近一次有效操作是否由当前审批人完成时，先跳过钉钉生成的抄送流水 `PROCESS_CC`，防止抄送记录遮住上游节点完成后新增的待办。
+
 当前未解决的 OA `needs_human` 审批也可从 Attempt 详情发起“重新评估当前审批”。该入口只对最新 Attempt、仍为 `needs_human` 的任务、完全匹配的流程实例/审批节点/业务对象，且当前候选尚无已选方案、无 OA 动作回执的情况开放；已解决事项、身份不匹配事项和普通非 OA `needs_human` 均不可重跑。提交后使用现有手动 OA rerun 流程刷新当前选中的 OA Skills，并创建新执行修订；旧候选和审核记录保留，新候选仍经 Consumer、Audit 及既有 System 执行门槛，入口本身不会同意、拒绝或退回审批。若 Attempt 引用较早一次 OA 扫描，重新评估仍复用同一业务任务当前扫描输入编号；底层同时按 Attempt 自身原始扫描编号核验该来源 Attempt，两种编号分别标识当前输入和待复核的历史结果。
 
 当这类重评在同一个 OA 业务 Task 中结束，且当前 Consumer 候选的 `no_action` 结果经 digest 匹配的 Audit `approve` 明确通过时，任务完成时及启动恢复都会把绑定的旧 Attempt 投影为 `skipped`，保留新的 Audit run 和结论作为当前详情证据，并记录“未执行审批、退回或留言”。仅有 Task 的 `done` 状态、无 Audit 通过、候选已失效或任何其他结果都不会清除旧 `needs_human`；OA 待办及其处理人保持原状。
