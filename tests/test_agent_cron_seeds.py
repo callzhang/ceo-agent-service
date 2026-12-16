@@ -1052,7 +1052,7 @@ def test_seed_deletes_the_retired_wechat_message_task(tmp_path: Path) -> None:
     assert deleted.deleted_at is not None
 
 
-def test_seed_creates_hourly_oa_check_with_real_operation_skill(
+def test_seed_creates_ten_minute_oa_check_with_real_operation_skill(
     tmp_path: Path,
 ) -> None:
     store = AutoReplyStore(tmp_path / "oa.sqlite3")
@@ -1074,7 +1074,7 @@ def test_seed_creates_hourly_oa_check_with_real_operation_skill(
     assert (task.name, task.description) == READABLE_BUILTIN_COPY[
         "dingtalk-oa-check-v1"
     ]
-    assert task.cron_expression == "0 0 * * * *"
+    assert task.cron_expression == "0 */10 * * * *"
     assert task.command == "scan-oa-approvals"
     assert "$dingtalk-oa-approval" in task.prompt
     assert "$stardust-oa-finance-review" in task.prompt

@@ -402,7 +402,7 @@ SCHEDULED_TASK_DEFAULTS = (
     ),
     ScheduledTaskDefault(
         migration_key=DINGTALK_OA_MIGRATION_KEY,
-        cron_expression="0 0 * * * *",
+        cron_expression="0 */10 * * * *",
         command=DINGTALK_OA_SERVICE_COMMAND,
         prompt=OA_CONSUMER_PROMPT,
         operation=(

@@ -753,6 +753,7 @@ describe("service command tasks", () => {
     expect(screen.queryByRole("button", { name: "暂停任务" })).toBeNull();
     expect(screen.queryByRole("button", { name: "立即运行" })).toBeNull();
 
+    await user.selectOptions(screen.getByLabelText("计划格式"), "cron");
     await user.clear(screen.getByLabelText("Cron 表达式"));
     await user.type(screen.getByLabelText("Cron 表达式"), "0 30 * * * *");
     expect(screen.getByText("计划预览：每小时第30分钟执行 · Asia/Shanghai")).toBeInTheDocument();
@@ -772,12 +773,69 @@ describe("service command tasks", () => {
     expect(screen.queryByText("Consumer Agent Skills")).toBeNull();
   });
 
+  it("saves a ten-minute interval and preserves it when switching to Cron", async () => {
+    setup([{ ...commandTask, cron_expression: "0 0 * * * *" }]);
+    const user = userEvent.setup();
+    renderPage("/scheduled-tasks?id=9");
+    await editSelectedTask(user);
+
+    const count = await screen.findByLabelText("间隔数值");
+    expect(count).toHaveValue(1);
+    expect(screen.getByLabelText("间隔单位")).toHaveValue("hour");
+    await user.selectOptions(screen.getByLabelText("间隔单位"), "minute");
+    await user.clear(count);
+    await user.type(count, "10");
+    expect(screen.getByText("计划预览：每10分钟执行 · Asia/Shanghai")).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText("计划格式"), "cron");
+    expect(screen.getByLabelText("Cron 表达式")).toHaveValue("0 */10 * * * *");
+    await user.selectOptions(screen.getByLabelText("计划格式"), "interval");
+    expect(screen.getByLabelText("间隔数值")).toHaveValue(10);
+    await user.click(screen.getByRole("button", { name: "保存更改" }));
+    await waitFor(() => expect(api.updateScheduledTask).toHaveBeenCalledWith(
+      9, expect.objectContaining({ cron_expression: "0 */10 * * * *" }),
+    ));
+  });
+
+  it("preserves the local execution time for a day interval", async () => {
+    setup([{ ...commandTask, cron_expression: "0 35 7 * * *" }]);
+    const user = userEvent.setup();
+    renderPage("/scheduled-tasks?id=9");
+    await editSelectedTask(user);
+
+    expect(screen.getByLabelText("间隔单位")).toHaveValue("day");
+    expect(screen.getByLabelText("执行时间")).toHaveValue("07:35");
+    const count = screen.getByLabelText("间隔数值");
+    await user.clear(count);
+    await user.type(count, "3");
+    expect(screen.getByText("计划预览：每月从1日起，每隔3天于07:35执行 · Asia/Shanghai")).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("计划格式"), "cron");
+    expect(screen.getByLabelText("Cron 表达式")).toHaveValue("0 35 7 */3 * *");
+  });
+
+  it("keeps an advanced schedule when a switch to interval is abandoned", async () => {
+    const weeklyCron = "0 30 9 * * 1-5";
+    setup([{ ...commandTask, cron_expression: weeklyCron }]);
+    const user = userEvent.setup();
+    renderPage("/scheduled-tasks?id=9");
+    await editSelectedTask(user);
+
+    expect(await screen.findByLabelText("Cron 表达式")).toHaveValue(weeklyCron);
+    await user.selectOptions(screen.getByLabelText("计划格式"), "interval");
+    expect(screen.getByLabelText("间隔数值")).toHaveValue(null);
+    await user.click(screen.getByRole("button", { name: "保存更改" }));
+    expect(api.updateScheduledTask).not.toHaveBeenCalled();
+    await user.selectOptions(screen.getByLabelText("计划格式"), "cron");
+    expect(screen.getByLabelText("Cron 表达式")).toHaveValue(weeklyCron);
+  });
+
   it("describes a fixed second schedule without treating it as a custom Cron", async () => {
     setup([commandTask]);
     const user = userEvent.setup();
     renderPage("/scheduled-tasks?id=9");
     await editSelectedTask(user);
 
+    await user.selectOptions(screen.getByLabelText("计划格式"), "cron");
     const expression = await screen.findByLabelText("Cron 表达式");
     await user.clear(expression);
     await user.type(expression, "10 * * * * *");
@@ -794,6 +852,7 @@ describe("service command tasks", () => {
     renderPage("/scheduled-tasks?id=9");
     await editSelectedTask(user);
 
+    await user.selectOptions(screen.getByLabelText("计划格式"), "cron");
     const expression = await screen.findByLabelText("Cron 表达式");
     await user.clear(expression);
     await user.type(expression, "0 */10 * * * *");
