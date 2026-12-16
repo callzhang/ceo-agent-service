@@ -725,7 +725,6 @@ def _seed_runtime_operation_parent(
             table_name = {
                 "memory_write_event": "memory_write_events",
                 "wechat_memory_candidate": "wechat_memory_candidates",
-                "wechat_memory_import_job": "wechat_memory_import_jobs",
             }[source]
             if table_name == "memory_write_events":
                 insert_action(db, "reply_attempts", {"id": 1,
@@ -737,15 +736,11 @@ def _seed_runtime_operation_parent(
                     "send_status": "pending"})
                 insert_action(db, "memory_write_events", {"id": int(source_id),
                     "attempt_id": 1, "event_type": "test"})
-            elif table_name == "wechat_memory_candidates":
+            else:
                 insert_business_candidate(db, "wechat_memory_candidate", {
                     "id": int(source_id), "import_run_id": "import", "account_id": "account",
                     "statement": "statement", "category": "fact", "confidence": 1,
                     "sensitivity": "low", "status": "approved", "memory_write_status": "writing",
-                })
-            else:
-                _seed_native_task(db, int(source_id), "wechat_import", "running", {
-                    "import_run_id": "import", "account_id": "account",
                 })
         elif workload_kind == "email_classification":
             _seed_native_task(db, int(workload_key), "email_classification", "running")
@@ -1117,7 +1112,6 @@ def test_current_runtime_preserves_trim_session_evidence_constraint(tmp_path: Pa
         ("task", "15:memory_backfill"),
         ("weekly_okr", "2026-08-16:manager-1:" + "a" * 64),
         ("memory", "memory_write_event:16"),
-        ("memory", "wechat_memory_import_job:17"),
         ("email_classification", "18"),
         (
             "email_unsubscribe_page",
@@ -1207,7 +1201,6 @@ def test_meeting_audit_runtime_has_an_independent_valid_workload_identity(
         ("weekly_okr", "not-a-stable-key"),
         ("memory", "memory-16"),
         ("memory", "memory_write_event:999"),
-        ("memory", "wechat_memory_import_job:999"),
         ("email_classification", "email-classification:not-a-digest"),
         ("email_unsubscribe_page", "email-unsubscribe-page:not-an-action"),
         ("email_unsubscribe_page", "email-unsubscribe-page:email-action:" + "c" * 64),
@@ -1241,7 +1234,6 @@ def test_runtime_attempt_memory_keys_are_source_qualified_and_collision_free(
     store = AutoReplyStore(tmp_path / "runtime-attempt.sqlite3")
     _seed_runtime_operation_parent(store, "memory", "memory_write_event:1")
     _seed_runtime_operation_parent(store, "memory", "wechat_memory_candidate:1")
-    _seed_runtime_operation_parent(store, "memory", "wechat_memory_import_job:1")
 
     event_attempt = store.claim_runtime_operation_attempt(
         "memory", "memory_write_event:1", "codex_oauth", "codex_cli", "local_oauth", "gpt-5.5"
@@ -1249,19 +1241,14 @@ def test_runtime_attempt_memory_keys_are_source_qualified_and_collision_free(
     candidate_attempt = store.claim_runtime_operation_attempt(
         "memory", "wechat_memory_candidate:1", "codex_oauth", "codex_cli", "local_oauth", "gpt-5.5"
     )
-    import_attempt = store.claim_runtime_operation_attempt(
-        "memory", "wechat_memory_import_job:1", "codex_oauth", "codex_cli", "local_oauth", "gpt-5.5"
-    )
 
     assert len({
         event_attempt.workload_key,
         candidate_attempt.workload_key,
-        import_attempt.workload_key,
-    }) == 3
+    }) == 2
     assert {
         event_attempt.attempt_number,
         candidate_attempt.attempt_number,
-        import_attempt.attempt_number,
     } == {1}
 
 
@@ -1670,25 +1657,6 @@ def test_meeting_run_finish_accepts_production_terminal_statuses(
 
     with store._connect() as db:
         assert get_run(db, run_id)["status"] == status
-
-
-def test_wechat_import_jobs_are_distinct_per_invocation(tmp_path: Path):
-    from tests.test_wechat_import_native import AssembledTaskStore
-
-    store = AssembledTaskStore(tmp_path / "wechat-import-job.sqlite3")
-    first = store.begin_wechat_memory_import_job(
-        import_run_id="wechat-scope", account_id="account-1"
-    )
-    second = store.begin_wechat_memory_import_job(
-        import_run_id="wechat-scope", account_id="account-1"
-    )
-    assert first != second
-    attempt = store.claim_runtime_operation_attempt(
-        "memory", f"wechat_memory_import_job:{first}", "codex_oauth",
-        "codex_cli", "local_oauth", "gpt-5.5",
-    )
-    assert attempt.workload_key == f"wechat_memory_import_job:{first}"
-    store.finish_wechat_memory_import_job(first, status="completed")
 
 
 def test_current_schema_rejects_legacy_task_run_table_without_mutation(tmp_path: Path):

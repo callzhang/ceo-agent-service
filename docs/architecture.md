@@ -2321,7 +2321,7 @@ additive. First successful Attention read selects Failed when nonempty, otherwis
 Active; manual selection survives refresh. Attention read failure is not zero.
 
 The read-only /api/console/dashboard/queues endpoint provides current Task,
-WeChat Memory import, Memory/Todo outbox, email-action and scheduled-dispatch metadata, with separate
+Memory/Todo outbox, email-action and scheduled-dispatch metadata, with separate
 counts and paginated rows. Task/Run generation, business-object identity and
 existing lease facts determine the current execution view; expired Task leases
 are not presented as running. Native runtime metadata adds Agent role/model and

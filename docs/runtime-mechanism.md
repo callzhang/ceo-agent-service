@@ -43,9 +43,9 @@ Reply Attempt 的摘要与独立原因使用当前同一 owner 编码；相同�
 
 业务会议总结的私聊显示名由当前名册提供。仅在显示名去掉标点和空白后唯一匹配、且稳定用户 ID 一致时，Consumer 才采用名册原显示名。普通私聊与敏感附录均使用这条规则，继续由现有目标校验和独立 Audit 审核。
 
-当前 native `tasks` 表的 `kind` 合同包含九类：`reply`、`work_summary`、
+当前 native `tasks` 表的 `kind` 合同包含八类：`reply`、`work_summary`、
 `meeting_alignment`、`okr_review`、`okr_analysis`、`workbench_turn`、
-`email_classification`、`feedback_processing` 和 `wechat_import`。Task 的生命周期
+`email_classification` 和 `feedback_processing`。Task 的生命周期
 字段与 `parameters_json` 由 `tasks` 持有；Reply 输入由 `task_inputs` 持有，
 WorkSummary、Email classification、Feedback processing 和 Workbench turn 的
 类型化明细由各自 owner 表持有。原来源类型及迁移结构不是当前运行时 kind 或

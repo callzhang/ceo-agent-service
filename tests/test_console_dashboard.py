@@ -268,42 +268,6 @@ def test_workbench_title_model_and_start_with_distinct_valid_owners(tmp_path):
     assert rows[0]["started_at"] == "2026-10-20T16:58:00+00:00"
 
 
-def test_independent_okr_and_wechat_runtime_metadata(tmp_path):
-    from app.task_entity_storage import create_task
-    from app.run_entity_storage import create_runtime_attempt
-    from app.web_api.dashboard import read_dashboard_queues
-
-    store = AutoReplyStore(tmp_path / "test.db")
-    with store._connect() as db:
-        now = "2026-10-20 16:58:00"
-        okr = create_task(db, values={"kind": "okr_review", "status": "processing",
-            "created_at": now, "updated_at": now}, parameters={
-                "conversation_id": "okr", "conversation_title": "Review OKR", "trigger_message_id": "msg",
-                "trigger_sender": "owner", "trigger_text": "review", "period_label": "Q4",
-                "period_start": "2026-10-01", "period_end": "2026-12-31"})
-        imported = create_task(db, values={"kind": "wechat_import", "status": "processing",
-            "created_at": now, "updated_at": now},
-            parameters={"account_id": "wechat", "import_run_id": "import"})
-        for workload, task in (("structured", okr), ("memory", imported)):
-            create_runtime_attempt(db, values={"parent_id": None, "workload_kind": workload,
-                "workload_key": str(task["id"]), "attempt_number": 1, "route_name": "primary",
-                "runtime_kind": "codex_cli", "credential_mode": "oauth", "model": "independent-model",
-                "session_mode": "fresh", "source_session_id": "", "attempt_purpose": "normal",
-                "validation_retry_policy_id": "", "validation_result_schema_id": "", "session_id": "",
-                "transcript_reference": "", "transcript_start": 0, "transcript_end": 0,
-                "status": "running", "failure_class": "", "failure_code": "", "failover_permitted": 0,
-                "lease_owner": "native-owner", "lease_expires_at": "2026-10-20 17:10:00",
-                "first_effect_started_at": "", "result_schema_id": "", "started_at": now,
-                "finished_at": "", "created_at": now, "updated_at": now})
-        rows = read_dashboard_queues(db, now=NOW)["active"]
-    assert len(rows) == 2
-    assert all(row["model"] == "independent-model" for row in rows)
-    assert (
-        next(row for row in rows if row["source"] == "微信 Memory 导入")["retry_number"]
-        is None
-    )
-
-
 def test_scheduled_command_shows_saved_name_and_first_claim_clock(tmp_path):
     from datetime import timedelta
     from app.state_storage import update_state

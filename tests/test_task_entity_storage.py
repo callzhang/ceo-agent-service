@@ -41,15 +41,14 @@ def _params(kind):
         "workbench_turn": {},
         "email_classification": {},
         "feedback_processing": {},
-        "wechat_import": {"account_id": "a", "import_run_id": "r"},
     }[kind]
 
 
 @pytest.mark.parametrize("kind", [
     "reply", "work_summary", "meeting_alignment", "okr_review", "okr_analysis",
-    "workbench_turn", "email_classification", "feedback_processing", "wechat_import",
+    "workbench_turn", "email_classification", "feedback_processing",
 ])
-def test_create_task_for_all_nine_kinds_keeps_absent_facts_null(kind):
+def test_create_task_for_all_eight_kinds_keeps_absent_facts_null(kind):
     db = _db()
     status = "ready_to_send" if kind == "meeting_alignment" else "pending"
     task = create_task(db, values={

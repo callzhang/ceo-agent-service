@@ -150,7 +150,7 @@ def test_all_task_kinds_accept_uninvented_run_facts_and_professional_provenance(
 
     kinds = (
         "reply", "work_summary", "meeting_alignment", "okr_review", "okr_analysis",
-        "workbench_turn", "email_classification", "feedback_processing", "wechat_import",
+        "workbench_turn", "email_classification", "feedback_processing",
     )
     parameters = {
         "reply": {}, "work_summary": {}, "meeting_alignment": {"meeting_id": "m"},
@@ -159,7 +159,6 @@ def test_all_task_kinds_accept_uninvented_run_facts_and_professional_provenance(
                        "trigger_sender": "u", "trigger_text": "text"},
         "okr_analysis": {"manager_user_id": "u", "source_digest": "d", "week_end": "e"},
         "workbench_turn": {}, "email_classification": {}, "feedback_processing": {},
-        "wechat_import": {"account_id": "a", "import_run_id": "r"},
     }
     runs = {}
     for kind in kinds:

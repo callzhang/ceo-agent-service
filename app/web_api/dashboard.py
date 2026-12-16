@@ -31,7 +31,6 @@ TASK_SOURCES = {
     "okr_analysis": ("weekly_okr_analysis_jobs", "每周 OKR"),
     "email_classification": ("email_agent_classification_tasks", "邮件分类"),
     "workbench_turn": ("workbench_turns", "Agent 工作台"),
-    "wechat_import": ("wechat_memory_import_jobs", "微信 Memory 导入"),
 }
 
 
@@ -78,14 +77,13 @@ def _runtime_metadata(db: sqlite3.Connection, now: str) -> dict[int, dict]:
     for row in rows:
         task_id = row["task_id"] or row["domain_task_id"]
         if task_id is None and row["workload_kind"] in (
-            "email_classification", "workbench", "structured", "weekly_okr", "memory",
+            "email_classification", "workbench", "structured", "weekly_okr",
         ):
             kind = {
                 "email_classification": "email_classification",
                 "workbench": "workbench_turn",
                 "structured": "okr_review",
                 "weekly_okr": "okr_analysis",
-                "memory": "wechat_import",
             }[row["workload_kind"]]
             if str(row["workload_key"]).isdigit():
                 task = db.execute(
@@ -112,7 +110,6 @@ def read_dashboard_queues(
         "okr_analysis": ("", "coalesce(json_extract(task.parameters_json,'$.week_end'),'')"),
         "email_classification": ("join email_classification_inputs email on email.task_id=task.id", "coalesce(nullif(json_extract(email.input_json,'$.message.subject'),''),email.stable_message_identity)"),
         "workbench_turn": ("join workbench_turns turn on turn.task_id=task.id join workbench_tasks workbench on workbench.id=turn.workbench_task_id", "workbench.title"),
-        "wechat_import": ("", "coalesce(json_extract(task.parameters_json,'$.account_id'),'')"),
     }
     for kind, (display_kind, label) in TASK_SOURCES.items():
         join, title = sources[kind]
