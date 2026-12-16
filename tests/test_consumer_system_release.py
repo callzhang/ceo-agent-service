@@ -76,8 +76,15 @@ def test_principal_handoff_rule_starts_with_the_applicable_workflow():
 
     assert "finish the work it delegates to the Agent" in direction
     assert "draft preparation" in direction
-    assert "remaining" in handoff
-    assert "genuinely requires the principal's own judgment or authority" in handoff
+    assert "Joint assignments and routine coordination" in direction
+    assert "specific decision" in handoff
+    assert "reserved for the principal" in handoff
+    assert "what the Agent has prepared" in handoff
+
+    audit = triage.split("### Audit interpretation of principal responsibility", 1)[1].split("### ", 1)[0]
+    assert "independently identify the same decision" in audit
+    assert "return the candidate to continue the applicable workflow" in audit
+    assert "an authorized, useful action remains in this conversation" in audit
 
 
 def test_group_acknowledgment_has_its_own_reply_rule():
