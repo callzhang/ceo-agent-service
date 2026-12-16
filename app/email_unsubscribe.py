@@ -1600,16 +1600,22 @@ def submit_one_click_unsubscribe(
     response = post(private_url)
     observation, _ = normalize_unsubscribe_result_text(f"HTTP status: {response.status}\n{response.body}")
     _, _, body = observation.partition("\n")
-    try:
-        judgement = judge(effect.action_identity, urlsplit(private_url).hostname or "", body, (),
-                          http_status=response.status)
-    except Exception as exc:
-        raise UnsubscribeBrowserError(
-            UnsubscribeBrowserFailure.ONE_CLICK_UNVERIFIED,
-            f"one-click response judgement failed: {type(exc).__name__}",
-            observation=observation,
-        ) from None
-    state = judgement.state
+    if not body.strip():
+        # RFC 8058: a 2xx answer to the one-click POST is the provider accepting
+        # it, and many answer 202 with no body (Derek 2026-12-16). With nothing
+        # to read there is nothing for the judge to contradict.
+        state = UnsubscribePageState.DONE
+    else:
+        try:
+            judgement = judge(effect.action_identity, urlsplit(private_url).hostname or "", body, (),
+                              http_status=response.status)
+        except Exception as exc:
+            raise UnsubscribeBrowserError(
+                UnsubscribeBrowserFailure.ONE_CLICK_UNVERIFIED,
+                f"one-click response judgement failed: {type(exc).__name__}",
+                observation=observation,
+            ) from None
+        state = judgement.state
     if state not in {UnsubscribePageState.DONE, UnsubscribePageState.ALREADY_UNSUBSCRIBED}:
         raise UnsubscribeBrowserError(
             UnsubscribeBrowserFailure.ONE_CLICK_UNVERIFIED,

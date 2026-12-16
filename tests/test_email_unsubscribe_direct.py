@@ -331,6 +331,7 @@ def test_a_verified_one_click_header_posts_instead_of_opening_a_page() -> None:
 @pytest.mark.parametrize("http_status, body", [
     (200, f"Preference disabled for this publication. {PRIVATE_URL}".encode()),
     (204, b""),
+    (202, b""),
 ])
 def test_verified_email_posts_once_and_persists_without_opening_ego(tmp_path, monkeypatch, http_status, body):
     from dataclasses import replace
@@ -391,7 +392,8 @@ def test_verified_email_posts_once_and_persists_without_opening_ego(tmp_path, mo
     assert len(sent) == 1
     receipt = email_store.get_email_unsubscribe_receipt(ACTION_IDENTITY)
     assert receipt is not None and receipt["outcome"] == "done"
-    assert judged == [(ACTION_IDENTITY, http_status)]
+    # An empty 2xx answer is the provider accepting the POST; nothing to judge.
+    assert judged == ([(ACTION_IDENTITY, http_status)] if body else [])
     assert f"HTTP status: {http_status}" in receipt["result_text"]
     assert PRIVATE_URL not in receipt["result_text"]
 
