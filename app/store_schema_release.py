@@ -93,6 +93,12 @@ def prepare_database_schema_release(root: Path, path: Path, *, recovery_source_p
         )
         if marker == (EMAIL_OWNER_SOURCE_STORE_VERSION,) and email_version == CURRENT_EMAIL_VERSION:
             return prepare_email_action_owner_release(path)
+        from app.business_task_kind_enum_release import (
+            SOURCE_STORE_VERSION as KIND_ENUM_SOURCE_STORE_VERSION,
+            prepare_business_task_kind_enum_release,
+        )
+        if marker == (KIND_ENUM_SOURCE_STORE_VERSION,) and email_version == CURRENT_EMAIL_VERSION:
+            return prepare_business_task_kind_enum_release(path)
         if not tables:
             require_current_pair(path)
             return None

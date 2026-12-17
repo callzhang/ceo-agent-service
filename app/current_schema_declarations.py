@@ -11548,8 +11548,7 @@ ACTION_OBJECTS = {'actions': 'create table actions (id integer primary key, _kin
                                                    "task'); END"}
 
 BUSINESS_DECLARATION = {'sql': 'CREATE TABLE business (id integer primary key autoincrement check(id>0),record_type text not null '
-        'check(record_type in '
-        "('task','project','anchor','project_context_revision','service_bugfix_candidate','work_cluster','todo_evidence_candidate','work_project','work_todo','attention_item','project_candidate','wechat_memory_candidate')),legacy_key "
+        ',legacy_key '
         'text not null check(legacy_key=cast(cast(legacy_key as integer) as text)),public_id integer '
         'generated always as (cast(legacy_key as integer)) virtual,payload_json text not null '
         "check(json_valid(payload_json) and json_type(payload_json)='object'),title text not null default "

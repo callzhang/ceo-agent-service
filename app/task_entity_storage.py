@@ -18,6 +18,10 @@ _TASK_FIELDS = frozenset({
     "execution_generation", "current_input_id", "claimed_input_id", "input_version",
     "claimed_input_version", "created_at", "updated_at",
 })
+TASK_KINDS = frozenset({
+    "reply", "work_summary", "meeting_alignment", "okr_review", "okr_analysis",
+    "workbench_turn", "email_classification", "feedback_processing",
+})
 _INPUT_FIELDS = frozenset({
     "channel", "conversation_id", "conversation_title", "single_chat",
     "trigger_message_id", "trigger_create_time", "trigger_sender", "trigger_text",
@@ -90,6 +94,8 @@ def create_task(
     task = _only_fields(values, _TASK_FIELDS, "Task")
     if "kind" not in task or "status" not in task:
         raise ValueError("Task kind and status are required")
+    if task["kind"] not in TASK_KINDS:
+        raise ValueError(f"unsupported Task kind: {task['kind']!r}")
     columns = set(task) | {"parameters_json"}
     missing = columns - _columns(db, "tasks")
     if missing:

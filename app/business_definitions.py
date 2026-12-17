@@ -298,9 +298,7 @@ def _definitions(*, include_candidates=False, include_business_actions=False, fi
         kinds = {**fields, **CANDIDATE_FIELDS}
     columns = [
         "id integer primary key autoincrement check(id>0)",
-        "record_type text not null check(record_type in (" + ",".join(
-            repr(kind) for kind in kinds
-        ) + "))",
+        "record_type text not null",
         "legacy_key text not null check(legacy_key=cast(cast(legacy_key as integer) as text))",
         "public_id integer generated always as (cast(legacy_key as integer)) virtual",
         "payload_json text not null check(json_valid(payload_json) and json_type(payload_json)='object')",

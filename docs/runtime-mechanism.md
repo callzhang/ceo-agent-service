@@ -14,7 +14,9 @@
 
 Attempt HTML／JSON详情只接受当前公开Attempt ID；不再把Actions物理ID转换成公开ID或重定向。History链接沿用公开身份。旧service-bugfix候选的生产／查询入口及DTO已退休，其唯一历史记录保留在原存储中，不形成当前待执行任务。同步outbox与跟进回执的应用读取只保留真实运行调用；单元测试使用测试目录内的当前投影窄查询，不在应用中保留测试专用DAO。 Run 按原生 ID 读取；memory 写入事件保留现行写入与重建，测试按当前投影读取。同步和任务投递的测试造数放在测试支持层，不保留测试专用应用写入口。
 
-Derek于2026-10-24批准分阶段退役历史迁移链：部署路径 `prepare_database_schema_release` 只处理当前 Store／Email 版本、Store `2026-10-29.2`→`2026-10-30.1` 的 Email Action 所有权迁移，以及仅 Email 变化的发布；其他版本一律以 `Store schema release needs a verified inverse for this transition` 或 `unsupported current Action source schema; explicit paired release required` 拒绝，较旧提交不再有自动逆迁。部署进度 DAO（`ExistingSchemaUpgradeStateStore`）只接受 Email 账本版本 52／53／54，Email 51 及更早的账本报 `unsupported committed Email schema role`。
+Derek于2026-10-24批准分阶段退役历史迁移链：部署路径 `prepare_database_schema_release` 只处理当前 Store／Email 版本、Store `2026-10-29.2`→`2026-10-30.1` 的 Email Action 所有权迁移、Store `2026-10-30.1`→`2026-12-16.1` 的 business/task kind 枚举退役迁移（见下），以及仅 Email 变化的发布；其他版本一律以 `Store schema release needs a verified inverse for this transition` 或 `unsupported current Action source schema; explicit paired release required` 拒绝，较旧提交不再有自动逆迁。部署进度 DAO（`ExistingSchemaUpgradeStateStore`）只接受 Email 账本版本 52／53／54，Email 51 及更早的账本报 `unsupported committed Email schema role`。
+
+Derek于2026-12-16批准通用数据结构方向："应该做到非常通用的数据结构，不至于一个新的 connector 或者渠道就要改 schema"。第一步（`app/business_task_kind_enum_release.py`，Store `2026-10-30.1`→`2026-12-16.1`）去掉了 `business.record_type` 和 `tasks.kind` 上封闭的 `CHECK(... IN (...))` 枚举，改由 Python 侧 kind 注册表把关：`business` 的非 candidate kind 走 `app/business_legacy_fields.py` 的 `CURRENT_BUSINESS_FIELDS`，candidate kind 走 `app/business_candidate_definitions.py` 的 `CANDIDATE_KINDS`（两者已存在，未新增）；`tasks.kind` 新增 `app/task_entity_storage.py` 的 `TASK_KINDS`，在 `create_task()` 里校验。每个现有 kind 的生成列、按 kind 的 CHECK 校验块、索引、外键、触发器全部保留不动——只去掉了那两条总览式枚举 CHECK，和 `delivery_channel` 列（`4f9a58288`）的先例同一思路。之后新增一个 kind（或连接新 connector/渠道）只需要在对应 Python 注册表里加一项，不再需要动 DDL 或走一次 schema 迁移。
 
 发布门禁和安装用同一把仓库互斥锁（`GitRepository.mutex`）。拿到锁后先检查生产是否已被别的发布推进，再对待发布的精确提交运行测试。通过结果记录在服务数据库同目录 `deploy-gate-passed/<sha>.json`，包括提交、时间、选择项数和测试摘要。同一提交重试可复用通过记录。测试失败、超时和检出失败均不写入通过记录。
 

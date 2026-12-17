@@ -7,7 +7,7 @@ import sqlite3
 
 from app.sqlite_connections import readonly_connection
 
-STORE_VERSION = "2026-10-30.1"
+STORE_VERSION = "2026-12-16.1"
 EMAIL_VERSION = 54
 EMAIL_LEDGER_SQL = """CREATE TABLE email_schema_migrations (
                 version integer primary key,

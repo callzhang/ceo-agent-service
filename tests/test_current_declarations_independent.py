@@ -33,8 +33,8 @@ def test_both_current_schema_roles_preserve_exact_catalogs():
     from app.current_schema_manifest import current_objects
 
     for email_ledger, count, digest in (
-        (False, 462, '899b4ef8ed4996d8dc4a140055a0124a6934fa469060c731cf0f1b749903eaf0'),
-        (True, 463, '6e3244bb571073026a3256b7cfbac6cd547477331e2d4f0fc37d37273275951e'),
+        (False, 459, 'e1124983687422a466787a935a2f144cc3ae4413776d2f411d4039e031e40709'),
+        (True, 460, '5b3283c02af410107b032869fc54f72c153b2a8b4c97d23f8ce97eac9132fc20'),
     ):
         objects = current_objects(email_ledger=email_ledger)
         assert len(objects) == count
@@ -159,7 +159,7 @@ def test_current_assembly_cache_is_isolated_by_role_and_caller(monkeypatch):
     assert paired_again == original_paired
     assert 'email_schema_migrations' not in bare_again
     assert 'email_schema_migrations' in paired_again
-    assert len(bare_again) == 462 and len(paired_again) == 463
+    assert len(bare_again) == 459 and len(paired_again) == 460
     assert len(calls) == 2
 
 
