@@ -29,7 +29,7 @@ from app.task_agent import (
     process_work_item,
 )
 from app.task_models import WorkItem
-from app.wechat.codex_safety import inherited_native_server_names
+from app.codex_role_commands import inherited_native_server_names
 
 
 def copy_anonymous_skill(original: Path, target: Path):

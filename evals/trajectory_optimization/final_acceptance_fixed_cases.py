@@ -156,7 +156,7 @@ def main() -> None:
     from app.native_trajectory import find_codex_session_path
     from app.prompt_composition import render_prompt_sections
     from app.store import AgentRole
-    from app.wechat.codex_safety import make_role_agent_command
+    from app.codex_role_commands import make_role_agent_command
 
     config = load_runtime_config(read_env_file(Path("/Users/derek/Services/ceo-agent-service/.env")))
     route = next(r for r in config.routes if r.name == args.route)
@@ -241,7 +241,7 @@ def main() -> None:
                         str(Path(__file__).resolve()), "--serve", str(state), "--trace", str(trace)])]
                 index = len(command) - (2 if sid else 1)
                 command[index:index] = options
-                with patch("app.wechat.codex_safety.inherited_native_server_names", return_value=()):
+                with patch("app.codex_role_commands.inherited_native_server_names", return_value=()):
                     make_role_agent_command(command, role=role,
                                             task_workspace=str(work) if role == "consumer" else None)
                 options = ["-c", "features.shell_tool=false", "-c", "features.unified_exec=false",

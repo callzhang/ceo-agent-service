@@ -28,7 +28,7 @@ def command(db_path):
 
 
 def test_empty_service_manifest_does_not_create_unconfigured_mcp_transports(monkeypatch):
-    monkeypatch.setattr("app.wechat.codex_safety.inherited_native_server_names", lambda: ())
+    monkeypatch.setattr("app.codex_role_commands.inherited_native_server_names", lambda: ())
     db = Path("/private/tmp/copy/candidate.sqlite3")
     args = restricted_command(command(db), workspace=db.parent, db_path=db)
     assert not any(arg.startswith("mcp_servers.exa.") for arg in args)
@@ -37,7 +37,7 @@ def test_empty_service_manifest_does_not_create_unconfigured_mcp_transports(monk
 
 
 def test_only_real_inherited_servers_are_disabled_and_native_roles_are_preserved(monkeypatch):
-    monkeypatch.setattr("app.wechat.codex_safety.inherited_native_server_names", lambda: ("actual_server",))
+    monkeypatch.setattr("app.codex_role_commands.inherited_native_server_names", lambda: ("actual_server",))
     db = Path("/private/tmp/copy/candidate.sqlite3")
     args = restricted_command(command(db), workspace=db.parent, db_path=db)
     assert "mcp_servers.actual_server.enabled=false" in args
@@ -48,7 +48,7 @@ def test_only_real_inherited_servers_are_disabled_and_native_roles_are_preserved
 
 
 def test_resume_scoped_options_follow_the_resume_subcommand(monkeypatch):
-    monkeypatch.setattr("app.wechat.codex_safety.inherited_native_server_names", lambda: ())
+    monkeypatch.setattr("app.codex_role_commands.inherited_native_server_names", lambda: ())
     db = Path("/private/tmp/copy/candidate.sqlite3")
     cmd = command(db)
     cmd.insert(cmd.index("exec") + 1, "resume")
@@ -58,7 +58,7 @@ def test_resume_scoped_options_follow_the_resume_subcommand(monkeypatch):
 
 
 def test_scoped_tool_list_overrides_existing_role_tool_list(monkeypatch):
-    monkeypatch.setattr("app.wechat.codex_safety.inherited_native_server_names", lambda: ())
+    monkeypatch.setattr("app.codex_role_commands.inherited_native_server_names", lambda: ())
     db = Path("/private/tmp/copy/candidate.sqlite3")
     cmd = command(db)
     cmd[-1:-1] = ["-c", 'mcp_servers.agent_cli.enabled_tools=["read_dingtalk_conversations"]']

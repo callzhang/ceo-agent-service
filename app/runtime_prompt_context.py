@@ -36,7 +36,7 @@ def _redacted_facts(value):
 
 
 def declared_role_tools(role: str, route: RuntimeRoute, command: list[str]) -> dict[str, list[str]]:
-    from app.wechat.codex_safety import AGENT_CLI_CONSUMER_TOOLS, AGENT_CLI_READ_TOOLS
+    from app.codex_role_commands import AGENT_CLI_CONSUMER_TOOLS, AGENT_CLI_READ_TOOLS
 
     if route.runtime_kind is RuntimeKind.CLAUDE_CLI:
         return {"agent_cli": list(AGENT_CLI_CONSUMER_TOOLS if role == "consumer" else AGENT_CLI_READ_TOOLS)}

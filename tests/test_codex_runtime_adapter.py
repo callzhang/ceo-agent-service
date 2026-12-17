@@ -265,7 +265,7 @@ def test_adapter_rejects_runtime_and_credential_mismatches(adapter):
 def test_added_codex_route_disables_desktop_apps_through_role_command(
     tmp_path, monkeypatch, session_id,
 ):
-    from app.wechat.codex_safety import make_consumer_agent_command
+    from app.codex_role_commands import make_consumer_agent_command
 
     config = load_runtime_config({
         "CEO_AGENT_RUNTIME_ROUTES": "codex_oauth,compact_api",
@@ -278,7 +278,7 @@ def test_added_codex_route_disables_desktop_apps_through_role_command(
         output_schema_path=None, use_output_schema=False,
         approval_policy="on-failure", developer_instructions=None, use_approval_bypass=False,
     )
-    monkeypatch.setattr("app.wechat.codex_safety.inherited_native_server_names", lambda: ())
+    monkeypatch.setattr("app.codex_role_commands.inherited_native_server_names", lambda: ())
     command = adapter.build_command(route(config, "compact_api"), **options)
 
     assert "features.apps=false" in command
@@ -372,9 +372,9 @@ def test_native_mcp_transport_is_scoped_to_the_requested_namespace(adapter, conf
 def test_role_command_keeps_native_apps_and_existing_approval_boundary(
     adapter, config, tmp_path, monkeypatch, session_id, role_name,
 ):
-    from app.wechat.codex_safety import make_role_agent_command
+    from app.codex_role_commands import make_role_agent_command
 
-    monkeypatch.setattr("app.wechat.codex_safety.inherited_native_server_names", lambda: ())
+    monkeypatch.setattr("app.codex_role_commands.inherited_native_server_names", lambda: ())
     command = adapter.build_command(
         route(config, "codex_oauth"), prompt="read the requested document",
         session_id=session_id, image_paths=None, output_schema_path=None,

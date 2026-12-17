@@ -5,7 +5,7 @@ import pytest
 
 from app.agent_runtime_contracts import CredentialMode, RuntimeKind, RuntimeRoute
 from app.runtime_prompt_context import render_runtime_context, runtime_prompt_snapshot, runtime_turn_input
-from app.wechat.codex_safety import make_role_agent_command
+from app.codex_role_commands import make_role_agent_command
 
 
 def route(kind=RuntimeKind.CODEX_CLI):
@@ -14,7 +14,7 @@ def route(kind=RuntimeKind.CODEX_CLI):
 
 
 def command(role, monkeypatch):
-    monkeypatch.setattr("app.wechat.codex_safety.inherited_native_server_names", lambda: ())
+    monkeypatch.setattr("app.codex_role_commands.inherited_native_server_names", lambda: ())
     value = ["codex", "exec", "-c", 'mcp_servers.exa.command="exa"', "task"]
     make_role_agent_command(value, role=role, task_workspace="/task/current" if role == "consumer" else None)
     return value

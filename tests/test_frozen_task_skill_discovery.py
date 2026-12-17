@@ -15,7 +15,7 @@ from app.agent_cron.commands import (
     ServiceCommandConsumerContext,
     ServiceCommandSkillMaterial,
 )
-from app.wechat.codex_safety import make_role_agent_command
+from app.codex_role_commands import make_role_agent_command
 
 
 def _task_db(path, *, scheduled_consumer: dict[str, object], generation="first"):
@@ -231,7 +231,7 @@ def test_role_command_replaces_selected_native_skill_config_with_empty_selection
         return 'skills.config=[{path="/service/selected/SKILL.md",enabled=false}]'
 
     monkeypatch.setattr(
-        "app.wechat.codex_safety.codex_skill_config_override", frozen_only
+        "app.codex_role_commands.codex_skill_config_override", frozen_only
     )
     command = [
         "codex",

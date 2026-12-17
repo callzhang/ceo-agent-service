@@ -7,7 +7,7 @@ from app.agent_cli import build_role_server
 from app.agent_runtime_contracts import CredentialMode, RuntimeKind, RuntimeRoute
 from app.consumer_agent import system_action_contracts_text
 from app.runtime_prompt_context import render_runtime_context
-from app.wechat.codex_safety import make_role_agent_command
+from app.codex_role_commands import make_role_agent_command
 
 
 SERVICE_ROOT = Path(__file__).resolve().parent.parent

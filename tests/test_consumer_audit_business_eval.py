@@ -17,7 +17,7 @@ from scripts.eval_consumer_audit_business import (
     source_identity,
     ROOT,
 )
-from app.wechat.codex_safety import ROLE_DISABLED_NATIVE_FEATURES
+from app.codex_role_commands import ROLE_DISABLED_NATIVE_FEATURES
 
 
 def test_frozen_native_business_corpus_is_separate_from_contract_replay():

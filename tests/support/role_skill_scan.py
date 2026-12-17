@@ -2,8 +2,7 @@
 
 
 def track_role_skill_build(tmp_path, monkeypatch):
-    from app import business_skills, codex_runtime_adapter, consumer_agent
-    from app.wechat import codex_safety
+    from app import business_skills, codex_role_commands, codex_runtime_adapter, consumer_agent
 
     root = tmp_path / "role-skills"
     entry_path = root / "ceo-document-review" / "SKILL.md"
@@ -22,7 +21,7 @@ def track_role_skill_build(tmp_path, monkeypatch):
         return original(selection, target_root=root, codex_home=home)
 
     monkeypatch.setattr(codex_runtime_adapter, "codex_skill_config_override", observed)
-    monkeypatch.setattr(codex_safety, "codex_skill_config_override", observed)
+    monkeypatch.setattr(codex_role_commands, "codex_skill_config_override", observed)
     entry = business_skills.BusinessSkillCatalogEntry(
         "ceo-document-review", entry_path, "Synthetic selected document review.",
     )

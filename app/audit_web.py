@@ -9762,7 +9762,6 @@ _SPA_EXACT_PAGE_PATHS = frozenset(
         "/config",
         "/developer-prompt",
         "/wechat/review",
-        "/wechat/memory-review",
         "/wechat/deliveries",
         "/wechat/conversations",
     }

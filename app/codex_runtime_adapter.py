@@ -221,7 +221,7 @@ class CodexRuntimeAdapter:
             defer_tool_discovery=openai_responses,
         )
         if model_only:
-            from app.wechat.codex_safety import make_model_only_agent_command
+            from app.codex_role_commands import make_model_only_agent_command
 
             make_model_only_agent_command(command)
         return command
@@ -238,7 +238,7 @@ class CodexRuntimeAdapter:
     ) -> tuple[list[str], str, str]:
         """Return the settled role command and the text used by its snapshot."""
         from app.prompt_composition import append_runtime_context
-        from app.wechat.codex_safety import disable_automatic_review
+        from app.codex_role_commands import disable_automatic_review
 
         provider = self._provider_for(self._configured_route(route))
         instructions, use_schema = _output_instructions(

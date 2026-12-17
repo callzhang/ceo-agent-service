@@ -4,7 +4,7 @@ import pytest
 
 from app.agent_cli import build_role_server
 from app.dws_client import DwsClient
-from app.wechat.codex_safety import AGENT_CLI_READ_TOOLS
+from app.codex_role_commands import AGENT_CLI_READ_TOOLS
 
 
 @pytest.mark.parametrize("role", ["consumer", "audit"])

@@ -126,7 +126,7 @@ def current_prompt_preview(
 ) -> dict[str, object]:
     from app.claude_runtime_adapter import ClaudeCommandPolicy, ClaudeRuntimeAdapter
     from app.codex_runtime_adapter import CodexRuntimeAdapter
-    from app.wechat.codex_safety import ControlledCliConfig, make_role_agent_command
+    from app.codex_role_commands import ControlledCliConfig, make_role_agent_command
 
     if role not in ("consumer", "audit"):
         raise ValueError("角色必须为 Consumer 或 Audit")

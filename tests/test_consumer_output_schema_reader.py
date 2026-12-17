@@ -9,7 +9,7 @@ from app.agent_turn_runner import _native_output_schema_for_route
 from app.agent_runtime_contracts import RuntimeKind
 from app.codex_runner import CodexRunner
 from app.store import AgentRole
-from app.wechat.codex_safety import AGENT_CLI_CONSUMER_TOOLS, AGENT_CLI_READ_TOOLS
+from app.codex_role_commands import AGENT_CLI_CONSUMER_TOOLS, AGENT_CLI_READ_TOOLS
 
 
 @pytest.mark.parametrize("role", ["consumer", "audit"])

@@ -467,7 +467,6 @@ def test_console_remaining_route_matrix_renders_without_page_errors():
         "/codex",
         "/codex/session-1",
         "/wechat/review",
-        "/wechat/memory-review",
         "/wechat/deliveries",
         "/wechat/conversations",
     ]

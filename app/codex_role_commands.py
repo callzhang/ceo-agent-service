@@ -1,11 +1,10 @@
-"""Fail-closed Codex command and JSONL helpers for the WeChat Memory workflow."""
+"""Fail-closed Codex command construction for Consumer/Audit/model-only turns."""
 from __future__ import annotations
 
 import json
 import os
 import re
 import tomllib
-from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,22 +19,6 @@ _TRANSPORT_OPTION = re.compile(
     r"^mcp_servers\.([A-Za-z0-9_-]+)\.(?:url|command)="
 )
 _SERVER_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
-_TOOL_ITEM_TYPES = frozenset({
-    "command_execution",
-    "dynamic_tool_call",
-    "function_call",
-    "mcp_tool_call",
-    "tool_call",
-    "tool_search_call",
-    "web_search",
-    "web_search_call",
-})
-WECHAT_MEMORY_READ_TOOLS = (
-    "memory_get",
-    "memory_recall",
-    "timeline_get",
-    "user_get",
-)
 
 AGENT_CLI_READ_TOOLS = (
     "read_system_action_contract",
@@ -161,63 +144,6 @@ class ControlledCliConfig:
     args: tuple[str, ...]
     cwd: str
     env: tuple[tuple[str, str], ...] = ()
-
-
-def _jsonl_payloads(raw: str) -> Iterator[dict]:
-    for line in raw.splitlines():
-        try:
-            payload = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(payload, dict):
-            yield payload
-
-
-def completed_tool_events(raw: str) -> list[dict]:
-    """Return completed tool events; lifecycle starts are never audit evidence."""
-    events: list[dict] = []
-    for payload in _jsonl_payloads(raw):
-        if payload.get("type") != "item.completed":
-            continue
-        item = payload.get("item")
-        if not isinstance(item, dict):
-            continue
-        item_type = str(item.get("type") or "").strip().lower()
-        if item_type in _TOOL_ITEM_TYPES or item_type.endswith("_tool_call"):
-            events.append(item)
-    return events
-
-
-def completed_mcp_tool_calls(raw: str) -> list[dict]:
-    completed_items: list[dict] = []
-    for payload in _jsonl_payloads(raw):
-        if payload.get("type") != "item.completed":
-            continue
-        item = payload.get("item")
-        if isinstance(item, dict):
-            completed_items.append(item)
-
-    calls = [
-        event
-        for event in completed_items
-        if event.get("type") == "mcp_tool_call"
-    ]
-    outputs = {
-        str(event.get("call_id") or ""): event.get("output")
-        for event in completed_items
-        if event.get("type") == "function_call_output"
-        and str(event.get("call_id") or "")
-    }
-    for event in completed_items:
-        namespace = str(event.get("namespace") or "")
-        if event.get("type") != "function_call" or not namespace.startswith("mcp__"):
-            continue
-        normalized = dict(event)
-        normalized["type"] = "mcp_tool_call"
-        normalized["tool"] = str(event.get("name") or "")
-        normalized["result"] = outputs.get(str(event.get("call_id") or ""))
-        calls.append(normalized)
-    return calls
 
 
 def configured_transport_server_names(command: list[str]) -> tuple[str, ...]:

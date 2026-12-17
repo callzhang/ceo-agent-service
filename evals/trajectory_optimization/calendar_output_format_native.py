@@ -202,8 +202,8 @@ def run_matrix(
     from app.consumer_agent import consumer_developer_instructions, audit_developer_instructions
     from app.codex_runner import CodexRunner
     from app.store import AgentRole
-    from app.wechat.codex_safety import ControlledCliConfig, make_role_agent_command
-    from app import wechat
+    from app.codex_role_commands import ControlledCliConfig, make_role_agent_command
+    from app import codex_role_commands
     from app.agent_contracts import ConsumerAgentResult, ConsumerProposal, ProposedAction, ProposalFact
     from app.agent_wire_contracts import parse_consumer_agent_wire_result, parse_audit_agent_wire_result
     from app.agent_wire_contracts import _ConsumerWire, _AuditWire
@@ -242,7 +242,7 @@ def run_matrix(
     # The CLI ignores user config in this evaluation. Mirror that boundary in
     # the role builder so it does not append transport-less disabled MCP stubs
     # for unrelated servers from the developer's normal Codex config.
-    wechat.codex_safety.inherited_native_server_names = lambda: ()
+    codex_role_commands.inherited_native_server_names = lambda: ()
     results = []
     with tempfile.TemporaryDirectory(prefix="ceo-calendar-format-matrix-") as tmp:
         tmp_path = Path(tmp)

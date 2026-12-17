@@ -22,7 +22,7 @@ from app.process_runner import run_process_with_idle_timeout
 from app.process_runner import ProcessRunResult
 from app.store import AgentRole, AutoReplyStore
 from app.system_executor import SystemExecutor
-from app.wechat.codex_safety import make_audit_agent_command
+from app.codex_role_commands import make_audit_agent_command
 from tests.support.audit_sink_mcp import AuditSink
 from tests.support.native_consumer_output_fixture import native_consumer_stream_for_command
 from tests.support.native_protocol import install_protocol_native_trajectories

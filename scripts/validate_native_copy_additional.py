@@ -63,7 +63,7 @@ class LocalTextExecutor:
 
     def __call__(self, command, **kwargs):
         from app.process_runner import run_process_with_idle_timeout
-        from app.wechat.codex_safety import inherited_native_server_names
+        from app.codex_role_commands import inherited_native_server_names
         args = list(command)
         assert not any('dangerously-bypass' in x for x in args)
         names = set(inherited_native_server_names())

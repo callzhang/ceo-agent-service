@@ -39,7 +39,7 @@ from app.decision_quality import (
 from app.reviewed_candidates import candidate_digest
 from app.runtime_prompt_context import explicit_participant_timezones
 from app.store import AgentRole, AgentRun, AutoReplyStore, ReplyTask
-from app.wechat.codex_safety import ControlledCliConfig, make_audit_agent_command
+from app.codex_role_commands import ControlledCliConfig, make_audit_agent_command
 
 
 SERVICE_ROOT = Path(__file__).resolve().parent.parent

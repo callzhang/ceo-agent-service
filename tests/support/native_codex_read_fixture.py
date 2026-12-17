@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from app.wechat.codex_safety import configured_transport_server_names
+from app.codex_role_commands import configured_transport_server_names
 
 
 READ_ONLY_AGENT_CLI_TOOLS = ("read_skill", "execute_reviewed_read")

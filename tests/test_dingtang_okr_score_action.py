@@ -251,7 +251,7 @@ def test_score_action_is_registered_and_discoverable():
 def test_score_detail_read_is_declared_to_both_roles(role):
     import asyncio
     from app.agent_cli import build_role_server
-    from app.wechat.codex_safety import AGENT_CLI_READ_TOOLS
+    from app.codex_role_commands import AGENT_CLI_READ_TOOLS
 
     tools = {tool.name: tool for tool in asyncio.run(build_role_server(role).list_tools())}
     assert tools["read_dingtang_okr_score_detail"].annotations.readOnlyHint is True

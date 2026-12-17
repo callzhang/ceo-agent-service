@@ -19,7 +19,7 @@ from app.consumer_agent import (
 )
 from app.service_codex_config import ServiceMcpServer, service_mcp_config_options
 from app.system_action_handlers import native_dws_handlers
-from app.wechat.codex_safety import make_audit_agent_command, make_consumer_agent_command
+from app.codex_role_commands import make_audit_agent_command, make_consumer_agent_command
 
 
 @pytest.fixture(autouse=True)
@@ -53,7 +53,7 @@ def _codex_command() -> list[str]:
 ])
 @pytest.mark.parametrize("value", ["true", "false"])
 def test_consumer_preserves_native_browser_cli_configuration(tmp_path, monkeypatch, resume, feature, value):
-    monkeypatch.setattr("app.wechat.codex_safety.inherited_native_server_names", lambda: ())
+    monkeypatch.setattr("app.codex_role_commands.inherited_native_server_names", lambda: ())
     configured = f"features.{feature}={value}"
     command = ["codex", "exec", *(["resume", "session-id"] if resume else []), "--json", "-c", configured, "-"]
 
@@ -69,7 +69,7 @@ def test_consumer_preserves_native_browser_cli_configuration(tmp_path, monkeypat
     "browser_use", "browser_use_external", "browser_use_full_cdp_access", "in_app_browser",
 ])
 def test_consumer_leaves_unset_native_browser_configuration_to_cli_home(tmp_path, monkeypatch, feature):
-    monkeypatch.setattr("app.wechat.codex_safety.inherited_native_server_names", lambda: ())
+    monkeypatch.setattr("app.codex_role_commands.inherited_native_server_names", lambda: ())
     command = ["codex", "exec", "--json", "-"]
 
     make_consumer_agent_command(command, task_workspace=str(tmp_path))
@@ -82,10 +82,10 @@ def test_consumer_leaves_unset_native_browser_configuration_to_cli_home(tmp_path
 def test_native_browser_node_execution_requires_original_cli_approval(
     tmp_path, monkeypatch, transport, automatic_review,
 ):
-    from app.wechat.codex_safety import disable_automatic_review
+    from app.codex_role_commands import disable_automatic_review
 
     monkeypatch.setattr(
-        "app.wechat.codex_safety.inherited_native_server_names",
+        "app.codex_role_commands.inherited_native_server_names",
         lambda: () if transport else ("node_repl",),
     )
     command = _codex_command()
@@ -115,7 +115,7 @@ def test_native_browser_approval_does_not_enable_an_absent_or_disabled_server(
     tmp_path, monkeypatch, present,
 ):
     monkeypatch.setattr(
-        "app.wechat.codex_safety.inherited_native_server_names",
+        "app.codex_role_commands.inherited_native_server_names",
         lambda: ("node_repl",) if present else (),
     )
     command = _codex_command()
@@ -560,7 +560,7 @@ def test_consumer_document_write_requires_a_bound_scheduled_task(tmp_path) -> No
 
 
 def test_consumer_resume_uses_global_cwd_and_keeps_session_prompt_positions(tmp_path, monkeypatch):
-    monkeypatch.setattr("app.wechat.codex_safety.inherited_native_server_names", lambda: ())
+    monkeypatch.setattr("app.codex_role_commands.inherited_native_server_names", lambda: ())
     command = ["codex", "exec", "resume", "--json", "session-id", "-"]
     make_consumer_agent_command(command, task_workspace=str(tmp_path))
     assert command[:5] == ["codex", "--cd", str(tmp_path), "exec", "resume"]
@@ -571,7 +571,7 @@ def test_consumer_resume_uses_global_cwd_and_keeps_session_prompt_positions(tmp_
 @pytest.mark.parametrize("role", ["consumer", "audit"])
 @pytest.mark.parametrize("resume", [False, True])
 def test_codex_role_preserves_long_skill_output(tmp_path, monkeypatch, role, resume):
-    from app.wechat.codex_safety import make_role_agent_command
+    from app.codex_role_commands import make_role_agent_command
 
     home = tmp_path / "codex-home"
     home.mkdir()
@@ -591,9 +591,9 @@ def test_codex_role_preserves_long_skill_output(tmp_path, monkeypatch, role, res
 @pytest.mark.parametrize("role", ["consumer", "audit"])
 @pytest.mark.parametrize("resume", [False, True])
 def test_codex_role_preserves_full_document_output(tmp_path, monkeypatch, role, resume):
-    from app.wechat.codex_safety import make_role_agent_command
+    from app.codex_role_commands import make_role_agent_command
 
-    monkeypatch.setattr("app.wechat.codex_safety.inherited_native_server_names", lambda: ())
+    monkeypatch.setattr("app.codex_role_commands.inherited_native_server_names", lambda: ())
     command = ["codex", "exec", *(["resume", "session-id"] if resume else []), "--json", "-"]
     make_role_agent_command(command, role=role,
                             task_workspace=str(tmp_path) if role == "consumer" else None)
@@ -607,9 +607,9 @@ def test_codex_role_preserves_full_document_output(tmp_path, monkeypatch, role, 
 @pytest.mark.parametrize("role", ["consumer", "audit"])
 @pytest.mark.parametrize("resume", [False, True])
 def test_codex_role_preserves_aitable_record_page_output(tmp_path, monkeypatch, role, resume):
-    from app.wechat.codex_safety import make_role_agent_command
+    from app.codex_role_commands import make_role_agent_command
 
-    monkeypatch.setattr("app.wechat.codex_safety.inherited_native_server_names", lambda: ())
+    monkeypatch.setattr("app.codex_role_commands.inherited_native_server_names", lambda: ())
     command = ["codex", "exec", *(["resume", "session-id"] if resume else []), "--json", "-"]
     make_role_agent_command(command, role=role,
                             task_workspace=str(tmp_path) if role == "consumer" else None)
@@ -625,9 +625,9 @@ def test_codex_role_preserves_aitable_record_page_output(tmp_path, monkeypatch, 
 @pytest.mark.parametrize("role", ["consumer", "audit"])
 @pytest.mark.parametrize("resume", [False, True])
 def test_codex_role_preserves_message_list_output(tmp_path, monkeypatch, role, resume):
-    from app.wechat.codex_safety import make_role_agent_command
+    from app.codex_role_commands import make_role_agent_command
 
-    monkeypatch.setattr("app.wechat.codex_safety.inherited_native_server_names", lambda: ())
+    monkeypatch.setattr("app.codex_role_commands.inherited_native_server_names", lambda: ())
     command = ["codex", "exec", *(["resume", "session-id"] if resume else []), "--json", "-"]
     make_role_agent_command(command, role=role,
                             task_workspace=str(tmp_path) if role == "consumer" else None)

@@ -2957,7 +2957,6 @@ def test_spa_mode_serves_same_react_index_for_business_deep_links_and_keeps_api_
         "/meeting-attempts/1",
         "/oa-approvals/path/to/approval",
         "/wechat/review",
-        "/wechat/memory-review",
         "/wechat/deliveries",
         "/unknown-business-path",
     )

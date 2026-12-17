@@ -73,7 +73,7 @@ from app.native_trajectory import codex_session_has_final_user_marker_without_co
 from app.codex_history import count_codex_session_lines
 from app.service_message_sender import ServiceMessageSender, agent_message_delivery_key
 from app.store import AgentRole, AutoReplyStore, ReplyTask
-from app.wechat.codex_safety import ControlledCliConfig, make_consumer_agent_command
+from app.codex_role_commands import ControlledCliConfig, make_consumer_agent_command
 
 SERVICE_ROOT = Path(__file__).resolve().parent.parent
 # The Consumer's output schema is generated from ConsumerAgentResult at prompt

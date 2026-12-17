@@ -95,7 +95,6 @@ function ConsoleRoutes() {
       <Route path="/runtime-attempts/:runtimeAttemptId/trajectory" element={<NativeTrajectoryPage />} />
       <Route path="/codex/:sessionId" element={<CodexDetailRoute />} />
       <Route path="/wechat/review" element={<Navigate to="/#wechat-reply-drafts" replace />} />
-      <Route path="/wechat/memory-review" element={<DomainListPage title="WeChat Memory Review" endpoint="/api/console/wechat/memory-review" kind="wechat" />} />
       <Route path="/wechat/deliveries" element={<DomainListPage title="微信历史投递" endpoint="/api/console/wechat/deliveries" kind="wechat" />} />
       <Route path="/wechat/conversations" element={<DomainListPage title="WeChat Conversations" endpoint="/api/console/wechat/conversations" kind="wechat" />} />
       <Route path="/attempts/:attemptId" element={<AttemptDetailPage />} />

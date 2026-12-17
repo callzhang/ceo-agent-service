@@ -1,7 +1,7 @@
 import asyncio
 
 from app.agent_cli import build_role_server
-from app.wechat.codex_safety import AGENT_CLI_READ_TOOLS
+from app.codex_role_commands import AGENT_CLI_READ_TOOLS
 
 
 def test_timezone_converter_is_a_read_only_consumer_and_audit_tool():

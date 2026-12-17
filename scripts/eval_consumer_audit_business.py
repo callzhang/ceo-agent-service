@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app.wechat.codex_safety import ROLE_DISABLED_NATIVE_FEATURES  # noqa: E402 - direct script entry
+from app.codex_role_commands import ROLE_DISABLED_NATIVE_FEATURES  # noqa: E402 - direct script entry
 
 MANIFEST_PATH = ROOT / "evals/consumer_audit_business/v3.json"
 FROZEN_MODELS = {

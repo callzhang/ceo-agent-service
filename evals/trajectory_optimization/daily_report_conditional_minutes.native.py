@@ -297,9 +297,9 @@ def run_one(arm: str, case: str) -> dict:
     from app.codex_runner import CodexRunner
     from app.prompt_composition import PromptConfiguration
     from app.developer_prompt import render_developer_prompt_template
-    from app.wechat.codex_safety import ControlledCliConfig, make_role_agent_command
+    from app.codex_role_commands import ControlledCliConfig, make_role_agent_command
     from app.agent_wire_contracts import parse_consumer_agent_wire_result
-    from app import wechat
+    from app import codex_role_commands
 
     selected, frozen, prompt = selected_and_prompt(arm, case)
     dev_template = (ROOT / "app/defaults/developer_prompt.md").read_text(encoding="utf-8")
@@ -311,7 +311,7 @@ def run_one(arm: str, case: str) -> dict:
         work_profile="", prompt_configuration=config,
     )
     frozen_paths = {name: str(SKILLS[name]) for name in selected}
-    wechat.codex_safety.inherited_native_server_names = lambda: ()
+    codex_role_commands.inherited_native_server_names = lambda: ()
     with tempfile.TemporaryDirectory(prefix="ceo-daily-minutes-eval-") as tmp:
         tmp_path = Path(tmp)
         trace = tmp_path / "calls.jsonl"

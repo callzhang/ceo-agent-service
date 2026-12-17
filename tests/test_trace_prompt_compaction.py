@@ -101,9 +101,9 @@ def test_schema_annotations_do_not_remove_literal_object_keys_or_dependencies():
 
 
 def test_role_command_suppresses_project_docs_without_changing_native_home(monkeypatch):
-    from app.wechat.codex_safety import make_role_agent_command
-    monkeypatch.setattr("app.wechat.codex_safety.inherited_native_server_names", lambda: ())
-    monkeypatch.setattr("app.wechat.codex_safety.codex_skill_config_override", lambda names: None)
+    from app.codex_role_commands import make_role_agent_command
+    monkeypatch.setattr("app.codex_role_commands.inherited_native_server_names", lambda: ())
+    monkeypatch.setattr("app.codex_role_commands.codex_skill_config_override", lambda names: None)
     for role in ("consumer", "audit"):
         command = ["codex", "exec", "-c", "project_doc_max_bytes=32768", "task"]
         make_role_agent_command(command, role=role, task_workspace="/task" if role == "consumer" else None)

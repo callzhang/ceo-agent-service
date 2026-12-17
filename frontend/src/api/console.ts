@@ -1494,4 +1494,3 @@ export function saveWechatReplyDraftSettings(enabled: boolean) {
     body: JSON.stringify({ enabled }),
   });
 }
-export function reviewWechatMemory(id: string, action: "approve" | "reject" | "revoke", finalStatement = "") { return command(`/api/console/wechat/memory-review/${encodeURIComponent(id)}/${action}`, { reviewer: "local-user", final_statement: finalStatement }); }

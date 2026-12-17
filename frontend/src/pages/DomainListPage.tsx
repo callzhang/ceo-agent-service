@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { displayValue, listCodexSessions, listWechat, reviewWechatMemory } from "../api/console";
+import { displayValue, listCodexSessions, listWechat } from "../api/console";
 import { ResponsiveDataList } from "../components/data/ResponsiveDataList";
 import { SummaryText } from "../components/data/SummaryText";
 import { ConsolePageLayout } from "../components/layout/ConsolePageLayout";
@@ -73,7 +73,7 @@ export function DomainListPage({ title, endpoint, kind = "resource", showNotific
           return key === "reply_text" || key === "error" ? <SummaryText value={displayValue(row[key])} /> : displayValue(row[key]);
         }}
         expandable
-        renderExpanded={(row: Record<string, unknown>) => <div><pre className="technical-details">{JSON.stringify(row, null, 2)}</pre>{endpoint.endsWith("/memory-review") && Boolean(row.id) && <div className="console-page-actions"><button type="button" className="secondary-button" onClick={() => void reviewWechatMemory(String(row.id), "approve", displayValue(row.edited_statement || row.statement))}>批准</button><button type="button" className="secondary-button" onClick={() => void reviewWechatMemory(String(row.id), "reject")}>拒绝</button>{row.status === "approved" && <button type="button" className="secondary-button" onClick={() => void reviewWechatMemory(String(row.id), "revoke")}>撤销批准</button>}</div>}</div>}
+        renderExpanded={(row: Record<string, unknown>) => <pre className="technical-details">{JSON.stringify(row, null, 2)}</pre>}
       />
     </section>
   </ConsolePageLayout>;

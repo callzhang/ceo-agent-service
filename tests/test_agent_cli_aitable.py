@@ -4,7 +4,7 @@ import json
 import pytest
 
 import app.agent_cli as agent_cli
-from app.wechat.codex_safety import AGENT_CLI_READ_TOOLS
+from app.codex_role_commands import AGENT_CLI_READ_TOOLS
 
 
 class FakeDwsClient:

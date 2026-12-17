@@ -75,7 +75,7 @@ def _restore_portable_value(value):
 
 def restricted_command(command, *, workspace, db_path):
     """Narrow this test invocation's native tool exposure, without changing roles."""
-    from app.wechat.codex_safety import inherited_native_server_names
+    from app.codex_role_commands import inherited_native_server_names
     from app.codex_runner import _config_string
 
     args = list(command)

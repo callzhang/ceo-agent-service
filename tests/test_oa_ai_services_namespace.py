@@ -1,4 +1,4 @@
-from app.wechat.codex_safety import (
+from app.codex_role_commands import (
     make_audit_agent_command,
     make_consumer_agent_command,
 )
