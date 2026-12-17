@@ -20,7 +20,10 @@ class MessageResourceDigest(MessageResourceReference):
 
 
 class _NativeResource(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
+    """Known transport/capability fields are named and stripped from facts below;
+    an unnamed field (e.g. ``fileName``) has no handling here, so it passes
+    through to facts untouched rather than failing validation."""
+    model_config = ConfigDict(extra="allow", strict=True)
     resourceId: str = Field(min_length=1)
     resourceIdType: Literal["mediaId", "fileId"]
     resourceType: str = Field(min_length=1)
@@ -61,8 +64,10 @@ def message_source_facts(context):
                 resource_type=resource.resourceType,
             )
             references.append(reference)
-            facts.append({"resourceId": resource.resourceId,
-                          "resourceIdType": resource.resourceIdType,
-                          "resourceType": resource.resourceType})
+            fact = {"resourceId": resource.resourceId,
+                    "resourceIdType": resource.resourceIdType,
+                    "resourceType": resource.resourceType}
+            fact.update(resource.model_extra or {})
+            facts.append(fact)
         message["resources"] = facts
     return raw, references

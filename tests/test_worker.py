@@ -1936,6 +1936,38 @@ def test_dingtalk_direct_attachment_keeps_native_conversation_identity(
     assert attachment.message_id == trigger.quoted_message_id
 
 
+def test_dingtalk_file_attachment_keeps_its_native_filename(tmp_path, monkeypatch):
+    from app.message_resource_source import message_source_facts
+
+    worker = make_worker(tmp_path, FakeDws([], {}), FakeCodex([]), monkeypatch)
+    trigger = message("Review the attached file", single_chat=True)
+    trigger.raw_payload.update({
+        "openConversationId": trigger.open_conversation_id,
+        "openMessageId": trigger.open_message_id,
+        "resources": [{
+            "resourceId": "attachment", "resourceIdType": "fileId", "resourceType": "file",
+            "fileName": "VISION - ZORTEX (SEED)(1).pdf",
+        }],
+    })
+    assert worker.store.enqueue_reply_task(
+        conversation_id=trigger.open_conversation_id, conversation_title=trigger.conversation_title,
+        single_chat=True, trigger_message_id=trigger.open_message_id,
+        trigger_create_time=trigger.create_time, trigger_sender=trigger.sender_name,
+        trigger_text=trigger.content, trigger_message_json=trigger.model_dump_json(),
+        channel="dingtalk",
+    )
+    [task] = worker.store.peek_reply_tasks(limit=1, channel="dingtalk")
+    context = worker._build_agent_task_context(
+        conversation=conversation(single_chat=True), task=task, trigger=trigger, context_messages=[trigger],
+    )
+    raw, [reference] = message_source_facts(context)
+    assert reference.resource_id == "attachment"
+    assert raw["resources"] == [{
+        "resourceId": "attachment", "resourceIdType": "fileId", "resourceType": "file",
+        "fileName": "VISION - ZORTEX (SEED)(1).pdf",
+    }]
+
+
 def test_worker_marks_quote_of_verified_agent_message_as_recovery_context(
     tmp_path, monkeypatch,
 ):
