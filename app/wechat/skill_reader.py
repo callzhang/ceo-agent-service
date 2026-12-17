@@ -5,6 +5,13 @@ answers the same calls the producer, the manual-reply and send readbacks, the
 task context and the target picker make (``read_messages``, ``list_targets``,
 ``health``) that the retired built-in Reader app used to answer.
 
+``list_conversations`` is separate from the picker's ``list_targets``:
+``list_targets`` unions in the full address book so a never-messaged contact
+stays selectable, but that makes it the wrong source for anything that needs
+an actual conversation (e.g. connection verification) — the address book is
+usually far bigger than the set of conversations with real history, so its
+first few entries, in address-book order, are rarely ones.
+
 The skill Reader returns a conversation's newest messages only, so a time
 window is cut from the newest ``MAX_READ_LIMIT`` messages.  When that read may
 not reach back to the window's start, a caller that needs the window's oldest
@@ -239,6 +246,23 @@ class WechatSkillReader:
         ]
         items.sort(key=lambda item: item["display_name"])
         return items[offset:offset + limit]
+
+    def list_conversations(
+        self, account: WechatAccount, *, kind: str = "direct", limit: int = 50,
+    ) -> list[dict]:
+        """Conversations of ``kind`` that actually exist, unlike ``list_targets``.
+
+        No address-book contacts without a conversation: a caller that needs
+        an actual conversation to read from (connection verification) wants
+        this, not the picker's full address book.
+        """
+        del account
+        items = [item for item in self._channel.list_conversations() if item.type == kind]
+        return [
+            {"target_type": kind, "target_id": item.id, "conversation_id": item.id,
+             "display_name": item.title}
+            for item in items[:limit]
+        ]
 
     def read_voice(self, account: WechatAccount, *, conversation_id: str, message_id: str) -> bytes:
         del account, conversation_id, message_id

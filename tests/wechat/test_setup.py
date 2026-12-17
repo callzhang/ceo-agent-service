@@ -15,12 +15,13 @@ READY_STATE = dict(
 
 class FakeReader:
     def __init__(self, *, sync_error=None, ready_state=READY_STATE, targets=None,
-                 messages=None, read_error=None, health_status="ready"):
+                 conversations=None, messages=None, read_error=None, health_status="ready"):
         self.sync_error = sync_error
         self.ready_state = ready_state
         self.targets = ([{
             "target_type": "direct", "target_id": "u1", "conversation_id": "c1",
         }] if targets is None else targets)
+        self.conversations = self.targets if conversations is None else conversations
         self.messages = ([{"message_id": "m1"}] if messages is None else messages)
         self.read_error = read_error
         self.health_status = health_status
@@ -42,6 +43,10 @@ class FakeReader:
             "limit": limit, "offset": offset,
         })
         return [t for t in self.targets if t["target_type"] == kind][offset:offset + limit]
+
+    def list_conversations(self, account, *, kind, limit):
+        self.target_calls.append({"account": account, "kind": kind, "limit": limit})
+        return [t for t in self.conversations if t["target_type"] == kind][:limit]
 
     def read_messages(self, account, *, conversation_id, conversation_type, limit):
         self.read_calls.append({
@@ -99,9 +104,7 @@ def test_connect_requires_bounded_real_message_read(store):
     assert reader.target_calls == [{
         "account": _account(),
         "kind": "direct",
-        "query": "",
         "limit": 10,
-        "offset": 0,
     }]
     assert reader.read_calls == [{
         "account": _account(),
@@ -160,6 +163,29 @@ def test_connect_checks_bounded_candidates_until_a_message_is_found(store):
     ]
     assert [call["conversation_id"] for call in reader.read_calls] == ["c1", "c2"]
     assert all(call["limit"] == 1 for call in reader.read_calls)
+
+
+def test_connect_ignores_never_messaged_address_book_contacts(store):
+    # list_targets (the picker) would surface these never-messaged contacts
+    # first; verification must read from actual conversations instead.
+    reader = FakeReader(
+        targets=[
+            {"target_type": "direct", "target_id": f"u{i}", "conversation_id": f"c{i}"}
+            for i in range(10)
+        ],
+        conversations=[{"target_type": "direct", "target_id": "real", "conversation_id": "real-c"}],
+        messages={"real-c": [{"message_id": "m1"}]},
+    )
+    svc = WechatSetupService(store, reader)
+
+    result = svc.connect()
+
+    assert result.next_step_status == "done"
+    assert result.evidence["message_read_verified"] is True
+    assert reader.read_calls == [{
+        "account": _account(), "conversation_id": "real-c",
+        "conversation_type": "direct", "limit": 1,
+    }]
 
 
 def test_connect_reports_reader_permission_error_without_retry(store):

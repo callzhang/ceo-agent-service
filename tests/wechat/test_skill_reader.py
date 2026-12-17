@@ -140,6 +140,18 @@ def test_targets_prefer_the_full_contact_book_over_conversations():
         {"target_type": "group", "target_id": "g1", "conversation_id": "g1", "display_name": "项目群"}]
 
 
+def test_list_conversations_excludes_never_messaged_contacts():
+    # Unlike list_targets, the full address book must not leak in here.
+    reader = WechatSkillReader(FakeChannel(
+        conversations=[ChannelConversation("u1", "张三", "direct")],
+        contacts=[
+            ChannelContact("u1", "张三", "friend"), ChannelContact("u2", "李四", "friend"),
+        ],
+    ))
+    assert reader.list_conversations(ACCOUNT, kind="direct") == [
+        {"target_type": "direct", "target_id": "u1", "conversation_id": "u1", "display_name": "张三"}]
+
+
 def test_targets_fall_back_to_conversations_when_contacts_are_unavailable():
     # A schema-2 Reader raises on list-contacts; conversations still answer.
     reader = WechatSkillReader(FakeChannel(

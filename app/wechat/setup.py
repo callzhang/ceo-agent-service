@@ -37,12 +37,10 @@ class WechatSetupService:
 
     def _verify_message_read(self, account: WechatAccount) -> bool:
         for kind in ("direct", "group"):
-            targets = self.reader.list_targets(
+            targets = self.reader.list_conversations(
                 account,
                 kind=kind,
-                query="",
                 limit=MESSAGE_READ_VERIFICATION_TARGET_LIMIT,
-                offset=0,
             )
             for target in targets:
                 conversation_id = str(
