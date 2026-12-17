@@ -153,7 +153,6 @@ WORK_SUMMARY_TRANSIENT_RETRY_ATTEMPTS = MAX_AUTOMATIC_ATTEMPTS
 # The router raises this when another worker already holds the workload's
 # runtime attempt. It says nothing about the work item.
 RUNTIME_ATTEMPT_ACTIVE_CODE = "runtime_attempt_active"
-WECHAT_READER_LAUNCHD_LABEL = "com.stardust.ceo-agent.wechat-reader"
 WORK_SUMMARY_RETRY_BASE_DELAY_SECONDS = 60
 WORK_SUMMARY_RETRY_MAX_DELAY_SECONDS = 15 * 60
 WORK_SUMMARY_TRANSIENT_ERROR_MARKERS = (
@@ -1121,9 +1120,7 @@ def _service_command_registry(
             "produce-once": produce_once_command,
             "calendar-invites-once": calendar_invites_once_command,
             "recover-recent-messages": recover_recent_messages_command,
-            "wechat-produce-once": WechatProduceOnceCommand(
-                store, restart_reader=_restart_wechat_reader_service
-            ),
+            "wechat-produce-once": WechatProduceOnceCommand(store),
             "scan-meetings-once": scan_meetings_service_command,
             "scan-oa-approvals": scan_oa_service_command,
             "scan-meeting-todos-once": scan_meeting_todos_service_command,
@@ -3808,25 +3805,6 @@ def _wechat_service_components(settings: WorkerSettings) -> tuple:
     """
     del settings
     return ()
-
-
-def _restart_wechat_reader_service() -> None:
-    """Restart a hung reader helper after repeated IPC timeouts."""
-    try:
-        subprocess.run(
-            [
-                "launchctl",
-                "kickstart",
-                "-k",
-                f"gui/{os.getuid()}/{WECHAT_READER_LAUNCHD_LABEL}",
-            ],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return
 
 
 def _scheduled_task_option_service(settings: WorkerSettings, runtime_skill_snapshot):

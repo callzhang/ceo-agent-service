@@ -10,7 +10,6 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
-CapabilityStatus = Literal["ready", "blocked", "failed"]
 TargetType = Literal["direct", "group"]
 TriggerMode = Literal["every_inbound_text", "mention_current_account"]
 
@@ -76,14 +75,6 @@ class WechatMessage(BaseModel):
 
     def mentions_user(self, user_id: str) -> bool:
         return bool(user_id) and user_id in self.mentioned_user_ids
-
-
-class WechatCapability(BaseModel):
-    status: CapabilityStatus
-    account_id: str = ""
-    app_version: str = ""
-    reason: str = ""
-    checked_at: str = ""
 
 
 class WechatDelivery(BaseModel):

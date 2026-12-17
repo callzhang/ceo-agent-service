@@ -71,14 +71,10 @@ def test_sent_wechat_delivery_reconciliation_requires_exact_reader_match_without
     reader = _Reader([_message()])
     account = SimpleNamespace(account_id="account-1", self_user_id="self")
 
-    def forbidden_sender():
-        raise AssertionError("reconciliation must never construct or call Sender")
-
     handler = _PreparedHandler(
         _Store(delivery),
         reader_factory=lambda: reader,
         account_factory=lambda: account,
-        sender_factory=forbidden_sender,
     )
     result = handler.reconcile(
         SimpleNamespace(
@@ -114,9 +110,6 @@ def test_sent_wechat_delivery_reconciliation_rejects_nonunique_or_mismatched_rea
         _Store(delivery),
         reader_factory=lambda: reader,
         account_factory=lambda: SimpleNamespace(account_id="account-1", self_user_id="self"),
-        sender_factory=lambda: (_ for _ in ()).throw(
-            AssertionError("reconciliation must not send")
-        ),
     )
 
     result = handler.reconcile(
@@ -142,9 +135,6 @@ def test_sent_wechat_delivery_reconciliation_requires_a_complete_readback_window
         _Store(delivery),
         reader_factory=lambda: reader,
         account_factory=lambda: SimpleNamespace(account_id="account-1", self_user_id="self"),
-        sender_factory=lambda: (_ for _ in ()).throw(
-            AssertionError("reconciliation must not send")
-        ),
     )
 
     result = handler.reconcile(
@@ -248,9 +238,9 @@ def test_sender_recovery_settles_sent_failed_task_only_after_exact_readback(
 
     from app import task_entity_storage
     from app.wechat import service
-    from tests.wechat.test_send_message_handler import _account, _setup
+    from tests.wechat.support import reviewed_wechat_delivery_fixture, wechat_account as _account
 
-    store, task, row, action, _handler, runner, prepared = _setup(tmp_path)
+    store, task, row, action, prepared = reviewed_wechat_delivery_fixture(tmp_path)
     delivery_id = store.create_standard_wechat_delivery(
         candidate_id=row["candidate_id"], review_id=row["review_id"],
         action_identity=action.action_identity,
@@ -271,7 +261,6 @@ def test_sender_recovery_settles_sent_failed_task_only_after_exact_readback(
 
     service.recover_before_sender(store, reader, account=_account())
 
-    assert runner.calls == []
     assert store.get_reply_task(task.id).status == ("done" if readback_matches else "failed")
     assert store.get_wechat_delivery_by_id(delivery_id).status == "sent"
     evidence = store.get_wechat_reply_task_reconciliation("u9", task.trigger_message_id)
@@ -294,9 +283,9 @@ def test_failed_task_with_formally_skipped_delivery_requires_complete_no_send_re
     from app import task_entity_storage
     from app.action_storage import update_action
     from app.external_retry import MAX_AUTOMATIC_RETRIES
-    from tests.wechat.test_send_message_handler import _account, _setup
+    from tests.wechat.support import reviewed_wechat_delivery_fixture, wechat_account as _account
 
-    store, task, row, action, _handler, runner, prepared = _setup(tmp_path)
+    store, task, row, action, prepared = reviewed_wechat_delivery_fixture(tmp_path)
     attempt_id = store.record_reply_attempt(
         conversation_id=task.conversation_id, conversation_title=task.conversation_title,
         trigger_message_id=task.trigger_message_id, trigger_sender=task.trigger_sender,
@@ -340,7 +329,6 @@ def test_failed_task_with_formally_skipped_delivery_requires_complete_no_send_re
         wechat_reconciliation, "WechatSendMessageHandler",
         lambda store: WechatSendMessageHandler(
             store, reader_factory=lambda: reader, account_factory=_account,
-            sender_factory=lambda: pytest.fail("settlement must never call Sender"),
         ),
     )
 
@@ -350,7 +338,6 @@ def test_failed_task_with_formally_skipped_delivery_requires_complete_no_send_re
     assert store.get_reply_task(task.id).status == expected
     assert store.get_reply_attempt(attempt_id).send_status == "skipped"
     assert store.get_wechat_delivery_by_id(delivery_id).status == "skipped"
-    assert not runner.calls
     assert len(reader.calls) == 1
 
 
@@ -361,8 +348,7 @@ def test_failed_wechat_predecessor_settles_after_its_successor_is_formally_skipp
     from app.action_storage import update_action
     from app.external_retry import MAX_AUTOMATIC_RETRIES
     from app.store import AutoReplyStore
-    from tests.wechat.support import approve_delivery, create_wechat_delivery
-    from tests.wechat.test_send_message_handler import _account
+    from tests.wechat.support import approve_delivery, create_wechat_delivery, wechat_account as _account
 
     store = AutoReplyStore(tmp_path / "chain.sqlite3")
     chain = []
@@ -409,7 +395,6 @@ def test_failed_wechat_predecessor_settles_after_its_successor_is_formally_skipp
         wechat_reconciliation, "WechatSendMessageHandler",
         lambda store: WechatSendMessageHandler(
             store, reader_factory=lambda: reader, account_factory=_account,
-            sender_factory=lambda: pytest.fail("settlement must never call Sender"),
         ),
     )
     settle = store.settle_failed_wechat_task_from_delivery
@@ -449,10 +434,10 @@ def test_readback_of_principal_reply_resolves_the_task_without_a_send(
     from app.audit_web import create_audit_app
     from app.system_executor import SystemExecutor
     from app.wechat.models import WechatMessage
-    from tests.wechat.support import approve_delivery, create_wechat_delivery
-    from tests.wechat.test_send_message_handler import _account, _setup
+    from tests.wechat.support import FixtureDispatcher, approve_delivery, create_wechat_delivery
+    from tests.wechat.support import reviewed_wechat_delivery_fixture, wechat_account as _account
 
-    store, task, review, _action, handler, runner, _prepared = _setup(tmp_path)
+    store, task, review, _action, _prepared = reviewed_wechat_delivery_fixture(tmp_path)
     previous = store.ensure_reply_task(
         channel="wechat", conversation_id=task.conversation_id, conversation_title="Alex",
         single_chat=True, trigger_message_id="older", trigger_create_time="2026-10-24T09:55:00",
@@ -465,7 +450,7 @@ def test_readback_of_principal_reply_resolves_the_task_without_a_send(
     )
     approve_delivery(store, previous_delivery)
     store.mark_wechat_delivery_sending(previous_delivery, now="2026-10-24 10:00:01")
-    result = SystemExecutor(store, handlers={("wechat", "send_message"): handler}).execute(
+    result = SystemExecutor(store, handlers={("wechat", "send_message"): FixtureDispatcher(store)}).execute(
         task, review["candidate_id"], review["review_id"],
     )
     assert result.error.code == "external_action_failed"
@@ -520,7 +505,6 @@ def test_readback_of_principal_reply_resolves_the_task_without_a_send(
         wechat_reconciliation, "WechatSendMessageHandler",
         lambda store: WechatSendMessageHandler(
             store, reader_factory=lambda: _Reader(messages), account_factory=_account,
-            sender_factory=lambda: pytest.fail("settlement must never construct Sender"),
         ),
     )
 
@@ -534,7 +518,6 @@ def test_readback_of_principal_reply_resolves_the_task_without_a_send(
     assert store.get_reply_task(task.id).status == expected
     assert store.get_reply_attempt(attempt_id).send_status == "failed"
     assert store.get_wechat_delivery_for_task(task.id) is None
-    assert runner.calls == []
     if case == "verified":
         detail = client.get(f"/api/console/history/{attempt_id}").json()["item"]
         assert detail["status"]["raw"] == "done"
@@ -553,9 +536,9 @@ def test_common_wechat_recovery_reads_only_the_bound_delivery(tmp_path, monkeypa
     from app import task_entity_storage
     from app.action_storage import update_action
     from app.web_api.recovery import register_reply_attempt_recovery_routes
-    from tests.wechat.test_send_message_handler import _account, _setup
+    from tests.wechat.support import reviewed_wechat_delivery_fixture, wechat_account as _account
 
-    store, task, review, action, _, runner, prepared = _setup(tmp_path)
+    store, task, review, action, prepared = reviewed_wechat_delivery_fixture(tmp_path)
     delivery_id = store.create_standard_wechat_delivery(
         candidate_id=review["candidate_id"], review_id=review["review_id"],
         action_identity=action.action_identity,
@@ -581,7 +564,6 @@ def test_common_wechat_recovery_reads_only_the_bound_delivery(tmp_path, monkeypa
     )])
     monkeypatch.setattr(wechat_reconciliation, "WechatSendMessageHandler", lambda store: WechatSendMessageHandler(
         store, reader_factory=lambda: reader, account_factory=_account,
-        sender_factory=lambda: pytest.fail("readback must not construct Sender"),
     ))
     app = FastAPI()
     register_reply_attempt_recovery_routes(app, lambda: store, dws_factory=None)
@@ -602,4 +584,3 @@ def test_common_wechat_recovery_reads_only_the_bound_delivery(tmp_path, monkeypa
         assert client.post(url, json=command).status_code == 409
     assert len(reader.calls) == 1
     assert store.get_reply_attempt(attempt_id).send_status == "failed"
-    assert not runner.calls

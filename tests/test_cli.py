@@ -7993,7 +7993,6 @@ def test_service_command_registry_binds_the_catalog_to_service_operations(
     assert calls == [(7, False, False), (7, False, True), (7, True, None)]
     wechat = registry._implementations["wechat-produce-once"]
     assert isinstance(wechat, WechatProduceOnceCommand)
-    assert wechat._restart_reader is cli._restart_wechat_reader_service
     # The registry wires the real reader_factory default; avoid running it
     # here (it would spawn the real skill Reader) since this test only
     # checks registry wiring, not producer behavior with no bound account.

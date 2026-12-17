@@ -1270,12 +1270,12 @@ Consumer 或 Audit，也不产生 reply task、agent run 或 reply_attempt。
 
 微信读取统一走 messenger-connector skill 的 Reader（`app/wechat/skill_reader.py`，`service.build_reader()` 唯一实现，旧内置 Reader app/IPC 代码已删除）。Reader 作为自己的 TCC 责任进程启动（`app/responsible_spawn.py`），完全磁盘访问需授给 Reader.app 本身；未授权时服务调用报 `backend_unavailable`（找不到微信 db_storage），即使在已授权的终端里手动运行能读。`wechat-produce-once` 每轮先用 Reader 的 `status` 记录唯一就绪账号（其他就绪账号标为 blocked），再照常运行 producer。Reader 契约第 2、3 版都接受（`status.schema_version` ∈ {2,3}）；第 3 版新增 `list-contacts`（通讯录，`friend`/`group`）与 `list-members`（群成员，带群昵称），第 2 版没有这两条命令，调用报错后调用方回退。目标选择器优先用通讯录全量（会话并入，`friend`→直聊、`group`→群），取不到通讯录时仅用会话；后端未给出发言人名字时，用按需缓存的通讯录/群成员补齐，`mentioned_user_ids` 保留 wxid。skill Reader 只返回会话最新的至多 500 条消息：按时间窗读取时，若这 500 条可能够不到窗口起点，需要窗口最旧消息或更多条数的调用会得到 `window_truncated` 错误，不会拿到看似完整的截断窗口。语音没有转写时正文为 `[语音·未转写，Reader 未提供转写]`，`save_message_audio` 报 `voice_unavailable`。
 
-截至本次清理，`wechat-produce-once` 尚未被任何种子任务调用（旧 `wechat-message-check-v1` 已退役，新触发尚未接入调度），微信*发送*侧的 `service.build_sender()` 仍指向已删除的旧内置 Sender app 的 Unix socket；两者的修复与 Setup Wizard／`cmd_status()` 的读写方式对齐，一并在后续变更中处理。
+微信*发送*没有自动化：`service.build_sender()`、`WechatSender`、`WechatSenderClient` 均已删除（2026-12-16），`wechat / send_message` 不再注册到任何 action handler；`ServiceMessageSender` 只承载 DingTalk 文本准备。`wechat / prepare_reply` 的已核验草稿是 Agent 职责的终点，由本人在微信里亲自发送（见上文渠道草稿一节）；旧投递的只读对账路径（`app/wechat_reconciliation.py`、`app/wechat/accessibility.py` 的 `reconcile_incomplete_deliveries`）不变。Setup Wizard 的 Connect WeChat 步骤与 `app.wechat.cli cmd_status()` 现在都只调用 `reader.sync_account_state(store)` 再读 `service.capability_ready_account_state(store)`，不再假定 skill reader 支持 `discover_accounts()`/`probe()`。`wechat-produce-once` 这条 schedule 在数据库中仍是停用状态（`schedules` 表 id 3，`enabled=0`，2026-12-04 软删除，因读取侧曾停滞 12 天以上）；重新启用是一次部署后的运维操作，不在本次代码变更范围内。
 
 `wechat-produce-once` 默认每五分钟对唯一就绪的微信账号跑一次 producer。Reader 的可用性是
 `wechat.reader` 健康事实而不是 trigger 失败：没有就绪账号时命令返回跳过摘要；Reader IPC 连续
-失败 3 次时请求一次 Reader 重启、把健康标为 degraded 并只记录一条
-`wechat_reader_unavailable`；App Data 权限缺失只记录一条 `wechat_data_permission_required`；
+失败 3 次时把健康标为 degraded 并只记录一条 `wechat_reader_unavailable`（skill Reader 是按
+请求起停的一次性子进程，没有可重启的常驻服务）；App Data 权限缺失只记录一条 `wechat_data_permission_required`；
 下一次成功读取恢复 healthy 并清除上述报告。其他异常才是命令失败，trigger 记 `failed`。
 独立 Reader helper 的账号发现只检查 Reader backend 支持的 `db_storage/message/message_[0-9]*.db` 分片；不会递归扫描整个 `db_storage` 树。
 Reader 会把 WeChat 共享文章的标题、摘要和 URL 解码为文本，因此链接消息进入与普通文本相同的回复队列；图片目前只保留消息类型元数据，未提供媒体文件或视觉输入时不会被当作可读文本触发。

@@ -2,43 +2,51 @@ import pytest
 
 from app.store import AutoReplyStore
 from app.wechat import service
-from app.wechat.models import WechatAccount, WechatCapability, WechatReplyScope
+from app.wechat.models import WechatAccount, WechatReplyScope
 from app.wechat.reader_ipc import ReaderIpcError
 from app.wechat.setup import WechatSetupService
 
 
+READY_STATE = dict(
+    account_id="acct-1", account_dir="/acct-1", db_dir="/acct-1/db_storage",
+    app_version="4.1.10", self_user_id="self-1", capability_status="ready",
+)
+
+
 class FakeReader:
-    def __init__(self, status="ready", targets=None, messages=None, read_error=None):
-        self.status = status
+    def __init__(self, *, sync_error=None, ready_state=READY_STATE, targets=None,
+                 messages=None, read_error=None, health_status="ready"):
+        self.sync_error = sync_error
+        self.ready_state = ready_state
         self.targets = ([{
-            "target_type": "direct",
-            "target_id": "u1",
-            "conversation_id": "c1",
+            "target_type": "direct", "target_id": "u1", "conversation_id": "c1",
         }] if targets is None else targets)
         self.messages = ([{"message_id": "m1"}] if messages is None else messages)
         self.read_error = read_error
+        self.health_status = health_status
+        self.sync_calls = 0
+        self.health_calls = 0
         self.target_calls = []
         self.read_calls = []
 
-    def probe(self, account):
-        return WechatCapability(status=self.status, account_id=account.account_id)
+    def sync_account_state(self, store):
+        self.sync_calls += 1
+        if self.sync_error is not None:
+            raise self.sync_error
+        if self.ready_state is not None:
+            store.upsert_wechat_read_state(**self.ready_state)
 
     def list_targets(self, account, *, kind, query, limit, offset):
         self.target_calls.append({
-            "account": account,
-            "kind": kind,
-            "query": query,
-            "limit": limit,
-            "offset": offset,
+            "account": account, "kind": kind, "query": query,
+            "limit": limit, "offset": offset,
         })
         return [t for t in self.targets if t["target_type"] == kind][offset:offset + limit]
 
     def read_messages(self, account, *, conversation_id, conversation_type, limit):
         self.read_calls.append({
-            "account": account,
-            "conversation_id": conversation_id,
-            "conversation_type": conversation_type,
-            "limit": limit,
+            "account": account, "conversation_id": conversation_id,
+            "conversation_type": conversation_type, "limit": limit,
         })
         if self.read_error is not None:
             raise self.read_error
@@ -47,7 +55,10 @@ class FakeReader:
         return self.messages[:limit]
 
     def health(self):
-        return {"status": "ready"}
+        self.health_calls += 1
+        if self.health_status == "offline":
+            raise RuntimeError("offline")
+        return {"status": self.health_status}
 
 
 def _account(aid="acct-1"):
@@ -60,21 +71,19 @@ def store(tmp_path):
     return AutoReplyStore(tmp_path / "w.sqlite3")
 
 
-def test_connect_requires_single_account(store):
-    svc = WechatSetupService(store, FakeReader(), lambda: "ready",
-                             accounts_provider=lambda: [_account("a"), _account("b")])
+def test_connect_fails_when_sync_leaves_no_ready_account(store):
+    svc = WechatSetupService(store, FakeReader(ready_state=None))
     result = svc.connect()
     assert result.status == "failed"
-    assert result.evidence["account_count"] == 2
+    assert service.capability_ready_account_state(store) is None
 
 
 def test_connect_persists_capability_and_reports_status(store):
-    reader = FakeReader(status="ready")
-    svc = WechatSetupService(store, reader, lambda: "ready",
-                             accounts_provider=lambda: [_account()])
+    reader = FakeReader()
+    svc = WechatSetupService(store, reader)
     result = svc.connect()
     assert result.status == "done"
-    assert result.next_step_status == "ready"
+    assert result.next_step_status == "done"
     assert result.evidence["database_status"] == "ready"
     assert result.evidence["message_read_verified"] is True
     assert store.get_wechat_read_state("acct-1")["capability_status"] == "ready"
@@ -82,12 +91,11 @@ def test_connect_persists_capability_and_reports_status(store):
 
 def test_connect_requires_bounded_real_message_read(store):
     reader = FakeReader()
-    svc = WechatSetupService(store, reader, lambda: "ready",
-                             accounts_provider=lambda: [_account()])
+    svc = WechatSetupService(store, reader)
 
     result = svc.connect()
 
-    assert result.next_step_status == "ready"
+    assert result.next_step_status == "done"
     assert reader.target_calls == [{
         "account": _account(),
         "kind": "direct",
@@ -105,8 +113,7 @@ def test_connect_requires_bounded_real_message_read(store):
 
 def test_connect_blocks_when_no_message_target_exists(store):
     reader = FakeReader(targets=[])
-    svc = WechatSetupService(store, reader, lambda: "ready",
-                             accounts_provider=lambda: [_account()])
+    svc = WechatSetupService(store, reader)
 
     result = svc.connect()
 
@@ -122,8 +129,7 @@ def test_connect_blocks_when_no_message_target_exists(store):
 
 def test_connect_blocks_when_candidate_has_no_messages(store):
     reader = FakeReader(messages=[])
-    svc = WechatSetupService(store, reader, lambda: "ready",
-                             accounts_provider=lambda: [_account()])
+    svc = WechatSetupService(store, reader)
 
     result = svc.connect()
 
@@ -143,12 +149,11 @@ def test_connect_checks_bounded_candidates_until_a_message_is_found(store):
         ],
         messages={"c1": [], "c2": [{"message_id": "m2"}]},
     )
-    svc = WechatSetupService(store, reader, lambda: "ready",
-                             accounts_provider=lambda: [_account()])
+    svc = WechatSetupService(store, reader)
 
     result = svc.connect()
 
-    assert result.next_step_status == "ready"
+    assert result.next_step_status == "done"
     assert result.evidence["message_read_verified"] is True
     assert [(call["kind"], call["limit"]) for call in reader.target_calls] == [
         ("direct", 10),
@@ -161,8 +166,7 @@ def test_connect_reports_reader_permission_error_without_retry(store):
     reader = FakeReader(read_error=ReaderIpcError(
         "Full Disk Access required", code="permission_required",
     ))
-    svc = WechatSetupService(store, reader, lambda: "ready",
-                             accounts_provider=lambda: [_account()])
+    svc = WechatSetupService(store, reader)
 
     result = svc.connect()
 
@@ -177,17 +181,21 @@ def test_connect_reports_reader_permission_error_without_retry(store):
     assert svc.verify().next_step_status == "blocked"
 
 
-def test_blocked_reader_action_done_but_step_blocked(store):
-    svc = WechatSetupService(store, FakeReader(status="blocked"), lambda: "ready",
-                             accounts_provider=lambda: [_account()])
+def test_connect_demotes_a_previously_verified_account_once_unreadable(store):
+    reader = FakeReader()
+    svc = WechatSetupService(store, reader)
+    assert svc.connect().next_step_status == "done"
+    assert store.get_wechat_read_state("acct-1")["capability_status"] == "ready"
+
+    reader.messages = []
     result = svc.connect()
-    assert result.status == "done"          # the action succeeded
-    assert result.next_step_status == "blocked"  # but the channel is blocked
+
+    assert result.next_step_status == "blocked"
+    assert store.get_wechat_read_state("acct-1")["capability_status"] == "blocked"
 
 
 def test_verify_requires_scope(store):
-    svc = WechatSetupService(store, FakeReader(), lambda: "ready",
-                             accounts_provider=lambda: [_account()])
+    svc = WechatSetupService(store, FakeReader())
     svc.connect()
     assert svc.verify().next_step_status == "blocked"  # no scopes yet
     store.replace_wechat_reply_scopes("acct-1", [
@@ -198,58 +206,19 @@ def test_verify_requires_scope(store):
 
 
 def test_verify_reuses_the_passive_readiness_check(store):
-    checks = []
-    store.upsert_wechat_read_state(
-        account_id="acct-1", account_dir="/acct-1", db_dir="/acct-1/db_storage",
-        app_version="4.1.10", self_user_id="self-1", capability_status="ready",
-    )
+    store.upsert_wechat_read_state(**READY_STATE)
     store.replace_wechat_reply_scopes("acct-1", [
         WechatReplyScope(account_id="acct-1", target_type="direct", target_id="u1",
                          display_name="A", trigger_mode="every_inbound_text"),
     ])
-    svc = WechatSetupService(
-        store,
-        FakeReader(),
-        lambda: checks.append("passive") or "ready",
-        accounts_provider=lambda: [_account()],
-    )
+    reader = FakeReader()
+    svc = WechatSetupService(store, reader)
 
     assert svc.verify().next_step_status == "done"
-    assert checks == ["passive"]
+    assert reader.health_calls == 1
 
 
 def test_check_requires_running_dedicated_reader(store):
-    class OfflineReader(FakeReader):
-        def health(self):
-            raise RuntimeError("offline")
-
-    svc = WechatSetupService(
-        store, OfflineReader(), lambda: "ready", accounts_provider=lambda: [_account()],
-    )
+    svc = WechatSetupService(store, FakeReader(health_status="offline"))
     assert svc.check().status == "needs_action"
     assert "Reader app" in svc.check().summary
-
-
-def test_connect_allows_drafting_without_desktop_permission(store):
-    svc = WechatSetupService(
-        store, FakeReader(), lambda: "accessibility_not_trusted",
-        accounts_provider=lambda: [_account()],
-    )
-    result = svc.connect()
-    assert result.next_step_status == "ready"
-    assert result.evidence["accessibility_status"] == "accessibility_not_trusted"
-
-
-def test_check_reports_optional_desktop_permission(store):
-    svc = WechatSetupService(
-        store,
-        FakeReader(),
-        lambda: "accessibility_not_trusted",
-        accounts_provider=lambda: [_account()],
-    )
-    svc.connect()
-
-    result = svc.check()
-
-    assert result.status == "done"
-    assert result.evidence["accessibility_status"] == "accessibility_not_trusted"

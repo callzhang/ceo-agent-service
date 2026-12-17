@@ -25,12 +25,11 @@ class MeetingSendAwaitingProof(RuntimeError):
 
 
 class ServiceMessageSender:
-    """Single facade for service-owned DingTalk and WeChat text dispatch."""
+    """Single facade for service-owned DingTalk text dispatch."""
 
-    def __init__(self, *, store, dingtalk=None, wechat=None) -> None:
+    def __init__(self, *, store, dingtalk=None) -> None:
         self.store = store
         self.dingtalk = dingtalk
-        self.wechat = wechat
 
     def prepare(
         self,
@@ -258,56 +257,6 @@ class ServiceMessageSender:
         if not isinstance(provider_result, dict):
             return "ambiguous"
         return self.dingtalk.verify_message_send_result(provider_result)["state"]
-
-    def send_wechat(
-        self,
-        *,
-        delivery_key: str,
-        body: str,
-        original_text: str = "",
-        target_label: str,
-        search_query: str | None = None,
-        expected_recent_text: str | None = None,
-    ) -> SendReceipt:
-        message = self.prepare(
-            channel="wechat",
-            delivery_key=delivery_key,
-            body=body,
-            original_text=original_text,
-        )
-        return self.send_wechat_prepared(
-            message,
-            target_label=target_label,
-            search_query=search_query,
-            expected_recent_text=expected_recent_text,
-        )
-
-    def send_wechat_prepared(
-        self,
-        message: PreparedOutboundMessage,
-        *,
-        target_label: str,
-        search_query: str | None = None,
-        expected_recent_text: str | None = None,
-        skip_idle_wait: bool = False,
-    ) -> SendReceipt:
-        """Dispatch a prepared WeChat message through the IPC/accessibility runner."""
-        self._require_persisted_message(message, channel="wechat")
-        if self.wechat is None:
-            raise RuntimeError("WeChat adapter is required")
-        send_kwargs = {
-            "search_query": search_query,
-            "expected_recent_text": expected_recent_text,
-        }
-        if skip_idle_wait:
-            provider_result = self.wechat.send(
-                target_label, message.final_body, skip_idle_wait=True, **send_kwargs,
-            )
-        else:
-            provider_result = self.wechat.send(
-                target_label, message.final_body, **send_kwargs,
-            )
-        return SendReceipt(message=message, provider_result=provider_result)
 
     def _require_persisted_message(
         self,

@@ -1006,40 +1006,19 @@ class WechatPrepareReplyHandler:
 
 
 class WechatSendMessageHandler:
-    """Send one reviewed WeChat message and report the delivery's outcome.
+    """Read-only settlement for a WeChat delivery sent outside the Agent loop.
 
-    The reviewed text is already the final prepared body (as for DingTalk), so
-    the handler checks it against the persisted prepared message, creates the
-    delivery from the approved action, and drives the existing Sender. The send
-    gate in the store re-checks that the standard review approved exactly this
-    target and text. Outcomes come from the delivery's own status, so a send the
-    Sender could not confirm stays uncertain and is settled by the existing
-    read-only reconciliation, never re-sent.
+    There is no automatic sender: a reviewed reply ends as a verified draft
+    (``WechatPrepareReplyHandler``) and the principal sends it from WeChat
+    itself. This handler only reads the conversation back to confirm or rule
+    out a send that a prior attempt could not settle — it never dispatches a
+    send and is not registered in the live action-handler dict.
     """
 
-    def __init__(self, store: object, *, sender_factory=None, reader_factory=None,
-                 account_factory=None, send_enabled=None) -> None:
+    def __init__(self, store: object, *, reader_factory=None, account_factory=None) -> None:
         self.store = store
-        self._sender_factory = sender_factory
         self._reader_factory = reader_factory
         self._account_factory = account_factory
-        self._send_enabled = send_enabled
-
-    def _sending_allowed(self) -> bool:
-        if self._send_enabled is not None:
-            return bool(self._send_enabled())
-        from app import config
-
-        return config.wechat_sender_enabled() and config.wechat_send_mode() == "auto"
-
-    def _runtime(self):
-        from app.wechat import service as wechat_service
-
-        account = (self._account_factory() if self._account_factory
-                   else _wechat_account(self.store, wechat_service))
-        reader = self._reader_factory() if self._reader_factory else wechat_service.build_reader()
-        runner = self._sender_factory() if self._sender_factory else wechat_service.build_sender()
-        return account, reader, runner
 
     def _task_and_prepared(self, action: ProposedAction, candidate: dict[str, object]):
         task = self.store.get_reply_task_for_execution(
@@ -1078,60 +1057,6 @@ class WechatSendMessageHandler:
             return ActionOutcome("uncertain", {
                 "reason": delivery.error or "wechat_send_failed", "delivery_id": delivery.id})
         return ActionOutcome("uncertain", {"reason": f"wechat_delivery_{status}", "delivery_id": delivery.id})
-
-    def dispatch(self, action: ProposedAction, *, action_key: str, candidate: dict[str, object]) -> ActionOutcome:
-        from app.wechat import service as wechat_service
-        from app.wechat.accessibility import WechatSender
-
-        task, prepared = self._task_and_prepared(action, candidate)
-        if task is None:
-            return ActionOutcome("failed", {"reason": "wechat_task_unavailable"})
-        if prepared is None:
-            return ActionOutcome("failed", {"reason": "reviewed_message_preparation_mismatch"})
-        if not self._sending_allowed():
-            return ActionOutcome("failed", {"reason": "wechat_sending_not_enabled"})
-        try:
-            delivery_id = self.store.create_standard_wechat_delivery(
-                candidate_id=candidate["candidate_id"], review_id=candidate["review_id"],
-                action_identity=action.action_identity,
-            )
-        except ValueError as exc:
-            return ActionOutcome("failed", {"reason": "wechat_delivery_not_creatable", "detail": str(exc)})
-        delivery = self.store.get_wechat_delivery_by_id(delivery_id)
-        if delivery is None:
-            return ActionOutcome("failed", {"reason": "wechat_delivery_missing"})
-        if delivery.status != "ready_to_send":
-            return self._from_delivery(delivery)
-        if not self.store.wechat_delivery_review_approved(delivery_id):
-            return ActionOutcome("failed", {"reason": "wechat_delivery_not_approved", "delivery_id": delivery_id})
-        scope = self.store.get_wechat_reply_scope(delivery.account_id, delivery.target_type, delivery.target_id)
-        if scope is None:
-            return ActionOutcome("failed", {"reason": "wechat_reply_scope_missing", "delivery_id": delivery_id})
-        try:
-            account, reader, runner = self._runtime()
-            if account is None:
-                return ActionOutcome("failed", {"reason": "wechat_account_not_ready", "delivery_id": delivery_id})
-            refreshed = wechat_service._refresh_direct_binding_evidence(delivery, reader, account)
-            if refreshed is None:
-                return ActionOutcome("failed", {"reason": "wechat_current_conversation_unreadable", "delivery_id": delivery_id})
-            if (scope.target_type == "direct" and scope.binding_status == "unverified"
-                    and runner is not None):
-                wechat_service.verify_wechat_binding(
-                    self.store, scope, runner=runner, is_unique=True,
-                    expected_recent_text=refreshed.evidence.get("trigger_text") or "",
-                )
-                scope = self.store.get_wechat_reply_scope(
-                    delivery.account_id, delivery.target_type, delivery.target_id)
-                if scope is None:
-                    return ActionOutcome("failed", {"reason": "wechat_reply_scope_missing", "delivery_id": delivery_id})
-            WechatSender(self.store, runner).send(refreshed, scope, prepared=prepared)
-        except ValueError as exc:
-            return ActionOutcome("failed", {"reason": "wechat_send_preconditions_failed", "detail": str(exc)})
-        except Exception as exc:
-            # Whether anything reached WeChat is unknown; reconciliation settles it.
-            return ActionOutcome("uncertain", {"reason": "wechat_send_interrupted", "detail": str(exc)[:200],
-                                               "delivery_id": delivery_id})
-        return self._from_delivery(self.store.get_wechat_delivery_by_id(delivery_id))
 
     def reconcile(self, action: ProposedAction, *, action_key: str, candidate: dict[str, object]) -> ActionOutcome | None:
         prior = candidate.get("action_attempt")

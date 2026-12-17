@@ -2,7 +2,6 @@ import pytest
 
 from app.external_retry import MAX_AUTOMATIC_RETRIES
 from app.store import AgentRunLeaseLostError, AutoReplyStore
-from app.wechat import service
 from app.wechat.models import WechatReplyScope
 from tests.wechat.support import approve_delivery, create_wechat_delivery
 
@@ -47,13 +46,6 @@ def _seed_with_attempt(store, *, task_id=1):
         channel="wechat",
     )
     return delivery, attempt_id
-
-
-def _scope(binding="unverified"):
-    return WechatReplyScope(
-        account_id="a", target_type="group", target_id="g@chatroom",
-        conversation_id="g@chatroom", display_name="G",
-        trigger_mode="mention_current_account", binding_status=binding)
 
 
 def test_delivery_status_updates_history_attempt(tmp_path):
@@ -209,57 +201,3 @@ def test_unperformed_delivery_without_attempt_is_requeued_at_most_the_shared_ret
     assert store.requeue_unperformed_wechat_deliveries(retry_delay_seconds=0) == 0
 
 
-class _IdRunner:
-    def __init__(self, title):
-        self.title = title
-        self.calls = []
-
-    def open_and_identify(
-        self, label, *, search_query=None, expected_recent_text=None,
-    ):
-        self.calls.append((label, search_query, expected_recent_text))
-        return self.title
-
-
-def test_verify_binding_verified_when_unique_and_ui_matches(tmp_path):
-    store = AutoReplyStore(tmp_path / "w.sqlite3")
-    store.replace_wechat_reply_scopes("a", [_scope()])
-    st = service.verify_wechat_binding(store, _scope(), runner=_IdRunner("G"), is_unique=True)
-    assert st == "verified"
-    assert store.get_wechat_reply_scope("a", "group", "g@chatroom").binding_status == "verified"
-
-
-def test_verify_binding_conflict_when_not_unique(tmp_path):
-    store = AutoReplyStore(tmp_path / "w.sqlite3")
-    store.replace_wechat_reply_scopes("a", [_scope()])
-    st = service.verify_wechat_binding(store, _scope(), runner=_IdRunner("G"), is_unique=False)
-    assert st == "conflict"
-
-
-def test_verify_binding_unverified_when_ui_mismatch(tmp_path):
-    store = AutoReplyStore(tmp_path / "w.sqlite3")
-    store.replace_wechat_reply_scopes("a", [_scope()])
-    st = service.verify_wechat_binding(store, _scope(), runner=_IdRunner("OTHER GROUP"), is_unique=True)
-    assert st == "unverified"
-
-
-def test_verify_duplicate_direct_name_by_unique_target_id(tmp_path):
-    store = AutoReplyStore(tmp_path / "w.sqlite3")
-    scope = WechatReplyScope(
-        account_id="a", target_type="direct", target_id="melody115",
-        conversation_id="melody115", display_name="Morgan",
-        trigger_mode="every_inbound_text",
-    )
-    store.replace_wechat_reply_scopes("a", [scope])
-    runner = _IdRunner("Morgan")
-
-    status = service.verify_wechat_binding(
-        store, scope, runner=runner, is_unique=False,
-        expected_recent_text="latest inbound",
-    )
-
-    assert status == "verified"
-    assert runner.calls == [("Morgan", None, "latest inbound")]
-    persisted = store.get_wechat_reply_scope("a", "direct", "melody115")
-    assert persisted.binding_evidence["recent_text_sha256"]
-    assert "latest inbound" not in str(persisted.binding_evidence)

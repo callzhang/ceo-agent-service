@@ -43,9 +43,6 @@ APPROVED_SENDER_PATHS = frozenset({
     "app/service_message_sender.py:ServiceMessageSender.send_dingtalk_prepared",
     "app/service_message_sender.py:ServiceMessageSender.send_dingtalk_ding_prepared",
     "app/service_message_sender.py:ServiceMessageSender.send_dingtalk_reply_to_trigger_prepared",
-    "app/service_message_sender.py:ServiceMessageSender.send_wechat_prepared",
-    "app/wechat/accessibility.py:WechatSender.send",
-    "app/wechat/sender_ipc.py:WechatSenderClient.send",
 })
 
 
@@ -62,11 +59,6 @@ FOCUSED_SENDER_PATH_TESTS = {
         "tests/test_service_message_sender.py",
         "test_native_reply_facade_reuses_durable_receipt_after_partial_delivery",
         "send_dingtalk_reply_to_trigger_prepared",
-    ),
-    "app/service_message_sender.py:ServiceMessageSender.send_wechat_prepared": (
-        "tests/test_service_message_sender.py",
-        "test_wechat_prepared_dispatch_rejects_unpersisted_and_tampered_messages",
-        "send_wechat_prepared",
     ),
     "app/dws_client.py:DwsClient.send_message": (
         "tests/test_message_send_architecture.py",
@@ -142,16 +134,6 @@ FOCUSED_SENDER_PATH_TESTS = {
         "tests/test_service_message_sender.py",
         "test_dingtalk_ding_facade_dispatches_only_the_prepared_final_body",
         "send_dingtalk_ding_prepared",
-    ),
-    "app/wechat/accessibility.py:WechatSender.send": (
-        "tests/wechat/test_accessibility.py",
-        "test_verified_binding_sends",
-        "send",
-    ),
-    "app/wechat/sender_ipc.py:WechatSenderClient.send": (
-        "tests/wechat/test_sender_ipc.py",
-        "test_sender_client_round_trip_over_owner_only_socket",
-        "send",
     ),
 }
 
@@ -854,10 +836,10 @@ def test_architecture_guard_rejects_an_unapproved_call_in_an_allowed_file(
 
 def test_coverage_registry_rejects_a_missing_allowed_sender_entry() -> None:
     incomplete = dict(FOCUSED_SENDER_PATH_TESTS)
-    incomplete.pop("app/wechat/sender_ipc.py:WechatSenderClient.send")
+    incomplete.pop("app/dws_client.py:DwsClient.send_message")
 
     assert _coverage_violations(APPROVED_SENDER_PATHS, incomplete) == [
-        "missing coverage:app/wechat/sender_ipc.py:WechatSenderClient.send",
+        "missing coverage:app/dws_client.py:DwsClient.send_message",
     ]
 
 

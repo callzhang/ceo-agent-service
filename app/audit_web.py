@@ -2440,12 +2440,11 @@ def _wechat_status_snapshot(store: AutoReplyStore) -> dict[str, object]:
             return "unavailable", str(exc)
 
     reader_status, reader_error = check(service.build_reader(), "health")
-    sender = service.build_sender()
-    sender_status, sender_error = check(sender, "health")
+    reminder_enabled = store.get_service_state(REMINDER_KEY) == "1"
     state = service.ready_account_state(store)
     return {
         "reader": {"enabled": config.wechat_reader_enabled(), "status": reader_status, "error": reader_error},
-        "sender": {"enabled": store.get_service_state(REMINDER_KEY) == "1", "status": sender_status, "error": sender_error},
+        "sender": {"enabled": reminder_enabled, "status": "enabled" if reminder_enabled else "disabled", "error": ""},
         "preflight": {
             "status": "optional_desktop_reminder",
             "error": "",

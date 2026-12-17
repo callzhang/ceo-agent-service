@@ -1,6 +1,5 @@
 from app.store import AutoReplyStore
 from app import config
-from app.wechat import service as wechat_service
 from app.wechat.service import account_from_state, build_reader, ready_account_state
 
 
@@ -39,42 +38,6 @@ def test_build_reader_is_the_skill_reader():
     assert isinstance(reader, WechatSkillReader)
     assert not hasattr(reader, "backend")
     assert not hasattr(reader, "key_provider")
-
-
-def test_build_sender_is_a_dedicated_ipc_client(tmp_path):
-    build_sender = getattr(wechat_service, "build_sender", None)
-    assert build_sender is not None
-    sender = build_sender(socket_path=tmp_path / "sender.sock")
-
-    assert sender.socket_path == tmp_path / "sender.sock"
-    assert sender.__class__.__name__ == "WechatSenderClient"
-
-
-def test_tutorial_setup_readiness_check_does_not_activate_wechat(monkeypatch, tmp_path):
-    class Reader:
-        @staticmethod
-        def discover_accounts():
-            return []
-
-    class Sender:
-        calls = []
-
-        @classmethod
-        def check_readiness(cls):
-            cls.calls.append("passive")
-            return "ready"
-
-        @staticmethod
-        def request_accessibility():
-            return "ready"
-
-    monkeypatch.setattr(wechat_service, "build_reader", lambda: Reader())
-    monkeypatch.setattr(wechat_service, "build_sender", lambda: Sender())
-
-    setup = wechat_service.build_setup_service(AutoReplyStore(tmp_path / "w.sqlite3"))
-
-    assert setup.accessibility_readiness() == "ready"
-    assert Sender.calls == ["passive"]
 
 
 def test_reader_timeout_allows_serialized_mirror_refresh(monkeypatch):

@@ -13,7 +13,6 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from app import config
 from app.store import AutoReplyStore
 from app.wechat import service
 
@@ -27,22 +26,12 @@ def _reader():
 def cmd_status(args) -> int:
     store = AutoReplyStore(Path(args.db))
     reader = _reader()
-    accounts = reader.discover_accounts()
-    if not accounts:
-        print("no WeChat account directory found")
+    reader.sync_account_state(store)
+    state = service.capability_ready_account_state(store)
+    if state is None:
+        print("no ready WeChat account found")
         return 1
-    for acct in accounts:
-        cap = reader.probe(acct)
-        self_user_id = config.wechat_self_user_id()
-        if not self_user_id and cap.status == "ready":
-            self_user_id = reader.detect_self_username(acct)
-        suffix = f" self={self_user_id}" if self_user_id else ""
-        print(f"{acct.account_id}: {cap.status} {cap.reason}".rstrip() + suffix)
-        store.upsert_wechat_read_state(
-            account_id=acct.account_id, account_dir=acct.account_dir, db_dir=acct.db_dir,
-            app_version=acct.app_version, self_user_id=self_user_id,
-            capability_status=cap.status, capability_reason=cap.reason,
-        )
+    print(f"{state['account_id']}: {state['capability_status']} self={state.get('self_user_id', '')}".rstrip())
     return 0
 
 

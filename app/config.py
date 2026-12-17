@@ -509,10 +509,6 @@ def wechat_reader_enabled() -> bool:
     return _wechat_truthy("CEO_WECHAT_READER_ENABLED")
 
 
-def wechat_sender_enabled() -> bool:
-    return _wechat_truthy("CEO_WECHAT_SENDER_ENABLED")
-
-
 def wechat_passphrase_file() -> Path:
     return env_path("CEO_WECHAT_PASSPHRASE_FILE", "~/.config/wx_read/passphrase.hex")
 
@@ -532,20 +528,6 @@ def wechat_skill_reader() -> Path:
     )
 
 
-def wechat_sender_socket() -> Path:
-    return env_path(
-        "CEO_WECHAT_SENDER_SOCKET",
-        "~/Library/Application Support/CEO Agent/WeChatSender/sender.sock",
-    )
-
-
-def wechat_sender_timeout_seconds() -> float:
-    try:
-        return max(1.0, float(os.getenv("CEO_WECHAT_SENDER_TIMEOUT_SECONDS", "180")))
-    except ValueError:
-        return 180.0
-
-
 def wechat_snapshot_dir() -> Path:
     return env_path("CEO_WECHAT_SNAPSHOT_DIR", "data/wechat-snapshots")
 
@@ -553,36 +535,6 @@ def wechat_snapshot_dir() -> Path:
 def wechat_self_user_id() -> str:
     """Optional override for the account's own wxid; auto-detected when empty."""
     return os.getenv("CEO_WECHAT_SELF_USER_ID", "").strip()
-
-
-def wechat_send_idle_seconds() -> float:
-    """Seconds the computer must be untouched (no keyboard/mouse) before the
-    Sender starts operating WeChat. Default 30s (Derek, 2026-10-28)."""
-    try:
-        return float(os.getenv("CEO_WECHAT_SEND_IDLE_SECONDS", "30"))
-    except ValueError:
-        return 30.0
-
-
-def wechat_send_min_interval_seconds() -> float:
-    """Minimum spacing between WeChat Accessibility navigation attempts.
-
-    The sender is intentionally conservative because each navigation briefly
-    foregrounds the personal WeChat client. This limits queued deliveries from
-    turning into a burst of UI activity while leaving message content and target
-    checks unchanged.
-    """
-    try:
-        return max(0.0, float(os.getenv("CEO_WECHAT_SEND_MIN_INTERVAL_SECONDS", "1")))
-    except ValueError:
-        return 1.0
-
-
-def wechat_send_mode() -> str:
-    """'confirm' (default): hold ready_to_send deliveries for explicit user
-    approval; 'auto': the sender loop sends them automatically."""
-    mode = os.getenv("CEO_WECHAT_SEND_MODE", "confirm").strip().lower()
-    return mode if mode in ("confirm", "auto") else "confirm"
 
 
 def wechat_fetch_articles() -> bool:

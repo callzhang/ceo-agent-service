@@ -7,22 +7,21 @@ from app import wechat_reconciliation
 from app.agent_contracts import ConsumerAgentResult
 from app.system_executor import SystemExecutor
 from app.system_action_handlers import WechatSendMessageHandler
-from app.wechat.accessibility import SenderExecutionError
-from tests.wechat.support import review_candidate
-from tests.wechat.test_send_message_handler import _setup, _account, Runner
+from tests.wechat.support import (
+    FixtureDispatcher, review_candidate, reviewed_wechat_delivery_fixture, wechat_account,
+)
 from tests.test_wechat_failed_reconciliation import _Reader, _message
 
 
 def _finished_task(tmp_path):
-    store, task, row, action, handler, runner, prepared = _setup(
-        tmp_path, Runner(error=SenderExecutionError('not ready', action_may_have_started=False)))
+    store, task, row, action, prepared = reviewed_wechat_delivery_fixture(tmp_path)
     attempt = store.record_reply_attempt(
         channel='wechat', conversation_id=task.conversation_id,
         conversation_title=task.conversation_title, trigger_message_id=task.trigger_message_id,
         trigger_sender=task.trigger_sender, trigger_text=task.trigger_text,
         action='send_reply', sensitivity_kind='normal', send_status='pending')
-    result = SystemExecutor(store, handlers={('wechat', 'send_message'): handler}).execute(
-        task, row['candidate_id'], row['review_id'])
+    result = SystemExecutor(store, handlers={('wechat', 'send_message'): FixtureDispatcher(
+        store, error='not ready')}).execute(task, row['candidate_id'], row['review_id'])
     assert result.outcome == 'failed'
     store.fail_reply_task(task.id, 'external_action_failed', expected_execution_generation=task.execution_generation)
     delivery = store.get_wechat_delivery_for_task(task.id)
@@ -40,14 +39,14 @@ def _finished_task(tmp_path):
         'risk': 'low', 'confidence': 1.0, 'rule_coverage': 1.0, 'information_completeness': 1.0})
     review_candidate(store, current, candidate)
     store.complete_reply_task(task.id, expected_execution_generation=new.execution_generation)
-    return store, attempt, delivery, row, runner, prepared
+    return store, attempt, delivery, row, prepared
 
 
 @pytest.mark.parametrize('readback,expected', [
     ('absent', 'done'), ('present', 'failed'), ('incomplete', 'failed'), ('wrong_scope', 'failed'),
 ])
 def test_done_task_old_delivery_requires_no_send_receipt(tmp_path, monkeypatch, readback, expected):
-    store, attempt, delivery, old, runner, prepared = _finished_task(tmp_path)
+    store, attempt, delivery, old, prepared = _finished_task(tmp_path)
     terminal = store.get_reply_task(delivery.task_id)
     messages = []
     if readback == 'present':
@@ -60,15 +59,12 @@ def test_done_task_old_delivery_requires_no_send_receipt(tmp_path, monkeypatch, 
         messages = [_message(body='other', conversation_id='other', account_id='acct-1')]
     reader = _Reader(messages)
     monkeypatch.setattr(wechat_reconciliation, 'WechatSendMessageHandler', lambda store:
-        WechatSendMessageHandler(store, reader_factory=lambda: reader, account_factory=_account,
-            sender_factory=lambda: pytest.fail('read-only reconciliation must never call Sender')))
-    before = len(runner.calls)
+        WechatSendMessageHandler(store, reader_factory=lambda: reader, account_factory=wechat_account))
     result = wechat_reconciliation.reconcile_failed_wechat_attempt(store, attempt)
     assert result['outcome'] == expected
     assert store.get_reply_task(delivery.task_id) == terminal
     assert store.get_wechat_delivery_by_id(delivery.id) == delivery
     assert store.get_candidate_execution(old['candidate_id'])['status'] == 'failed'
-    assert len(runner.calls) == before
     receipts = store.list_candidate_action_attempts(old['candidate_id'])
     assert receipts[0]['status'] == ('confirmed_no_effect' if expected == 'done' else 'failed')
     if expected == 'done':
@@ -84,7 +80,7 @@ def test_done_task_old_delivery_requires_no_send_receipt(tmp_path, monkeypatch, 
 def test_terminal_reconciliation_refuses_changed_evidence(tmp_path, monkeypatch, change):
     from app import task_entity_storage
     from tests.support.action_fixtures import update_delivery_fixture
-    store, attempt, delivery, old, runner, prepared = _finished_task(tmp_path)
+    store, attempt, delivery, old, prepared = _finished_task(tmp_path)
     reader = _Reader([])
     def read(*args, **kwargs):
         with store._connect() as db:
@@ -101,7 +97,7 @@ def test_terminal_reconciliation_refuses_changed_evidence(tmp_path, monkeypatch,
         return []
     reader.read_messages = read
     monkeypatch.setattr(wechat_reconciliation, 'WechatSendMessageHandler', lambda store:
-        WechatSendMessageHandler(store, reader_factory=lambda: reader, account_factory=_account))
+        WechatSendMessageHandler(store, reader_factory=lambda: reader, account_factory=wechat_account))
     result = wechat_reconciliation.reconcile_failed_wechat_attempt(store, attempt)
     assert result['outcome'] == 'failed'
     assert store.list_candidate_action_attempts(old['candidate_id'])[0]['status'] == 'failed'
@@ -109,9 +105,9 @@ def test_terminal_reconciliation_refuses_changed_evidence(tmp_path, monkeypatch,
 
 def test_no_effect_receipt_does_not_settle_a_later_unknown_delivery(tmp_path, monkeypatch):
     from tests.support.action_fixtures import update_delivery_fixture
-    store, attempt, delivery, old, runner, prepared = _finished_task(tmp_path)
+    store, attempt, delivery, old, prepared = _finished_task(tmp_path)
     monkeypatch.setattr(wechat_reconciliation, 'WechatSendMessageHandler', lambda store:
-        WechatSendMessageHandler(store, reader_factory=lambda: _Reader([]), account_factory=_account))
+        WechatSendMessageHandler(store, reader_factory=lambda: _Reader([]), account_factory=wechat_account))
     assert wechat_reconciliation.reconcile_failed_wechat_attempt(store, attempt)['outcome'] == 'done'
     with store._connect() as db:
         update_delivery_fixture(db, 'wechat_deliveries', delivery.id,
@@ -126,7 +122,7 @@ def test_no_effect_receipt_does_not_settle_a_later_unknown_delivery(tmp_path, mo
 ])
 def test_store_refuses_unbound_no_effect_proof(tmp_path, field, value):
     from hashlib import sha256
-    store, attempt, delivery, old, runner, prepared = _finished_task(tmp_path)
+    store, attempt, delivery, old, prepared = _finished_task(tmp_path)
     task = store.get_reply_task(delivery.task_id)
     review = store.current_reviewed_candidate(task.id, task.execution_generation)
     proof = {'window_complete': True, 'match_count': 0, 'account_id': delivery.account_id,
@@ -139,7 +135,7 @@ def test_store_refuses_unbound_no_effect_proof(tmp_path, field, value):
 
 
 def test_done_task_requires_an_approved_no_action_review(tmp_path, monkeypatch):
-    store, attempt, delivery, old, runner, prepared = _finished_task(tmp_path)
+    store, attempt, delivery, old, prepared = _finished_task(tmp_path)
     task = store.get_reply_task(delivery.task_id)
     review = store.current_reviewed_candidate(task.id, task.execution_generation)
     with store._connect() as db:

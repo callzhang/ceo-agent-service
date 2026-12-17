@@ -17,13 +17,47 @@ import json
 from app.action_storage import (
     insert_task_delivery_action, task_delivery_set_parts,
 )
-from app.agent_contracts import AuditAgentResult, ConsumerAgentResult
+from app.agent_contracts import AuditAgentResult, ConsumerAgentResult, ProposedAction
 from app.reviewed_candidates import candidate_digest
+from app.service_message_sender import agent_message_delivery_key
 from app.store import (
-    NATIVE_REPLY_TASK_CURRENT_SQL, WECHAT_DELIVERY_SQL, AgentRole,
+    NATIVE_REPLY_TASK_CURRENT_SQL, WECHAT_DELIVERY_SQL, AgentRole, AutoReplyStore,
 )
+from app.wechat.models import WechatAccount
 
 IDENTITY = "send-wechat-reply"
+
+
+def wechat_account(**overrides) -> WechatAccount:
+    """A ready WeChat account, for ``account_factory`` fakes in reconciliation tests."""
+    values = dict(account_id="acct-1", display_name="Derek", self_user_id="self-1",
+                 account_dir="/a", db_dir="/a/db_storage", app_version="4.1.10")
+    values.update(overrides)
+    return WechatAccount(**values)
+
+
+def reviewed_wechat_delivery_fixture(tmp_path, *, db_name="handler.sqlite3"):
+    """One task with an approved standard-pipeline WeChat reply, body prepared.
+
+    This is the precondition dispatch used to assemble before creating the
+    delivery itself (now retired - there is no automatic sender). Kept here so
+    reconciliation tests can still build a realistic approved-action fixture
+    with ``store.create_standard_wechat_delivery``, without any sender/handler
+    involved.
+    """
+    from tests.wechat.test_standard_review_gate import _reviewed, _result, _task
+
+    store = AutoReplyStore(tmp_path / db_name)
+    task = _task(store)
+    key = agent_message_delivery_key(
+        business_object_key=task.business_object_key, action_identity=IDENTITY,
+        execution_generation=task.execution_generation, proposal_revision=0)
+    prepared = store.prepare_outbound_postfix("wechat", key, "收到，稍后回复你。", "hi")
+    candidate, review = _reviewed(store, task, _result(text=prepared.final_body))
+    row = store.current_reviewed_candidate(task.id, task.execution_generation)
+    action = ProposedAction.model_validate(
+        _result(text=prepared.final_body).proposal.actions[0].model_dump(mode="json"))
+    return store, task, row, action, prepared
 
 
 def create_wechat_delivery(
@@ -156,3 +190,37 @@ def approve_delivery(store, delivery_id: int) -> None:
             db, "wechat_deliveries", delivery_id,
             {"evidence_json": json.dumps(evidence, ensure_ascii=False)},
         )
+
+
+class FixtureDispatcher:
+    """Test-only stand-in for the retired auto-send dispatch.
+
+    Writes the same pre-action-failed delivery bookkeeping the old
+    ``WechatSendMessageHandler.dispatch`` used to, purely so reconciliation
+    tests can build a realistic "failed before any action" fixture (with a
+    real action-attempt/receipt row) for the still-live ``reconcile`` to
+    settle, without resurrecting the deleted sender.
+    """
+
+    def __init__(self, store, *, error: str = "wechat_ui_not_ready"):
+        self._store = store
+        self._error = error
+
+    def dispatch(self, action, *, action_key, candidate):
+        from app.system_executor import ActionOutcome
+
+        try:
+            delivery_id = self._store.create_standard_wechat_delivery(
+                candidate_id=candidate["candidate_id"], review_id=candidate["review_id"],
+                action_identity=action.action_identity,
+            )
+        except ValueError as exc:
+            return ActionOutcome("failed", {"reason": "wechat_delivery_not_creatable", "detail": str(exc)})
+        self._store.mark_wechat_delivery_sending(delivery_id)
+        self._store.set_wechat_delivery_status(
+            delivery_id, "failed", error=self._error, pre_action_failure=True,
+        )
+        return ActionOutcome("failed", {"reason": self._error, "delivery_id": delivery_id})
+
+    def reconcile(self, action, *, action_key, candidate):
+        return None

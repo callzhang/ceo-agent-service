@@ -23,29 +23,27 @@ def _unknown_result(summary: str) -> ServiceCommandResult:
 WECHAT_READER_COMPONENT = "wechat.reader"
 WECHAT_DATA_PERMISSION_REQUIRED = "wechat_data_permission_required"
 WECHAT_READER_UNAVAILABLE = "wechat_reader_unavailable"
-READER_RESTART_AFTER_FAILURES = 3
+READER_DEGRADED_AFTER_FAILURES = 3
 
 
 class WechatProduceOnceCommand:
     """Run the WeChat producer once, the same pass as ``app.wechat.cli produce-once``.
 
     Reader availability is a reader health fact, not a trigger failure: a
-    disabled reader, a missing account, or an unreachable Reader app returns a summary, reports
-    itself once through the ``wechat.reader`` health component and the error
-    log, and requests one Reader restart after repeated IPC failures. The
-    next successful pass clears that report. Any other exception is a real
-    command failure and propagates to the trigger.
+    disabled reader, a missing account, or an unreachable Reader app returns a summary and
+    reports itself once through the ``wechat.reader`` health component and the
+    error log after repeated IPC failures. The next successful pass clears
+    that report. Any other exception is a real command failure and propagates
+    to the trigger.
     """
 
     def __init__(
         self,
         store,
         *,
-        restart_reader: Callable[[], None],
         reader_factory: Callable[[], object] = build_reader,
     ) -> None:
         self._store = store
-        self._restart_reader = restart_reader
         self._reader_factory = reader_factory
         self._reader = None
         self._consecutive_reader_failures = 0
@@ -102,14 +100,13 @@ class WechatProduceOnceCommand:
     def _reader_unavailable(self, exc: ReaderIpcError) -> ServiceCommandResult:
         self._consecutive_reader_failures += 1
         if (
-            self._consecutive_reader_failures >= READER_RESTART_AFTER_FAILURES
+            self._consecutive_reader_failures >= READER_DEGRADED_AFTER_FAILURES
             and not self._reported
         ):
-            self._restart_reader()
             self._store.set_service_health_component(
                 WECHAT_READER_COMPONENT,
                 state="degraded",
-                detail="reader unavailable; automatic restart requested",
+                detail="reader unavailable",
             )
             self._store.record_error(
                 "wechat", "", WECHAT_READER_UNAVAILABLE,

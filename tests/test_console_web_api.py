@@ -226,17 +226,6 @@ def test_console_attempt_details_keep_expired_wechat_delivery_without_send_actio
             reason="expired_after_target_open_retries",
             inactive_before="2026-09-08 20:00:00",
         )
-    opened: list[tuple[str, str, str]] = []
-    monkeypatch.setattr(
-        "app.wechat.service.build_sender",
-        lambda: SimpleNamespace(
-            open_and_identify=lambda target_label, *, search_query, expected_recent_text, keep_foreground: (
-                opened.append((target_label, search_query or "", expected_recent_text or ""))
-                or target_label
-            )
-        ),
-    )
-
     with _client(tmp_path, spa_enabled=True) as client:
         detail = client.get(f"/api/console/history/{attempt_id}")
         response = client.post(f"/api/console/wechat/deliveries/{delivery_id}/retry")
@@ -251,7 +240,6 @@ def test_console_attempt_details_keep_expired_wechat_delivery_without_send_actio
     assert not item["actions"].get("wechat_open_url")
     assert response.status_code == 410
     assert open_response.status_code == 410
-    assert opened == []
 
 
 def test_console_api_reuses_the_initialized_audit_store(
@@ -395,18 +383,9 @@ def test_console_tutorial_run_persists_redacted_wechat_summaries(
         status="done",
         summary="ready",
     )
-    store.record_setup_wizard_event(
-        step_id="wechat_connection",
-        action_id="connect_wechat",
-        status="done",
-        summary="settings opened",
-        evidence_json=json.dumps({"full_disk_access_prompted": True}),
-    )
 
     class FakeSetup:
-        reader = object()
-
-        def connect(self, selected_account_id: str = ""):
+        def connect(self):
             return WechatSetupResult(
                 action_id="connect_wechat",
                 status="done",
@@ -421,14 +400,6 @@ def test_console_tutorial_run_persists_redacted_wechat_summaries(
     monkeypatch.setenv("CEO_WORKER_DB", str(db_path))
     monkeypatch.setattr(
         "app.wechat.service.build_setup_service", lambda _store: FakeSetup()
-    )
-    monkeypatch.setattr(
-        "app.setup_wizard.restart_reader_and_wait",
-        lambda _reader: {"status": "ready"},
-    )
-    monkeypatch.setattr(
-        "app.setup_wizard.open_full_disk_access_settings",
-        lambda: (_ for _ in ()).throw(AssertionError("must not reopen settings")),
     )
 
     with _client(tmp_path, spa_enabled=True) as client:
@@ -455,48 +426,26 @@ def test_console_tutorial_run_persists_structured_wechat_programming_failure(
         status="done",
         summary="ready",
     )
-    store.record_setup_wizard_event(
-        step_id="wechat_connection",
-        action_id="connect_wechat",
-        status="done",
-        summary="settings opened",
-        evidence_json=json.dumps({"full_disk_access_prompted": True}),
-    )
-    calls = []
 
     class BrokenSetup:
-        reader = object()
-
-        def connect(self, selected_account_id: str = ""):
-            calls.append("connect")
+        def connect(self):
             raise ValueError("invalid result at /Users/test/private/module.py")
 
     monkeypatch.setenv("CEO_WORKER_DB", str(db_path))
     monkeypatch.setattr(
         "app.wechat.service.build_setup_service", lambda _store: BrokenSetup()
     )
-    monkeypatch.setattr(
-        "app.setup_wizard.restart_reader_and_wait",
-        lambda _reader: calls.append("restart") or {"status": "ready"},
-    )
-    monkeypatch.setattr(
-        "app.setup_wizard.open_full_disk_access_settings",
-        lambda: (_ for _ in ()).throw(AssertionError("must not reopen settings")),
-    )
 
     with _client(tmp_path, spa_enabled=True) as client:
         first = client.post("/api/console/tutorial/run/connect_wechat")
         repeated = client.post("/api/console/tutorial/run/connect_wechat")
 
-    assert calls == ["restart", "connect", "restart", "connect"]
     for response in (first, repeated):
         assert response.status_code == 200
         assert response.json()["ok"] is False
         assert response.json()["item"]["status"] == "failed"
         assert response.json()["item"]["next_step_status"] == "failed"
-        assert response.json()["item"]["evidence"] == {
-            "full_disk_access_prompted": True
-        }
+        assert response.json()["item"]["evidence"] == {}
         assert "/Users/test" not in response.text
 
     persisted = AutoReplyStore(db_path)
@@ -1934,23 +1883,13 @@ def test_wechat_status_snapshot_checks_only_passive_helper_health(
         def health():
             return {"status": "ready"}
 
-    class Sender:
-        @staticmethod
-        def health():
-            return {"status": "ready"}
-
-        @staticmethod
-        def preflight(**_kwargs):
-            raise AssertionError("status polling must not preflight WeChat")
-
     monkeypatch.setattr(wechat_service, "build_reader", lambda: Reader())
-    monkeypatch.setattr(wechat_service, "build_sender", lambda: Sender())
     snapshot = audit_web_module._wechat_status_snapshot(
         AutoReplyStore(tmp_path / "worker.sqlite3"),
     )
 
     assert snapshot["reader"]["status"] == "ready"
-    assert snapshot["sender"]["status"] == "ready"
+    assert snapshot["sender"]["status"] == "disabled"
     assert snapshot["sender"]["enabled"] is False
     assert snapshot["preflight"] == {"status": "optional_desktop_reminder", "error": ""}
 
@@ -3584,9 +3523,6 @@ def test_principal_superseded_wechat_delivery_is_terminal_in_detail_and_retry_ap
     with store._connect() as db:
         set_native_task_fields(db, "reply_tasks", 1, {"status": "done"})
     before = _wechat_delivery_and_attempt_state(store, delivery_id)
-    sends = []
-    monkeypatch.setattr("app.wechat.service.build_sender", lambda: SimpleNamespace())
-    monkeypatch.setattr("app.wechat.accessibility.WechatSender.send", lambda self, delivery, scope: sends.append(delivery.id) or SimpleNamespace(status="sent"))
     with _client(tmp_path, spa_enabled=True) as client:
         detail = client.get(f"/api/console/history/{attempt_id}")
         response = client.post(f"/api/console/wechat/deliveries/{delivery_id}/retry")
@@ -3598,7 +3534,6 @@ def test_principal_superseded_wechat_delivery_is_terminal_in_detail_and_retry_ap
     assert item["actions"]["can_rerun"] is False
     assert item["actions"]["terminal"] is True
     assert response.status_code == 410
-    assert sends == []
     assert _wechat_delivery_and_attempt_state(store, delivery_id) == before
     assert store.get_reply_task(1).status == "done"
 

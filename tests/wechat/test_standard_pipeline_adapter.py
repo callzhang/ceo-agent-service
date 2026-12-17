@@ -309,12 +309,7 @@ def test_verified_reply_draft_uses_the_approved_action_receipt(tmp_path, monkeyp
     from app import reviewed_candidate_store
     from app.external_action_identity import expected_external_action
     from app.system_executor import SystemExecutor
-    from app.wechat import service
 
-    def forbidden(*args, **kwargs):
-        pytest.fail("a draft must never construct WeChat Sender")
-
-    monkeypatch.setattr(service, "build_sender", forbidden)
     store, task, context = _context(tmp_path)
     drafted = _prepare_outgoing_wechat_messages(
         _proposal(context), store=store, task=task, context=context, proposal_revision=0,

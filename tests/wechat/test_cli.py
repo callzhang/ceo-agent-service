@@ -4,7 +4,7 @@ import pytest
 
 from app.store import AutoReplyStore
 from app.wechat import cli
-from app.wechat.models import WechatAccount, WechatCapability, WechatMessage
+from app.wechat.models import WechatMessage
 
 
 class RecordingReader:
@@ -39,25 +39,30 @@ def _args(db):
     )
 
 
-def test_status_discovers_accounts_through_reader_process(tmp_path, monkeypatch):
-    account = WechatAccount(
-        account_id="acct-1", display_name="Derek", self_user_id="wxid_self",
-        account_dir="/account", db_dir="/account/db_storage", app_version="4.1.10.80",
-    )
-
+def test_status_reports_the_ready_account_the_reader_syncs(tmp_path, monkeypatch, capsys):
     class Reader:
-        def discover_accounts(self):
-            return [account]
-
-        def probe(self, selected):
-            return WechatCapability(status="ready", account_id=selected.account_id)
-
-        def detect_self_username(self, selected):
-            return selected.self_user_id
+        def sync_account_state(self, store):
+            store.upsert_wechat_read_state(
+                account_id="acct-1", account_dir="", db_dir="",
+                app_version="messenger-connector 1.0", self_user_id="wxid_self",
+                capability_status="ready",
+            )
 
     monkeypatch.setattr(cli, "_reader", lambda **kwargs: Reader())
 
     assert cli.cmd_status(SimpleNamespace(db=str(tmp_path / "worker.sqlite3"))) == 0
+    assert "acct-1: ready self=wxid_self" in capsys.readouterr().out
+
+
+def test_status_refuses_when_sync_leaves_no_ready_account(tmp_path, monkeypatch, capsys):
+    class Reader:
+        def sync_account_state(self, store):
+            del store
+
+    monkeypatch.setattr(cli, "_reader", lambda **kwargs: Reader())
+
+    assert cli.cmd_status(SimpleNamespace(db=str(tmp_path / "worker.sqlite3"))) == 1
+    assert "no ready WeChat account found" in capsys.readouterr().out
 
 
 def test_read_recent_uses_persisted_ready_account_self_id(tmp_path, monkeypatch):
@@ -232,7 +237,8 @@ def test_reader_errors_print_one_line_instead_of_a_traceback(tmp_path, monkeypat
     from app.wechat.reader_ipc import ReaderIpcError
 
     class RefusingReader:
-        def discover_accounts(self):
+        def sync_account_state(self, store):
+            del store
             raise ReaderIpcError(
                 "CEO WeChat Reader runs code version unstamped but this service expects 5c13bccbf8bef27b; "
                 "rebuild and reinstall the Reader app.",

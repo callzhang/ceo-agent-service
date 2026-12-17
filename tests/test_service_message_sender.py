@@ -51,24 +51,6 @@ class RecordingDingTalkAdapter:
         self.ding_calls.append((None, text))
 
 
-class RecordingWechatRunner:
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, str, str | None, str | None]] = []
-
-    def send(
-        self,
-        target_label: str,
-        reply_text: str,
-        *,
-        search_query: str | None = None,
-        expected_recent_text: str | None = None,
-    ) -> dict[str, bool]:
-        self.calls.append(
-            (target_label, reply_text, search_query, expected_recent_text)
-        )
-        return {"sent": True}
-
-
 class RecordingNativeReplyAdapter:
     def __init__(self) -> None:
         self.calls: list[tuple[object, ...]] = []
@@ -194,35 +176,6 @@ def test_dingtalk_ding_facade_dispatches_only_the_prepared_final_body(
     assert receipt.message.final_body.count("/api/dingtalk-feedback-spike") == 2
 
 
-def test_wechat_facade_reuses_the_prepared_final_body_for_a_retry(tmp_path) -> None:
-    store = AutoReplyStore(tmp_path / "service-message-sender.sqlite3")
-    wechat = RecordingWechatRunner()
-    sender = ServiceMessageSender(store=store, wechat=wechat)
-
-    first = sender.send_wechat(
-        delivery_key="delivery:7",
-        body="你好",
-        original_text="原文",
-        target_label="Alex",
-        search_query="alex wxid",
-        expected_recent_text="原文",
-    )
-    retry = sender.send_wechat(
-        delivery_key="delivery:7",
-        body="变化的正文",
-        original_text="原文",
-        target_label="Alex",
-        search_query="alex wxid",
-        expected_recent_text="原文",
-    )
-
-    assert retry.message == first.message
-    assert wechat.calls == [
-        ("Alex", first.message.final_body, "alex wxid", "原文"),
-        ("Alex", first.message.final_body, "alex wxid", "原文"),
-    ]
-
-
 def test_dingtalk_prepared_dispatch_rejects_unpersisted_and_tampered_messages(
     tmp_path,
 ) -> None:
@@ -337,31 +290,3 @@ def test_native_reply_facade_keeps_accepted_unknown_receipt_but_not_failure(
     )
 
 
-def test_wechat_prepared_dispatch_rejects_unpersisted_and_tampered_messages(
-    tmp_path,
-) -> None:
-    store = AutoReplyStore(tmp_path / "service-message-sender.sqlite3")
-    wechat = RecordingWechatRunner()
-    sender = ServiceMessageSender(store=store, wechat=wechat)
-    forged = PreparedOutboundMessage(
-        channel="wechat",
-        delivery_key="forged:1",
-        final_body="绕过服务后缀的正文",
-        feedback_token="",
-        postfix_version="1",
-    )
-    persisted = sender.prepare(
-        channel="wechat",
-        delivery_key="persisted:1",
-        body="已准备的正文",
-    )
-
-    with pytest.raises(ValueError, match="persisted prepared message"):
-        sender.send_wechat_prepared(forged, target_label="Alex")
-    with pytest.raises(ValueError, match="persisted prepared message"):
-        sender.send_wechat_prepared(
-            replace(persisted, feedback_token="forged-token"),
-            target_label="Alex",
-        )
-
-    assert wechat.calls == []

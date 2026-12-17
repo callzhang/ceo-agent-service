@@ -1,21 +1,24 @@
-"""Pre-send waiting and recovery use the original reviewed delivery evidence."""
-import json
-from types import SimpleNamespace
+"""Pre-send-failure recovery settles only after a complete no-send readback.
 
+There is no automatic sender anymore (the dispatch that used to attempt one
+is retired), so ``FixtureDispatcher`` is a test-only stand-in that writes the
+same "failed before action" delivery/attempt bookkeeping the old dispatch
+used to, purely to build a realistic fixture for the still-live
+``WechatSendMessageHandler.reconcile`` to settle.
+"""
 import pytest
 
-from app.system_executor import SystemExecutor
 from app.service_message_sender import agent_message_delivery_key
-from app.wechat import accessibility
+from app.system_executor import SystemExecutor
+from app.system_action_handlers import WechatSendMessageHandler
 from tests.support.native_task_fields import set_native_task_fields
-from tests.wechat.test_send_message_handler import _setup, Runner
+from tests.wechat.support import FixtureDispatcher, reviewed_wechat_delivery_fixture, wechat_account
 from tests.wechat.test_standard_review_gate import IDENTITY, _result, _reviewed
 
 
 def _failed_action_and_new_review(tmp_path):
-    runner = Runner(accessibility.AccessibilityResult(False, False, failure_reason="wechat_ui_not_ready"))
-    store, task, row, action, handler, runner, prepared = _setup(tmp_path, runner)
-    executor = SystemExecutor(store, {("wechat", "send_message"): handler}, owner="sender")
+    store, task, row, action, _prepared = reviewed_wechat_delivery_fixture(tmp_path)
+    executor = SystemExecutor(store, {("wechat", "send_message"): FixtureDispatcher(store)}, owner="sender")
     assert executor.execute(task, row["candidate_id"], row["review_id"]).outcome == "failed"
     delivery = store.get_wechat_delivery_for_task(task.id)
     assert delivery.pre_action_failure and delivery.status == "failed"
@@ -32,30 +35,15 @@ def _failed_action_and_new_review(tmp_path):
         store.list_candidate_action_attempts(int(delivery.evidence["standard_candidate_id"]))[0]["external_action_key"],
         row["candidate_id"],
     )
-    return store, task, row, action, handler, runner, delivery, prior
-
-
-def test_new_review_recovers_old_generation_only_after_complete_no_send_readback(tmp_path):
-    store, task, row, action, handler, runner, old, prior = _failed_action_and_new_review(tmp_path)
-    runner.result = accessibility.AccessibilityResult(True, True, "fp")
-
-    result = SystemExecutor(store, {("wechat", "send_message"): handler}, owner="recovery").execute(
-        task, row["candidate_id"], row["review_id"])
-
-    assert result.outcome == "executed"
-    assert len(runner.calls) == 2  # first pass proved no action; one actual send
-    assert store.get_wechat_delivery_for_task(task.id).status == "sent"
-    prior_attempt = store.list_candidate_action_attempts(prior["execution_id"])[0]
-    assert prior_attempt["status"] == "confirmed_no_effect"
-    proof = json.loads(prior_attempt["result_json"])
-    assert proof["delivery_id"] == old.id
-    assert proof["readback"]["window_complete"] is True
-    assert proof["readback"]["match_count"] == 0
+    handler = WechatSendMessageHandler(store, account_factory=wechat_account)
+    return store, task, row, action, handler, delivery, prior
 
 
 @pytest.mark.parametrize("invalid", ["sent", "incomplete", "scope", "account", "no_proof", "identity"])
 def test_prior_failure_recovery_refuses_missing_or_conflicting_evidence(tmp_path, invalid):
-    store, task, row, action, handler, runner, old, prior = _failed_action_and_new_review(tmp_path)
+    from types import SimpleNamespace
+
+    store, task, row, action, handler, old, prior = _failed_action_and_new_review(tmp_path)
     message = SimpleNamespace(account_id=old.account_id, conversation_id=old.conversation_id,
         conversation_type=old.target_type, direction="outbound", text=old.reply_text,
         sent_at=old.action_started_at, message_id="existing-send")
@@ -80,12 +68,12 @@ def test_prior_failure_recovery_refuses_missing_or_conflicting_evidence(tmp_path
         candidate={**row, "action_attempt": prior})
 
     assert outcome is not None and outcome.status == "uncertain"
-    assert len(runner.calls) == 1
 
 
 @pytest.mark.parametrize("invalid", ["window_complete", "match_count", "text_sha256", "account_id", "since"])
 def test_action_ledger_rejects_unbound_no_send_proof(tmp_path, invalid):
-    store, task, row, action, handler, runner, old, prior = _failed_action_and_new_review(tmp_path)
+    store, task, row, action, handler, old, prior = _failed_action_and_new_review(tmp_path)
+    handler._reader_factory = lambda: type("Reader", (), {"read_messages": staticmethod(lambda *_a, **_k: [])})()
     outcome = handler.reconcile(action, action_key=prior["external_action_key"],
         candidate={**row, "action_attempt": prior})
     assert outcome.status == "confirmed_no_effect"
@@ -98,4 +86,3 @@ def test_action_ledger_rejects_unbound_no_send_proof(tmp_path, invalid):
             "confirmed_no_effect", outcome.provider_result)
 
     assert store.list_candidate_action_attempts(prior["execution_id"])[0]["status"] == "failed"
-    assert len(runner.calls) == 1
