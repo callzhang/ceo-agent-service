@@ -127,6 +127,15 @@ class DirectEmailUnsubscribeStoreMixin:
                 where_sql="key=? and value=?", parameters=(key, execution_record),
             )
 
+    def get_direct_email_unsubscribe_execution_record(self, action_identity: str) -> str | None:
+        """The pending execution fence for this action, exactly as it was stored."""
+        with self._connect() as db:
+            row = db.execute(
+                f"select value from ({state_projection('service_state')}) where key=?",
+                (f"email_unsubscribe_execution_pending:v1:{action_identity}",),
+            ).fetchone()
+        return None if row is None else str(row["value"])
+
     def settle_direct_email_unsubscribe_execution(self, action_identity: str, execution_record: str) -> None:
         """Clear only this attempt's fence after a real terminal receipt exists."""
         with self._immediate_write_transaction() as db:

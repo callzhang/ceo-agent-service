@@ -4631,6 +4631,15 @@ def _service_workspace() -> Path:
     return workspace_path()
 
 
+def settle_recorded_one_click_response(
+    settings: object, *, task_id: int, apply: bool = False,
+) -> dict[str, object]:
+    """Preview or apply the receipt for a stored empty 2xx one-click answer."""
+    return build_direct_email_unsubscribe_operation(settings).settle_recorded_one_click_response(
+        task_id, apply=apply,
+    )
+
+
 def cancel_failed_email_unsubscribe(
     settings: object, *, task_id: int, action_identity: str,
     execution_generation: str, input_version: int, reason: str, apply: bool = False,

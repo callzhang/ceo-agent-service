@@ -1715,3 +1715,124 @@ def test_a_profile_that_will_not_open_records_why_not_just_that_it_did_not() -> 
     assert "OSError" in result.error_detail
     assert "secret.example.com" not in result.error_detail
     assert "abc123" not in result.error_detail
+
+
+@pytest.mark.parametrize(("http_status", "body"), [(202, b""), (200, b"{}")])
+def test_stored_empty_2xx_one_click_answer_is_settled_without_a_second_post(
+    tmp_path, monkeypatch, http_status, body,
+):
+    """Tasks 423997 and 424004 ended unresolved before empty 2xx answers counted."""
+    from app import email_unsubscribe
+    from app.email_browser_profile import EmailBrowserProfile
+    from app.email_unsubscribe import UnsubscribeEntrySource
+    from app.email_unsubscribe_direct import (
+        record_direct_unsubscribe_attempt, run_unsubscribe_in_dedicated_profile,
+    )
+
+    operation, task, email_store, _browser = _operation(tmp_path, [])
+    verified = replace(ENTRY, source=UnsubscribeEntrySource.HEADER_ONE_CLICK_HTTPS)
+    operation.resolve_entries = lambda _locator, _reference: (verified,)
+    profile = EmailBrowserProfile(tmp_path / "runtime")
+    sent = []
+
+    class Response:
+        status = http_status
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def read(self, _limit):
+            return body
+
+    class Provider:
+        def open(self, request, *, timeout):
+            sent.append(request)
+            return Response()
+
+    monkeypatch.setattr(email_unsubscribe, "build_opener", lambda *handlers: Provider())
+
+    def judge(_action_identity, _host, text, _controls, *, http_status):
+        return UnsubscribePageJudgement(None, text)
+
+    operation.run_effect = lambda effect, entry, **kwargs: run_unsubscribe_in_dedicated_profile(
+        effect, entry, profile=profile, page_judge=judge, **kwargs,
+    )
+    # The rule as it stood when the POST was sent: any answer needs the judge.
+    monkeypatch.setattr(email_unsubscribe, "_one_click_body_is_empty", lambda _body: False)
+    first = operation.execute(task.id)
+    assert first["status"] == "failed"
+    record_direct_unsubscribe_attempt(operation.task_store, task, first)
+    operation.task_store.fail_reply_task(
+        task.id, "email_unsubscribe_outcome_unresolved",
+        expected_execution_generation=task.execution_generation,
+    )
+    monkeypatch.undo()
+    monkeypatch.setattr(email_unsubscribe, "build_opener", lambda *handlers: Provider())
+    assert len(sent) == 1
+    assert email_store.get_email_unsubscribe_receipt(ACTION_IDENTITY) is None
+
+    preview = operation.settle_recorded_one_click_response(task.id)
+
+    assert preview["applied"] is False and preview["http_status"] == http_status
+    assert email_store.get_email_unsubscribe_receipt(ACTION_IDENTITY) is None
+
+    applied = operation.settle_recorded_one_click_response(task.id, apply=True)
+
+    assert applied["applied"] is True and applied["outcome"] == "done"
+    receipt = email_store.get_email_unsubscribe_receipt(ACTION_IDENTITY)
+    assert receipt is not None and receipt["outcome"] == "done"
+    assert len(sent) == 1
+    assert operation.task_store.get_direct_email_unsubscribe_execution_record(ACTION_IDENTITY) is None
+    assert operation.task_store.get_reply_task(task.id).status == "done"
+    with pytest.raises(ValueError, match="not a failed email unsubscribe"):
+        operation.settle_recorded_one_click_response(task.id, apply=True)
+
+
+def test_settling_refuses_an_answer_that_was_not_an_empty_2xx(tmp_path, monkeypatch):
+    from app import email_unsubscribe
+    from app.email_browser_profile import EmailBrowserProfile
+    from app.email_unsubscribe import UnsubscribeEntrySource
+    from app.email_unsubscribe_direct import (
+        record_direct_unsubscribe_attempt, run_unsubscribe_in_dedicated_profile,
+    )
+
+    operation, task, email_store, _browser = _operation(tmp_path, [])
+    verified = replace(ENTRY, source=UnsubscribeEntrySource.HEADER_ONE_CLICK_HTTPS)
+    operation.resolve_entries = lambda _locator, _reference: (verified,)
+    profile = EmailBrowserProfile(tmp_path / "runtime")
+
+    class Response:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def read(self, _limit):
+            return b"Thank you."
+
+    class Provider:
+        def open(self, request, *, timeout):
+            return Response()
+
+    monkeypatch.setattr(email_unsubscribe, "build_opener", lambda *handlers: Provider())
+    operation.run_effect = lambda effect, entry, **kwargs: run_unsubscribe_in_dedicated_profile(
+        effect, entry, profile=profile,
+        page_judge=lambda _a, _h, text, _c, *, http_status: UnsubscribePageJudgement(None, text), **kwargs,
+    )
+    first = operation.execute(task.id)
+    assert first["status"] == "failed"
+    record_direct_unsubscribe_attempt(operation.task_store, task, first)
+    operation.task_store.fail_reply_task(
+        task.id, "email_unsubscribe_outcome_unresolved",
+        expected_execution_generation=task.execution_generation,
+    )
+
+    with pytest.raises(ValueError, match="not an empty 2xx"):
+        operation.settle_recorded_one_click_response(task.id, apply=True)
+    assert email_store.get_email_unsubscribe_receipt(ACTION_IDENTITY) is None

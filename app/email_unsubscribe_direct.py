@@ -686,6 +686,100 @@ class DirectEmailUnsubscribeOperation:
                 failed["attempt_id"] = recorded_attempt_id
             return failed
 
+    def settle_recorded_one_click_response(self, task_id: int, *, apply: bool = False) -> dict[str, object]:
+        """Record the receipt for a one-click POST whose 2xx answer was already read.
+
+        Task 423997 (202, empty body) and 424004 (200, `{}`) ended unresolved
+        before empty 2xx answers counted as accepted. The POST was sent and the
+        answer is stored on the failed Attempt; nothing is sent again. The
+        stored answer goes through the same one-click code that now accepts it,
+        and the receipt is written the way a live success writes it.
+        """
+
+        from app.email_unsubscribe import (
+            OneClickUnsubscribeResponse, _one_click_body_is_empty, browser_unsubscribe_entries,
+            submit_one_click_unsubscribe,
+        )
+        from app.email_unsubscribe_audit import (
+            _authentication_from_payload, _current_action_plan, _locator_from_classification,
+            _resolve_entries_with_authentication, _task_payload, _validate_current_plan,
+            _validate_task_identity,
+        )
+
+        task = self.task_store.get_reply_task(task_id)
+        if task is None or task.channel != "email" or task.status != "failed":
+            raise ValueError("task is not a failed email unsubscribe")
+        payload = _task_payload(task)
+        identity = _validate_task_identity(task, payload)
+        action_identity = str(identity["action_identity"])
+        if self.email_store.get_email_unsubscribe_receipt(action_identity) is not None:
+            raise ValueError("unsubscribe already has a terminal receipt")
+        marker = self.task_store.get_direct_email_unsubscribe_execution_record(action_identity)
+        if marker is None:
+            raise ValueError("unsubscribe has no pending execution fence")
+        attempt = self.task_store.get_latest_reply_attempt_for_trigger(
+            task.conversation_id, task.trigger_message_id, channel="email",
+        )
+        recorded = json.loads(attempt.mail_action_result_json) if attempt is not None and attempt.mail_action_result_json else {}
+        error = recorded.get("error") if isinstance(recorded, dict) else None
+        text = str(recorded.get("result_text") or "") if isinstance(recorded, dict) else ""
+        status_line, _, body = text.partition("\n")
+        status_text = status_line.removeprefix("HTTP status: ")
+        if (
+            attempt is None or attempt.action != "direct_unsubscribe"
+            or not isinstance(error, dict) or error.get("source_code") != "one_click_unverified"
+            or not status_line.startswith("HTTP status: ") or not status_text.isdigit()
+            or not 200 <= int(status_text) < 300 or not _one_click_body_is_empty(body)
+        ):
+            raise ValueError("the stored answer is not an empty 2xx one-click response")
+        classification = self.email_store.get_classification(identity["classification_id"])
+        if classification is None:
+            raise ValueError("unsubscribe classification is missing")
+        _validate_current_plan(identity, classification, _current_action_plan(classification))
+        entry_reference = _authorized_entry_reference(payload, identity)
+        entries = browser_unsubscribe_entries(tuple(_resolve_entries_with_authentication(
+            self.resolve_entries, _locator_from_classification(classification, identity),
+            entry_reference, _authentication_from_payload(payload),
+        )))
+        entry = next((item for item in entries if item.reference == entry_reference), None)
+        if entry is None or entry.source is not UnsubscribeEntrySource.HEADER_ONE_CLICK_HTTPS:
+            raise ValueError("the authorized entry is not a verified one-click header")
+        effect = EmailUnsubscribeEffect(
+            action_identity=action_identity,
+            action_plan_id=str(identity["action_plan_id"]),
+            action_plan_version=int(identity["action_plan_version"]),
+            classification_id=int(identity["classification_id"]),
+            account_id=str(identity["account_id"]),
+            stable_message_identity=str(identity["stable_message_identity"]),
+            thread_identity=str(identity["thread_identity"]),
+            entry_reference=entry_reference,
+            operations=(opening_operation(entry, one_click_verified=True),),
+        )
+
+        def never_judged(*_args, **_kwargs):
+            raise AssertionError("an empty answer is not judged")
+
+        stored = OneClickUnsubscribeResponse(int(status_text), "")
+        browser = SimpleNamespace(execute_operation=lambda effect, url, _operation: submit_one_click_unsubscribe(
+            effect, url, post=lambda _url: stored, judge=never_judged,
+        ))
+        executed: list[UnsubscribeOperation] = []
+        result = run_direct_unsubscribe(browser, effect, entry, one_click_verified=True, executed=executed)
+        if not result.receipt:
+            raise ValueError("the stored answer did not produce a terminal receipt")
+        report = {
+            "task_id": task_id, "action_identity": action_identity, "http_status": int(status_text),
+            "outcome": result.outcome.value, "applied": False,
+        }
+        if not apply:
+            return report
+        self._persist(self._performed_effect(effect, executed), result, entry_url=entry.private_url)
+        record_direct_unsubscribe_attempt(self.task_store, task, _local_run_result(result))
+        self.task_store.settle_direct_email_unsubscribe_execution(action_identity, marker)
+        report["tasks_closed"] = self.task_store.reconcile_failed_email_unsubscribe_tasks_with_terminal_receipts()
+        report["applied"] = True
+        return report
+
     def _performed_effect(
         self,
         effect: EmailUnsubscribeEffect,

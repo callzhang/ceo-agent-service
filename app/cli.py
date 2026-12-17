@@ -349,6 +349,7 @@ def build_parser() -> argparse.ArgumentParser:
         "reconcile-failed-reply-chat-readback",
         "retry-failed-email-unsubscribe",
         "release-failed-email-unsubscribe",
+        "settle-one-click-unsubscribe-response",
         "cancel-failed-email-unsubscribe",
         "reconcile-email-actions",
         "reconcile-skipped-email-move-from-dws",
@@ -580,6 +581,9 @@ def build_parser() -> argparse.ArgumentParser:
             )
             subparser.add_argument("--input-version", type=_positive_int, required=True)
             subparser.add_argument("--reason", type=_non_blank, required=True)
+            subparser.add_argument("--apply", action="store_true")
+        if command == "settle-one-click-unsubscribe-response":
+            subparser.add_argument("--task-id", type=_positive_int, required=True)
             subparser.add_argument("--apply", action="store_true")
         if command == "release-failed-email-unsubscribe":
             subparser.add_argument("--action-identity", type=_non_blank, required=True)
@@ -4763,6 +4767,15 @@ def main() -> None:
                 db.close()
     elif args.command == "retry-failed-email-unsubscribe":
         retry_failed_email_unsubscribe_command(settings)
+    elif args.command == "settle-one-click-unsubscribe-response":
+        from app.email_worker import settle_recorded_one_click_response
+
+        if args.apply and settings.dry_run:
+            raise SystemExit("--apply refused: dry-run is on")
+        print(json.dumps(
+            settle_recorded_one_click_response(settings, task_id=args.task_id, apply=args.apply),
+            ensure_ascii=False, sort_keys=True,
+        ), flush=True)
     elif args.command == "release-failed-email-unsubscribe":
         release_failed_email_unsubscribe_command(
             settings,
