@@ -4,6 +4,8 @@ import sys
 from pathlib import Path
 
 import pytest
+
+from app.codex_role_commands import ROLE_MCP_READ_TOOLS
 from app.agent_runtime_config import load_runtime_config
 from app.agent_runtime_contracts import RuntimeFailureClass
 from app.claude_runtime_adapter import (
@@ -157,7 +159,7 @@ def test_role_command_without_ai_services_uses_only_task_bound_agent_cli(
     ],
 )
 @pytest.mark.parametrize("with_schema", [False, True])
-def test_role_command_exposes_only_ai_services_ocr(
+def test_role_command_exposes_the_same_mcp_servers_as_codex_roles(
     adapter, route, monkeypatch, role_policy, builtins, with_schema
 ):
     url = "https://ai-services.example.test/mcp"
@@ -166,11 +168,8 @@ def test_role_command_exposes_only_ai_services_ocr(
         "_service_mcp_servers",
         (
             ServiceMcpServer(name="ai_services", url=url),
-            ServiceMcpServer(
-                name="other",
-                url="https://other.example.test/mcp",
-                bearer_token_env_var="CEO_TEST_UNSET_SERVICE_MCP_TOKEN",
-            ),
+            ServiceMcpServer(name="xiaoqing_interview", url="https://xq.example.test/mcp"),
+            ServiceMcpServer(name="other", url="https://other.example.test/mcp"),
         ),
     )
     command = adapter.build_command(
@@ -179,12 +178,18 @@ def test_role_command_exposes_only_ai_services_ocr(
         policy=role_policy(task_id=17, db_path="/tmp/role.sqlite3", execution_generation="claim-generation"),
     )
     transports = json.loads(command[command.index("--mcp-config") + 1])["mcpServers"]
-    assert set(transports) == {"agent_cli", "ai_services"}
+    # Consumer: every manifest server. Audit: only servers with reviewed read tools.
+    consumer = "Bash" in builtins
+    assert set(transports) == {"agent_cli", "ai_services", "xiaoqing_interview", *(("other",) if consumer else ())}
     assert transports["ai_services"] == {"type": "http", "url": url}
     assert command[command.index("--tools") + 1] == ",".join(builtins)
     agent = command[command.index("--agent") + 1]
     definition = json.loads(command[command.index("--agents") + 1])[agent]
-    expected_tools = [*builtins, "mcp__agent_cli__*", "mcp__ai_services__ocr_document"]
+    if consumer:
+        mcp = ["mcp__ai_services__*", "mcp__other__*", "mcp__xiaoqing_interview__*"]
+    else:
+        mcp = [f"mcp__{n}__{t}" for n in ("ai_services", "xiaoqing_interview") for t in ROLE_MCP_READ_TOOLS[n]]
+    expected_tools = [*builtins, "mcp__agent_cli__*", *mcp]
     if with_schema:
         expected_tools.append("StructuredOutput")
     assert definition["tools"] == expected_tools

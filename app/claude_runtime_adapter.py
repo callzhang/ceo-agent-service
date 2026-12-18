@@ -24,6 +24,7 @@ from app.agent_runtime_contracts import (
     RuntimeKind,
     RuntimeRoute,
 )
+from app.codex_role_commands import ROLE_MCP_READ_TOOLS
 from app.codex_runtime_adapter import _safe_child_environment
 from app.service_codex_config import ServiceMcpServer, load_service_mcp_servers
 
@@ -324,11 +325,18 @@ class ClaudeRuntimeAdapter:
             if selected_policy.role == "consumer":
                 tools.append("Bash")
             command.extend(["--restricted", "--tools", ",".join(tools)])
-            if "ai_services" in transports:
-                # The selected agent runs this same session with the native tool
-                # allowlist. --tools only restricts built-ins, not MCP tools.
+            if set(transports) - {"agent_cli"}:
                 agent = "ceo-service-role"
-                role_tools = [*tools, "mcp__agent_cli__*", "mcp__ai_services__ocr_document"]
+                role_tools = [*tools, "mcp__agent_cli__*"]
+                for name in sorted(set(transports) - {"agent_cli"}):
+                    # --tools only restricts built-ins, not MCP tools, so the agent
+                    # definition carries the MCP allowlist.
+                    if selected_policy.role == "consumer":
+                        role_tools.append(f"mcp__{name}__*")
+                    else:
+                        role_tools.extend(
+                            f"mcp__{name}__{tool}" for tool in ROLE_MCP_READ_TOOLS[name]
+                        )
                 if json_schema is not None:
                     role_tools.append(CLAUDE_STRUCTURED_OUTPUT_TOOL)
                 definition = {
@@ -579,7 +587,12 @@ class ClaudeRuntimeAdapter:
                     "--execution-generation", policy.execution_generation,
                 ],
             }}
-            transports.update(self._mcp_transports("ai_services"))
+            # Same servers a Codex role gets: Consumer every manifest server,
+            # Audit only those with reviewed read tools (ROLE_MCP_READ_TOOLS).
+            transports.update({
+                name: transport for name, transport in self._mcp_transports().items()
+                if policy.role == "consumer" or name in ROLE_MCP_READ_TOOLS
+            })
         else:
             transports = self._mcp_transports() if policy.tools_enabled else {}
         settings = {
