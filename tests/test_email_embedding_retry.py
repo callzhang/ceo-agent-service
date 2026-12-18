@@ -59,7 +59,7 @@ def _endpoint(statuses):
             batcher.close()
 
 
-def _discovery(batcher, delays, persisted):
+def _discovery(batcher, delays, persisted, **overrides):
     def scan(_account, _model):
         batcher.embed_one("synthetic message", COMPATIBILITY)
         persisted.append(1)
@@ -72,6 +72,7 @@ def _discovery(batcher, delays, persisted):
     )
     return EmailMessageCheckOnceCommand(
         SimpleNamespace(), dependency_builder=lambda _settings: bootstrap, sleep=delays.append,
+        **overrides,
     )
 
 
@@ -139,3 +140,15 @@ def test_embedding_deadline_exceeded_is_a_transient_outage():
             batcher.close()
     assert persisted == []
     assert delays == [1.0, 2.0]
+
+
+def test_slow_failing_attempts_stop_retrying_once_the_shared_budget_is_spent():
+    """A failing attempt can take minutes; the next trigger is the retry."""
+    delays, persisted = [], []
+    clock = iter([0.0, 200.0])  # budget start, then after the first slow failure
+    with _endpoint(["timeout"]) as (batcher, calls):
+        with pytest.raises(TransientEmailDiscoveryError):
+            _discovery(batcher, delays, persisted, monotonic=lambda: next(clock))()
+        assert len(calls) == 1
+        assert delays == []
+        assert persisted == []

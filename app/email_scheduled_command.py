@@ -45,6 +45,11 @@ from app.store import AutoReplyStore
 
 HISTORY_EMBEDDING_TIMEOUT_SECONDS = 120.0
 DISCOVERY_NETWORK_MAX_ATTEMPTS = 3
+# One account's retries within a trigger share this budget.  A failing attempt can itself last
+# minutes (each IMAP command may wait its full 90 s), so counting attempts alone
+# let one flaky trigger hold the per-minute schedule for 27 minutes; the next
+# trigger is the retry, so stop retrying here once the budget is spent.
+DISCOVERY_RETRY_BUDGET_SECONDS = 180.0
 
 
 class TransientEmailDiscoveryError(TimeoutError):
@@ -279,6 +284,7 @@ class EmailMessageCheckOnceCommand:
         [object], EmailDiscoveryBootstrap
     ] = build_email_discovery_dependencies
     sleep: Callable[[float], None] = time.sleep
+    monotonic: Callable[[], float] = time.monotonic
 
     def __call__(self) -> ServiceCommandResult:
         """Read each enabled account once and leave all consumers asynchronous."""
@@ -295,6 +301,7 @@ class EmailMessageCheckOnceCommand:
         failure_details: list[str] = []
 
         def scan_with_backoff(account: Mapping[str, object], model: object) -> object:
+            retry_deadline = self.monotonic() + DISCOVERY_RETRY_BUDGET_SECONDS
             for attempt in range(DISCOVERY_NETWORK_MAX_ATTEMPTS):
                 try:
                     result = bootstrap.scan_account(account, model)
@@ -310,6 +317,7 @@ class EmailMessageCheckOnceCommand:
                     if (
                         not is_transient_connection_error(exc)
                         or attempt == DISCOVERY_NETWORK_MAX_ATTEMPTS - 1
+                        or self.monotonic() >= retry_deadline
                     ):
                         account_errors[_account_id(account)] = exc
                         raise
