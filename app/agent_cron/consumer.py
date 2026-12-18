@@ -42,6 +42,11 @@ OA_PENDING_LIST_RETRY_DELAYS = (30, 60)
 # at it, one Attention entry is written for the whole outage, and the next
 # success resolves it.
 TRANSIENT_DEPENDENCY_ESCALATION = timedelta(minutes=15)
+# A streak is an outage only when it also holds this many failed attempts
+# (the current one included).  One slow failing run can last longer than the
+# window by itself, so elapsed time alone reported two slow failures as an
+# outage (2026-12-17: runs of 27 and 10 minutes).
+TRANSIENT_DEPENDENCY_ESCALATION_ATTEMPTS = 3
 logger = logging.getLogger(__name__)
 
 
@@ -102,12 +107,13 @@ class ScheduledTaskTriggerConsumer:
         from the earlier consecutive failures.  One entry is written per
         outage: while it is still unresolved, later failures add nothing.
         """
-        started_at = self._store.scheduled_task_failure_streak_started_at(
+        started_at, earlier_failures = self._store.scheduled_task_failure_streak(
             run.scheduled_task_id
         )
         if (
             started_at is None
             or failed_at - started_at < TRANSIENT_DEPENDENCY_ESCALATION
+            or earlier_failures + 1 < TRANSIENT_DEPENDENCY_ESCALATION_ATTEMPTS
         ):
             return False
         return not self._store.has_unresolved_error(

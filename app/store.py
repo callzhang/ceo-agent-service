@@ -20202,14 +20202,15 @@ class AutoReplyStore(
             return None if row is None else dict(row)
 
 
-    def scheduled_task_failure_streak_started_at(
+    def scheduled_task_failure_streak(
         self, task_id: int
-    ) -> datetime | None:
-        """When this task's current unbroken run of failed attempts began.
+    ) -> tuple[datetime | None, int]:
+        """When this task's current unbroken run of failed attempts began, and
+        how many attempts it holds.
 
         Only attempts count.  A trigger that was skipped never reached the
-        command, so it neither starts nor ends a streak.  Returns None when the
-        most recent attempt did not fail.
+        command, so it neither starts nor ends a streak.  Returns (None, 0) when
+        the most recent attempt did not fail.
         """
         with self._connect() as db:
             rows = db.execute(
@@ -20224,13 +20225,15 @@ class AutoReplyStore(
                 (task_id,),
             ).fetchall()
         started_at: datetime | None = None
+        failed_attempts = 0
         for row in rows:
             if row["dispatch_status"] != "failed":
                 break
+            failed_attempts += 1
             parsed = self._parse_stored_timestamp(row["created_at"])
             if parsed is not None:
                 started_at = parsed
-        return started_at
+        return started_at, failed_attempts
 
     @staticmethod
     def _parse_stored_timestamp(value: object) -> datetime | None:

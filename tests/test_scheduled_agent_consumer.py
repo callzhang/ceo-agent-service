@@ -901,6 +901,37 @@ def test_a_provider_outage_that_does_not_recover_is_reported_once(tmp_path):
     assert len(error_rows(store)) == 1
 
 
+def test_two_slow_failures_are_not_an_outage_even_when_far_apart(tmp_path):
+    """One slow failing run can outlast the window alone; count attempts too."""
+    store = AutoReplyStore(tmp_path / "command-slow-failures.sqlite3")
+    first = command_task_run(store)
+    task_id = first.scheduled_task_id
+    notifications = []
+
+    def unreachable():
+        raise DwsError(
+            "dws command failed with exit code 1; code=NETWORK_ERROR; "
+            "stderr=DNS resolution failed"
+        )
+
+    registry = commands(unreachable)
+    dispatch(
+        store, first, None, registry=registry,
+        notification_sender=lambda **kwargs: notifications.append(kwargs),
+    )
+    moment = NOW + timedelta(minutes=27)
+    second = store.create_scheduled_task_run(
+        task_id, trigger_kind="manual", scheduled_for=moment, now=moment
+    )
+    dispatch(
+        store, second, None, registry=registry, now=moment,
+        notification_sender=lambda **kwargs: notifications.append(kwargs),
+    )
+
+    assert error_rows(store) == []
+    assert notifications == []
+
+
 def test_transient_service_outage_coalesces_macos_failure_notifications(tmp_path):
     store = AutoReplyStore(tmp_path / "command-outage-notifications.sqlite3")
     first = command_task_run(store)
