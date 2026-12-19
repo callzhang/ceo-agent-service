@@ -88,20 +88,19 @@ AGENT_CLI_CONSUMER_TOOLS = AGENT_CLI_READ_TOOLS + (
     "consumer_run_skill_script",
 )
 
-# Exact tools from the service's reviewed MCP effect registry. New provider
-# operations stay unavailable until their effect is reviewed and named here.
-ROLE_MCP_READ_TOOLS = {
-    "ai_services": (
-        "ocr_document", "transcribe_audio", "create_audio_upload", "get_audio_transcription",
-    ),
+# Audit is read-only. Every service MCP server stays available to it, and the
+# tools that write are switched off by name (Claude `--disallowedTools`, Codex
+# `disabled_tools`). A server's read tools need no entry; a new write tool on a
+# listed server must be added here.
+AUDIT_DISABLED_MCP_TOOLS = {
+    "ai_services": ("synthesize_speech",),
     "memory_connector": (
-        "user_get", "memory_recall", "memory_get", "timeline_get",
+        "memory_write", "memory_delete", "document_upload", "upload_file",
+        "recall_feedback", "rsi_execution_create", "rsi_execution_cancel",
+        "rsi_execution_append_evidence", "rsi_execution_clarification_answer",
+        "rsi_recipe_create", "rsi_recipe_test",
     ),
-    "exa": ("web_search_exa", "web_fetch_exa"),
-    "xiaoqing_interview": (
-        "search_candidates", "get_dashboard_stats", "get_interview_context",
-        "download_attachment", "list_candidate_interviews",
-    ),
+    "xiaoqing_interview": ("upload_transcript_document", "upload_interview_result"),
 }
 
 # Native surfaces unavailable to Audit. Consumer additionally uses native
@@ -295,10 +294,10 @@ def make_role_agent_command(
                 del command[index:index + 2]
     for name in sorted(configured_names):
         if name != "agent_cli":
-            if role != "consumer":
+            if role != "consumer" and AUDIT_DISABLED_MCP_TOOLS.get(name):
                 options.extend([
-                    "-c", f"mcp_servers.{name}.enabled_tools="
-                    + json.dumps(list(ROLE_MCP_READ_TOOLS.get(name, ()))),
+                    "-c", f"mcp_servers.{name}.disabled_tools="
+                    + json.dumps(list(AUDIT_DISABLED_MCP_TOOLS[name])),
                 ])
             options.extend([
                 "-c", f'mcp_servers.{name}.default_tools_approval_mode="approve"',
@@ -327,7 +326,7 @@ def make_role_agent_command(
             ))
     else:
         for name in sorted((set(inherited_native_server_names()) | configured_names)
-                           - ({"agent_cli"} | (configured_names & ROLE_MCP_READ_TOOLS.keys()))):
+                           - ({"agent_cli"} | configured_names)):
             options.extend(("-c", f"mcp_servers.{name}.enabled=false"))
     if controlled_cli is not None:
         options.extend(

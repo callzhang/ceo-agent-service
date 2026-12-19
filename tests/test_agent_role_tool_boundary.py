@@ -186,9 +186,10 @@ def test_codex_roles_scope_native_execution_and_select_service_tools(tmp_path, m
         assert f"mcp_servers.{name}.enabled=false" in audit
         assert f"mcp_servers.{name}.enabled=false" not in consumer
         assert f'mcp_servers.{name}.default_tools_approval_mode="approve"' in consumer
-    assert 'mcp_servers.memory_connector.enabled_tools=["user_get", "memory_recall", "memory_get", "timeline_get"]' in audit
-    assert 'mcp_servers.ai_services.enabled_tools=["ocr_document", "transcribe_audio", "create_audio_upload", "get_audio_transcription"]' in audit
-    assert any(o.startswith("mcp_servers.xiaoqing_interview.enabled_tools=") for o in audit)
+    assert 'mcp_servers.memory_connector.disabled_tools=["memory_write", "memory_delete", "document_upload", "upload_file", "recall_feedback", "rsi_execution_create", "rsi_execution_cancel", "rsi_execution_append_evidence", "rsi_execution_clarification_answer", "rsi_recipe_create", "rsi_recipe_test"]' in audit
+    assert 'mcp_servers.ai_services.disabled_tools=["synthesize_speech"]' in audit
+    assert 'mcp_servers.xiaoqing_interview.disabled_tools=["upload_transcript_document", "upload_interview_result"]' in audit
+    assert not any(".disabled_tools=" in o for o in consumer)
     assert not any(".enabled_tools=" in o and not o.startswith("mcp_servers.agent_cli.")
                    for o in consumer)
     for name in ("memory_connector", "xiaoqing_interview", "ai_services"):
@@ -280,7 +281,7 @@ def test_oa_audit_composes_only_declared_read_and_ocr_mcp_tools(tmp_path, monkey
     assert 'features.code_mode.direct_only_tool_namespaces=["mcp__memory_connector", "mcp__xiaoqing_interview"]' in oa
     assert 'features.code_mode.excluded_tool_namespaces=["functions", "image_gen", "multi_agent_v1", "web"]' in oa
     assert 'sandbox_mode="read-only"' in oa
-    assert 'mcp_servers.ai_services.enabled_tools=["ocr_document", "transcribe_audio", "create_audio_upload", "get_audio_transcription"]' in oa
+    assert 'mcp_servers.ai_services.disabled_tools=["synthesize_speech"]' in oa
     assert next(option for option in ordinary if option.startswith("mcp_servers.agent_cli.enabled_tools=")) == next(
         option for option in oa if option.startswith("mcp_servers.agent_cli.enabled_tools=")
     )
@@ -696,4 +697,4 @@ def test_audit_command_is_unchanged_by_the_consumer_tool_surface(
     assert "mcp_servers.figma_local.enabled=false" in audit
     for feature in ("apps", "plugins", "remote_plugin", "multi_agent", "computer_use"):
         assert f"features.{feature}=false" in audit
-    assert 'mcp_servers.memory_connector.enabled_tools=["user_get", "memory_recall", "memory_get", "timeline_get"]' in audit
+    assert 'mcp_servers.memory_connector.disabled_tools=["memory_write", "memory_delete", "document_upload", "upload_file", "recall_feedback", "rsi_execution_create", "rsi_execution_cancel", "rsi_execution_append_evidence", "rsi_execution_clarification_answer", "rsi_recipe_create", "rsi_recipe_test"]' in audit

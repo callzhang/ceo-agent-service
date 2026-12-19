@@ -1535,7 +1535,7 @@ Derek 2026-10-24：任务的长期记忆由执行 Agent A 自己在回合内调�
   敏感原文、密钥，以及 Memory 里已有的内容（含同一任务较早修订已写的）。
 - 结果协议不再包含 `durable_memories`（`ConsumerAgentWireResult` 与三份 schema 已删）；旧结果里的该字段
   读回时被丢弃，不再触发任何写入。
-- Codex 路线的 Consumer 拥有 `memory_connector` 的全部工具（只有 Audit 受 `ROLE_MCP_READ_TOOLS` 限制）。
+- Codex 路线的 Consumer 拥有 `memory_connector` 的全部工具（Audit 同样可用，但其写入类工具按 `AUDIT_DISABLED_MCP_TOOLS` 禁用）。
   Claude 路线的 Consumer 只连接服务的 `agent_cli`，没有 Memory 工具，所以走该路线的任务不会写长期记忆。
 - `codex exec` 仍固定 `--disable hooks`：插件 Stop hook 会在结果之后再加一轮，曾使结构化结果重复。
 - Actions 里的 `task_memory_write_events` 记录类型及其索引、触发器保留（历史行可读，需要迁移才能删），

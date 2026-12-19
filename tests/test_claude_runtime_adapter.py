@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from app.codex_role_commands import ROLE_MCP_READ_TOOLS
+from app.codex_role_commands import AUDIT_DISABLED_MCP_TOOLS
 from app.agent_runtime_config import load_runtime_config
 from app.agent_runtime_contracts import RuntimeFailureClass
 from app.claude_runtime_adapter import (
@@ -178,22 +178,26 @@ def test_role_command_exposes_the_same_mcp_servers_as_codex_roles(
         policy=role_policy(task_id=17, db_path="/tmp/role.sqlite3", execution_generation="claim-generation"),
     )
     transports = json.loads(command[command.index("--mcp-config") + 1])["mcpServers"]
-    # Consumer: every manifest server. Audit: only servers with reviewed read tools.
+    # Both roles: every manifest server. Audit's write tools are disallowed by name.
     consumer = "Bash" in builtins
-    assert set(transports) == {"agent_cli", "ai_services", "xiaoqing_interview", *(("other",) if consumer else ())}
+    assert set(transports) == {"agent_cli", "ai_services", "xiaoqing_interview", "other"}
     assert transports["ai_services"] == {"type": "http", "url": url}
     assert command[command.index("--tools") + 1] == ",".join(builtins)
     agent = command[command.index("--agent") + 1]
     definition = json.loads(command[command.index("--agents") + 1])[agent]
-    if consumer:
-        mcp = ["mcp__ai_services__*", "mcp__other__*", "mcp__xiaoqing_interview__*"]
-    else:
-        mcp = [f"mcp__{n}__{t}" for n in ("ai_services", "xiaoqing_interview") for t in ROLE_MCP_READ_TOOLS[n]]
+    mcp = ["mcp__ai_services__*", "mcp__other__*", "mcp__xiaoqing_interview__*"]
     expected_tools = [*builtins, "mcp__agent_cli__*", *mcp]
     if with_schema:
         expected_tools.append("StructuredOutput")
     assert definition["tools"] == expected_tools
     assert definition["prompt"] == ""
+    if consumer:
+        assert "--disallowedTools" not in command
+    else:
+        assert command[command.index("--disallowedTools") + 1] == ",".join(
+            f"mcp__{n}__{t}" for n in ("ai_services", "xiaoqing_interview")
+            for t in AUDIT_DISABLED_MCP_TOOLS[n]
+        )
     assert command[command.index("--resume") + 1] == "previous-session"
 
 
