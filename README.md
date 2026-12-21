@@ -46,6 +46,15 @@ Codex 账号返回额度不足。服务把这类失败记为 `capacity`，暂停
 
 ---
 
+## 系统架构
+
+![CEO Agent Service 系统架构](docs/assets/ceo-agent-architecture.png)
+
+消息从六类渠道进入，经发现与调度写入本地队列；Consumer 读材料起草方案，Audit 只读审核，System Executor 执行批准的方案并读回结果；
+控制台、质量巡检、自动修复和发布门禁贯穿全程。现行合同见 [architecture.md](docs/architecture.md)。
+
+---
+
 ## 亮点
 
 ### 1. 三段式执行：起草、审核、执行分离

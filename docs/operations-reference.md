@@ -18,6 +18,8 @@ Consumer 的通用输出字段、OA `return` 语义和权限申请后最多 3 �
 
 ## 系统架构
 
+![CEO Agent Service 系统架构](assets/ceo-agent-architecture.png)
+
 维护总览见 [architecture.md](architecture.md)。下面是产品视角的简版架构说明。
 
 系统由九层组成：

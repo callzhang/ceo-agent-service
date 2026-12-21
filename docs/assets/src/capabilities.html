@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<!-- Source of docs/assets/ceo-agent-capabilities.png (1672x941 @2x).
+     Render: see docs/assets/src/README.md -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  :root { --ink:#0f172a; --muted:#475569; --line:#cbd5e1; --blue:#1d4ed8; --navy:#1e3a8a; --teal:#0d9488; --green:#059669; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { width:1672px; height:941px; background:#f8fafc; font-family:"PingFang SC","Helvetica Neue",sans-serif; color:var(--ink); position:relative; overflow:hidden; }
+  .bg { position:absolute; inset:0; background:
+      radial-gradient(900px 500px at 92% -10%, rgba(45,212,191,.12), transparent 60%),
+      radial-gradient(700px 500px at -5% 110%, rgba(59,130,246,.10), transparent 60%); }
+  .left { position:absolute; left:72px; top:0; bottom:0; width:560px; display:flex; flex-direction:column; justify-content:center; }
+  .logo { width:150px; height:150px; border-radius:36px; background:linear-gradient(145deg,#1e40af 0%,#0369a1 55%,#14b8a6 100%);
+          display:flex; align-items:center; justify-content:center; box-shadow:0 18px 40px rgba(30,64,175,.25); margin-bottom:42px; }
+  h1 { font-size:92px; font-weight:800; letter-spacing:-2px; line-height:1; }
+  h2 { font-size:44px; font-weight:700; margin-top:24px; letter-spacing:1px; }
+  .rule { height:1px; background:var(--line); margin:34px 0 26px; }
+  .tag { font-size:27px; color:var(--muted); }
+  .chips { display:flex; flex-wrap:wrap; gap:10px; margin-top:30px; }
+  .chip { font-size:17px; color:var(--navy); background:#fff; border:1px solid #dbeafe; border-radius:999px; padding:6px 14px; }
+  .divider { position:absolute; left:668px; top:70px; bottom:70px; border-left:2px dashed #d5dde8; }
+  .right { position:absolute; left:716px; right:56px; top:46px; bottom:46px; }
+  .flow { display:flex; align-items:center; justify-content:space-between; height:330px; position:relative; }
+  .node { width:236px; height:236px; border-radius:50%; background:#fff; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; position:relative; z-index:1; }
+  .node b { font-size:26px; margin-top:10px; }
+  .node span { font-size:22px; color:var(--muted); margin-top:4px; }
+  .n1 { border:6px solid var(--navy); }
+  .n2 { border:6px solid var(--teal); }
+  .n3 { border:6px solid var(--green); }
+  .arrow { flex:1; height:2px; background:#1f2937; position:relative; margin:0 6px; }
+  .arrow::before { content:""; position:absolute; left:-4px; top:-6px; width:14px; height:14px; border-radius:50%; background:#1f2937; }
+  .arrow::after { content:""; position:absolute; right:0; top:-9px; border:10px solid transparent; border-left:16px solid #1f2937; border-right:0; }
+  .back { position:absolute; z-index:2; left:118px; width:332px; top:4px; height:44px; border:2px dashed #f59e0b; border-bottom:0; border-radius:22px 22px 0 0; }
+  .back::after { content:""; position:absolute; left:-10px; bottom:-14px; border:9px solid transparent; border-top:15px solid #f59e0b; border-bottom:0; }
+  .backlabel { position:absolute; z-index:3; left:236px; top:-6px; background:#f8fafc; padding:0 12px; font-size:19px; color:#b45309; }
+  .grid { display:grid; grid-template-columns:repeat(4,1fr); gap:20px; margin-top:28px; }
+  .card { height:220px; background:#fff; border:1.5px solid #d6dee9; border-radius:18px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; text-align:center; }
+  .card b { font-size:23px; font-weight:600; }
+  .card span { font-size:17px; white-space:nowrap; color:var(--muted); line-height:1.4; padding:0 12px; }
+</style>
+</head>
+<body>
+<div class="bg"></div>
+<div class="left">
+  <div class="logo"><i data-icon="sparkle" data-color="#ffffff" data-size="84" data-stroke="1.6"></i></div>
+  <h1>CEO Agent</h1>
+  <h2>管理者的可执行数字分身</h2>
+  <div class="rule"></div>
+  <div class="tag">从信息发现到真实执行，每一步都可审计</div>
+  <div class="chips">
+    <div class="chip">钉钉消息</div><div class="chip">OA 审批</div><div class="chip">日程</div>
+    <div class="chip">AI 听记</div><div class="chip">邮件</div><div class="chip">个人微信</div>
+  </div>
+</div>
+<div class="divider"></div>
+<div class="right">
+  <div class="flow">
+    <div class="back"></div><div class="backlabel">退回修改</div>
+    <div class="node n1"><i data-icon="user" data-color="#1e3a8a" data-size="64"></i><b>Consumer</b><span>理解与起草</span></div>
+    <div class="arrow"></div>
+    <div class="node n2"><i data-icon="shield" data-color="#0d9488" data-size="64"></i><b>Audit</b><span>只读独立审核</span></div>
+    <div class="arrow"></div>
+    <div class="node n3"><i data-icon="send" data-color="#059669" data-size="60"></i><b style="font-size:22px">System Executor</b><span>执行并读回</span></div>
+  </div>
+  <div class="grid">
+    <div class="card"><i data-icon="message" data-color="#1e3a8a" data-size="58"></i><b>消息主动感知</b><span>@ 消息、私聊、文档</span></div>
+    <div class="card"><i data-icon="filecheck" data-color="#1e3a8a" data-size="58"></i><b>OA 审批闭环</b><span>按制度逐条核对</span></div>
+    <div class="card"><i data-icon="users" data-color="#1e3a8a" data-size="58"></i><b>会后自动跟进</b><span>选对群，敏感拆私聊</span></div>
+    <div class="card"><i data-icon="listcheck" data-color="#1e3a8a" data-size="58"></i><b>任务持续跟进</b><span>负责人、期限、催办</span></div>
+    <div class="card"><i data-icon="mail" data-color="#0d9488" data-size="58"></i><b>邮件分类与退订</b><span>本地模型 + Agent 兜底</span></div>
+    <div class="card"><i data-icon="route" data-color="#0d9488" data-size="58"></i><b>多线路容灾</b><span>Codex · Claude</span></div>
+    <div class="card"><i data-icon="repeat" data-color="#0d9488" data-size="58"></i><b>恰好执行一次</b><span>回执读回，绝不重放</span></div>
+    <div class="card"><i data-icon="history" data-color="#0d9488" data-size="58"></i><b>本地审计与恢复</b><span>全程留档，出错自愈</span></div>
+  </div>
+</div>
+<script src="icons.js"></script>
+</body>
+</html>
