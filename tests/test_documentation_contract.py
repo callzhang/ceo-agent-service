@@ -115,7 +115,9 @@ def test_attachment_policy_rejects_reversed_permission_polarity() -> None:
 
 
 def test_readme_describes_user_owned_codex_environment() -> None:
-    readme = _read("README.md")
+    # README is the project overview; its operational detail lives in
+    # docs/operations-reference.md since the 2026-12-21 README rewrite.
+    readme = _read("docs/operations-reference.md")
 
     assert "关闭桌面插件、浏览器能力、会话记忆和无关 MCP" not in readme
     assert "直接来自用户的 Codex 安装" in readme
@@ -126,7 +128,7 @@ def test_cron_docs_list_all_default_seeds() -> None:
     from app.agent_cron.seeds import SCHEDULED_TASK_DEFAULTS
 
     runtime = _read("docs/runtime-mechanism.md")
-    readme = _read("README.md")
+    readme = _read("docs/operations-reference.md")
     required = (
         f"{len(SCHEDULED_TASK_DEFAULTS)} 个", "邮件", "钉钉消息", "钉钉日历邀请", "会议", "OA",
         "会议行动项", "每周 OKR", "AI 听记同步", "20:00", "Asia/Shanghai",
@@ -143,7 +145,7 @@ def test_cron_docs_list_all_default_seeds() -> None:
 def test_current_docs_describe_content_first_meeting_audience_boundary() -> None:
     architecture = _read("docs/architecture.md")
     reliability = _read("docs/reply-worker-reliability.md")
-    readme = _read("README.md")
+    readme = _read("docs/operations-reference.md")
 
     for document in (architecture, reliability, readme):
         assert "日历只用于" in document or "日历仅用于" in document

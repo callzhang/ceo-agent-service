@@ -7,8 +7,9 @@ CEO Agent Service 把业务理解交给动态加载 Skill 的 Agent，把发现�
 Consumer A 与 Audit B 使用同一套安装用户 MCP/plugin/Skill 配置和认证状态。系统没有另一份技术
 MCP allowlist，也没有为 A/B 建立两阶段 MCP permission profile；继承的第三方 MCP 可能同时公开
 读写工具。A/B 分工由角色与结果协议定义：A 是用户的 read-oriented representative，只应读取、
-分析并提出候选，不得主动执行外部写操作；B 是审计者，也是 service 生命周期中唯一被授权执行和
-发布 accepted action 的 Agent。只有 B 的执行和读回会被状态机接受为任务完成。
+分析并提出候选，不得主动执行外部写操作；B 是只读审计者，独立审核整份候选，不执行任何动作。
+审核通过的精确方案由 System Executor 执行并读回；只有它保存的 provider 回执和读回会被状态机接受为
+任务完成。
 
 ## 从触发到终态
 
@@ -17,7 +18,7 @@ MCP allowlist，也没有为 A/B 建立两阶段 MCP permission profile；继承
 3. A 通过原生 Skill discovery 选择并读取一个或多个 CEO 业务 Skill。
 4. A 再读取需要的操作 Skill，按其命令读取证据，提出一个精确候选或返回终态。
 5. B 根据候选和 Audit Rules 作出独立判断；Skill 和命令调用属于 Agent 执行环境，不生成应用层 receipt 门禁。
-6. B 接受候选后执行；不接受时把具体反馈发回同一对话的 A session 生成新 revision。
+6. B 批准后由 System Executor 执行已持久化的精确方案并读回；不批准时把具体反馈发回同一对话的 A session 生成新 revision。
 7. Service 保存 typed result，以及 provider 返回的 `operation`、`target`、稳定 result identifier（若有），用于去重。
 
 系统没有按关键词选择业务处理器的 router，也没有把文档正文预读后塞入 prompt 的 service-side
@@ -37,7 +38,7 @@ MCP allowlist，也没有为 A/B 建立两阶段 MCP permission profile；继承
 
 这些 Skill 不复制 DWS/Lark 命令目录。A 根据业务 Skill 的指引继续加载 `dingtalk-chat`、
 `dingtalk-calendar`、`dingtalk-doc`、`dingtalk-minutes`、`dingtalk-mail`、`dingtalk-todo` 或对应
-Lark Skill。B 必须读取 A 已使用的同一组 Skill 后才能执行。
+Lark Skill。B 按需读取 A 已使用的同一组 Skill 和实时事实来审核。
 
 ## 专业流程委派
 
@@ -73,7 +74,7 @@ source evidence
 ```
 
 `ceo-work-tracking` 负责整个业务判断。Service 只保存项目、TODO、revision、lease、发送状态和外部 ID。
-Follow-up 候选继续走 A/B 执行链；完全相同且已送达的 revision 不再发送，经过反馈改正的 revision
+Follow-up 候选继续走 A/B 审核和系统执行链；完全相同且已送达的 revision 不再发送，经过反馈改正的 revision
 仍可执行。重试前由 Agent 按当前 Skill 读取外部状态；服务不维护 unknown/reconciliation 状态机，也不盲目自动重发。
 
 发送失败也按同一 follow-up 生命周期处理。若回执明确消息未发送，History 和 Task 详情直接展示
@@ -98,7 +99,7 @@ Follow-up 候选继续走 A/B 执行链；完全相同且已送达的 revision �
 
 ## 终态与恢复
 
-- `executed`：B 已执行且外部系统读回确认。
+- `executed`：System Executor 已执行且外部系统读回确认。
 - `no_action`：当前 trigger 不需要外部动作。
 - `needs_feedback`：B 要求修改，反馈写入 Audit 结果，等待 A 生成新 revision。
 - `needs_human`：规则缺口或反馈周期用尽，等待 Derek 对一类任务的规则作出反馈。
@@ -113,5 +114,5 @@ revision 的同一动作不会发送两次；不同正文或参数的新 revisio
 每位安装者部署自己的 service、SQLite、workspace、Codex/DWS/Lark 登录和可选反馈服务。安装流程
 把八个受管业务 Skill 写入该用户的 `~/.agents/skills`；不会写入 `~/.codex/skills`，也不会覆盖
 同名的用户自有 Skill。普通同事、HR、审批申请人和项目 owner 不安装服务，只在原工作会话中与
-Agent 交互。详细步骤见 [README](../README.md) 和
+Agent 交互。具体场景见 [场景示例](use-cases.md)；安装步骤见 [README](../README.md) 和
 [agent installation runbook](agent-installation-runbook.md)。

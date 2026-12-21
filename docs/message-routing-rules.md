@@ -104,7 +104,7 @@ A 决定是否调用、是否继续展开以及证据是否充分。A 读取失�
 ## Audit B 与执行
 
 B 根据候选和 Audit Rules 独立判断，必要时读取 Skill 和实时事实；service 不要求 Skill receipt，
-也不审核命令、工具或读取模式。合格候选由 B 执行；需要改变业务含义时，B 通过反馈消息让 A 产生新
+也不审核命令、工具或读取模式。B 只读审核，批准的候选由 System Executor 执行并读回；需要改变业务含义时，B 通过反馈消息让 A 产生新
 revision，不自行偷偷改写。
 
 完全相同的 trigger/generation/revision 外部效果只执行一次。反馈后正文或参数变化形成新 revision，
