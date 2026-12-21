@@ -1,5 +1,6 @@
 <!DOCTYPE html>
-<!-- Source of docs/assets/ceo-agent-architecture.png (1672x941 @2x).
+<!-- Source of docs/assets/ceo-agent-architecture.png (1672x941 @2x), the README hero.
+     Style follows the earlier docs/SYSTEM_DIAGRAM.png.
      Render: see docs/assets/src/README.md -->
 <html lang="zh-CN">
 <head>
@@ -8,19 +9,21 @@
   :root { --ink:#0f172a; --muted:#64748b; --blue:#2563eb; --green:#059669; --orange:#ea580c; --red:#dc2626; --purple:#7c3aed; }
   * { box-sizing:border-box; margin:0; padding:0; }
   body { width:1672px; height:941px; background:#fbfcfe; font-family:"PingFang SC","Helvetica Neue",sans-serif; color:var(--ink); position:relative; overflow:hidden; }
-  header { position:absolute; top:26px; left:0; right:0; text-align:center; }
-  header h1 { font-size:46px; font-weight:800; letter-spacing:.5px; }
-  header p { font-size:21px; color:var(--muted); margin-top:10px; letter-spacing:2px; }
+  header { position:absolute; top:28px; left:0; right:330px; text-align:center; }
+  header h1 { font-size:50px; font-weight:800; letter-spacing:.5px; }
+  header p { font-size:23px; color:var(--muted); margin-top:12px; letter-spacing:3px; }
   .badges { position:absolute; top:30px; right:28px; display:grid; grid-template-columns:auto auto; gap:10px; }
-  .badge { display:flex; align-items:center; gap:8px; font-size:15px; padding:7px 13px; border-radius:10px; background:#fff; border:1px solid #e2e8f0; }
+  .badge { display:flex; align-items:center; gap:8px; font-size:15px; font-weight:500; padding:8px 14px; border-radius:11px; border:1px solid; }
+  .b1 { background:#eff5ff; border-color:#c7d7fe; color:#1e40af; } .b2 { background:#fff4e8; border-color:#fed7aa; color:#9a3412; }
+  .b3 { background:#ecfdf3; border-color:#bbe5cb; color:#047857; } .b4 { background:#f5f0ff; border-color:#ddd6fe; color:#5b21b6; }
   .cols { position:absolute; top:150px; left:28px; right:28px; height:540px; display:flex; gap:34px; }
   .col { border-radius:18px; padding:18px 14px; display:flex; flex-direction:column; gap:10px; position:relative; }
-  .col h3 { text-align:center; font-size:20px; font-weight:700; line-height:1.3; margin-bottom:6px; }
-  .col h3 small { display:block; font-size:15px; font-weight:500; color:var(--muted); }
+  .col h3 { text-align:center; font-size:21px; font-weight:700; line-height:1.3; margin-bottom:6px; }
+  .col h3 small { display:block; font-size:16px; font-weight:600; color:inherit; }
   .c1 { width:250px; background:#f5f8ff; border:1.5px solid #c7d7fe; } .c1 h3 { color:#1d4ed8; }
   .c2 { width:250px; background:#f5f8ff; border:1.5px solid #c7d7fe; } .c2 h3 { color:#1d4ed8; }
   .c3 { width:262px; background:#f3fbf6; border:1.5px solid #bbe5cb; } .c3 h3 { color:#047857; }
-  .c4 { width:392px; background:linear-gradient(180deg,#3b6cf6,#2550d8); border:none; box-shadow:0 14px 34px rgba(37,80,216,.28); } .c4 h3 { color:#fff; } .c4 h3 small { color:#dbe5ff; }
+  .c4 { width:392px; background:linear-gradient(180deg,#3b6cf6,#2550d8); border:none; box-shadow:0 14px 34px rgba(37,80,216,.28); } .c4 h3 { color:#fff; } .c4 h3 small { color:#e0e8ff; }
   .c5 { width:290px; background:#f3fbf6; border:1.5px solid #bbe5cb; } .c5 h3 { color:#047857; }
   .item { display:flex; align-items:center; gap:12px; background:#fff; border:1px solid #e2e8f0; border-radius:12px; padding:9px 12px; min-height:56px; }
   .item b { font-size:16.5px; font-weight:600; display:block; }
@@ -38,6 +41,7 @@
   .routes { display:flex; gap:8px; }
   .route { flex:1; text-align:center; font-size:14px; font-weight:600; padding:7px 0; border-radius:9px; border:1px solid #c7d7fe; color:#1e40af; background:#f8faff; }
   .note { font-size:13px; color:var(--muted); text-align:center; line-height:1.45; }
+  .wave { position:absolute; left:0; right:0; bottom:0; width:100%; height:64px; border-radius:0 0 16px 16px; }
   .item.human { border-color:#fed7aa; background:#fff7ed; }
   .conn { position:absolute; top:50%; width:34px; height:34px; margin-top:-17px; border-radius:50%; display:flex; align-items:center; justify-content:center; z-index:2; color:#fff; font-size:18px; font-weight:700; }
   .bottom { position:absolute; left:28px; right:28px; top:722px; height:132px; border:1.5px solid #ddd6fe; background:#faf8ff; border-radius:18px; padding:14px 22px; }
@@ -49,26 +53,27 @@
   .legend { position:absolute; left:40px; bottom:24px; display:flex; gap:40px; font-size:15px; color:#334155; align-items:center; }
   .lg { display:flex; align-items:center; gap:10px; }
   .ln { width:44px; height:0; border-top:3px solid; position:relative; }
+  .ln::after { content:""; position:absolute; right:-2px; top:-7.5px; border:6px solid transparent; border-left:9px solid; border-left-color:inherit; border-right:0; }
   .ln.dash { border-top-style:dashed; }
-  .foot { position:absolute; right:40px; bottom:22px; font-size:15px; color:#475569; }
+  .foot { position:absolute; right:32px; bottom:16px; font-size:15px; color:#334155; display:flex; align-items:center; gap:8px; background:#f1f5f9; border-radius:12px; padding:8px 16px; }
   svg.flow { position:absolute; inset:0; pointer-events:none; z-index:3; }
 </style>
 </head>
 <body>
 <header>
-  <h1>CEO Agent Service 系统架构</h1>
-  <p>本地优先 · Skill 驱动 · 审核后执行 · 外部动作恰好一次 · 全程可观测</p>
+  <h1>CEO Agent 管理者数字分身系统</h1>
+  <p>智能驱动 · 审核执行 · 人机协同 · 可靠可观测</p>
 </header>
 <div class="badges">
-  <div class="badge"><i data-icon="lock" data-color="#2563eb" data-size="18"></i>Local-first</div>
-  <div class="badge"><i data-icon="usercheck" data-color="#ea580c" data-size="18"></i>Human-in-the-loop</div>
-  <div class="badge"><i data-icon="shield" data-color="#059669" data-size="18"></i>Audited Actions</div>
-  <div class="badge"><i data-icon="route" data-color="#7c3aed" data-size="18"></i>Multi-runtime</div>
+  <div class="badge b1"><i data-icon="lock" data-color="#2563eb" data-size="18"></i>Local-first</div>
+  <div class="badge b2"><i data-icon="usercheck" data-color="#ea580c" data-size="18"></i>Human-in-the-loop</div>
+  <div class="badge b3"><i data-icon="shield" data-color="#059669" data-size="18"></i>Audited Actions</div>
+  <div class="badge b4"><i data-icon="route" data-color="#7c3aed" data-size="18"></i>Multi-runtime</div>
 </div>
 
 <div class="cols">
   <div class="col c1">
-    <h3>1. 输入渠道<small>Inputs</small></h3>
+    <h3>1. Inputs<small>/ 输入渠道</small></h3>
     <div class="item"><i data-icon="message" data-color="#2563eb" data-size="30"></i><div><b>钉钉聊天</b><span>@ 消息 · 私聊 · 文档</span></div></div>
     <div class="item"><i data-icon="filecheck" data-color="#059669" data-size="30"></i><div><b>OA 审批</b><span>详情 · 流水 · 附件</span></div></div>
     <div class="item"><i data-icon="calendar" data-color="#ea580c" data-size="30"></i><div><b>日程邀请</b><span>冲突 · 改期</span></div></div>
@@ -78,7 +83,7 @@
   </div>
 
   <div class="col c2">
-    <h3>2. 发现与调度<small>Discovery &amp; Dispatch</small></h3>
+    <h3>2. Discovery<small>/ 发现与调度</small></h3>
     <div class="item"><i data-icon="clock" data-color="#2563eb" data-size="30"></i><div><b>Agent Cron</b><span>12 个可见可停定时任务</span></div></div>
     <div class="item"><i data-icon="zap" data-color="#2563eb" data-size="30"></i><div><b>Producer 快路径</b><span>每分钟读未读与 @</span></div></div>
     <div class="item"><i data-icon="search" data-color="#2563eb" data-size="30"></i><div><b>补查慢路径</b><span>每小时补扫与改期</span></div></div>
@@ -87,7 +92,7 @@
   </div>
 
   <div class="col c3">
-    <h3>3. 状态与上下文<small>State &amp; Context</small></h3>
+    <h3>3. State &amp; Context<small>/ 状态与上下文</small></h3>
     <div class="item"><i data-icon="database" data-color="#059669" data-size="30"></i><div><b>SQLite 本地队列</b><span>trigger · revision · 租约</span></div></div>
     <div class="item"><i data-icon="repeat" data-color="#059669" data-size="30"></i><div><b>精确去重</b><span>同一来源版本只处理一次</span></div></div>
     <div class="item"><i data-icon="book" data-color="#059669" data-size="30"></i><div><b>业务 Skill</b><span>Agent 按需发现与加载</span></div></div>
@@ -96,7 +101,7 @@
   </div>
 
   <div class="col c4">
-    <h3>4. Agent 核心<small>Consumer → Audit</small></h3>
+    <h3>4. AI Agent Core <i data-icon="sparkle" data-color="#ffffff" data-size="22"></i><small>/ Agent 决策与审核核心</small></h3>
     <div class="core">
       <div class="agent"><i data-icon="user" data-color="#1d4ed8" data-size="40"></i><div><b>Consumer Agent</b><span>读原始材料 · 按 Skill 判断 · 提方案</span></div></div>
       <div class="down">▼ 结构化候选　<em>⟲ 不通过：带依据退回修改，≤10 轮</em></div>
@@ -105,11 +110,12 @@
       <div class="item" style="border-color:#c7d7fe"><i data-icon="cpu" data-color="#1d4ed8" data-size="30"></i><div><b>Runtime Router</b><span>按能力选线路 · 失败分类后安全切换</span></div></div>
       <div class="routes"><div class="route">Codex CLI</div><div class="route">Claude CLI</div><div class="route">Friday</div></div>
       <div class="note">沿用本机 CLI 的登录、MCP 与 Skill，不复制凭证</div>
+      <svg class="wave" viewBox="0 0 360 70" preserveAspectRatio="none"><path d="M0 40 C60 10 120 60 180 34 C240 8 300 50 360 26 L360 70 L0 70 Z" fill="#dfe8ff"/><path d="M0 52 C70 30 130 70 200 48 C260 30 310 60 360 44 L360 70 L0 70 Z" fill="#c8d7ff"/></svg>
     </div>
   </div>
 
   <div class="col c5">
-    <h3>5. 系统执行<small>System Executor</small></h3>
+    <h3>5. Action Execution<small>/ 系统执行与读回</small></h3>
     <div class="item"><i data-icon="send" data-color="#059669" data-size="30"></i><div><b>钉钉消息</b><span>引用回复 · 群发 · 私聊</span></div></div>
     <div class="item"><i data-icon="filecheck" data-color="#059669" data-size="30"></i><div><b>OA 动作</b><span>同意 · 退回 · 转交 · 加签</span></div></div>
     <div class="item"><i data-icon="calendar" data-color="#059669" data-size="30"></i><div><b>日程 · 邮箱 · 微信</b><span>回复邀请 · 归档退订 · 草稿</span></div></div>
@@ -135,7 +141,7 @@
   <div class="lg"><div class="ln dash" style="border-color:#ea580c"></div>退回修改 / 交给本人</div>
   <div class="lg"><div class="ln dash" style="border-color:#7c3aed"></div>观测 / 修复</div>
 </div>
-<div class="foot">Open Source · MIT License</div>
+<div class="foot"><i data-icon="pr" data-color="#334155" data-size="18"></i>Open Source · MIT License</div>
 
 <svg class="flow" width="1672" height="941">
   <defs>
@@ -160,10 +166,10 @@
     g.insertAdjacentHTML('beforeend', `<circle cx="${cx}" cy="${cy}" r="15" fill="${color}" stroke="#fff" stroke-width="3"/><path d="M${cx - 3},${cy - 6} L${cx + 4},${cy} L${cx - 3},${cy + 6}" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>`);
   }
   const bottom = document.querySelector('.bottom').getBoundingClientRect();
-  [0, 2, 3, 4].forEach((i) => {
+  [[0, '#60a5fa'], [1, '#60a5fa'], [2, '#34d399'], [3, '#60a5fa'], [4, '#fb923c']].forEach(([i, color]) => {
     const c = cols[i];
     const x = c.left + c.width / 2;
-    g.insertAdjacentHTML('beforeend', `<line x1="${x}" y1="${bottom.top - 1}" x2="${x}" y2="${c.bottom + 9}" stroke="#7c3aed" stroke-width="2" stroke-dasharray="4 4"/><path d="M${x - 5},${c.bottom + 11} L${x},${c.bottom + 4} L${x + 5},${c.bottom + 11}" fill="none" stroke="#7c3aed" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`);
+    g.insertAdjacentHTML('beforeend', `<line x1="${x}" y1="${bottom.top - 1}" x2="${x}" y2="${c.bottom + 9}" stroke="${color}" stroke-width="2" stroke-dasharray="5 4"/><path d="M${x - 5},${c.bottom + 11} L${x},${c.bottom + 4} L${x + 5},${c.bottom + 11}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`);
   });
 </script>
 </body>

@@ -1,6 +1,6 @@
 # CEO Agent Service
 
-![CEO Agent capabilities](docs/assets/ceo-agent-capabilities.png)
+![CEO Agent 系统架构](docs/assets/ceo-agent-architecture.png)
 
 **一位管理者的本地 AI 分身：替你读完钉钉、邮件、审批和会议，把该办的事办掉，把必须由你拍板的事挑出来。**
 
@@ -48,9 +48,7 @@ Codex 账号返回额度不足。服务把这类失败记为 `capacity`，暂停
 
 ## 系统架构
 
-![CEO Agent Service 系统架构](docs/assets/ceo-agent-architecture.png)
-
-消息从六类渠道进入，经发现与调度写入本地队列；Consumer 读材料起草方案，Audit 只读审核，System Executor 执行批准的方案并读回结果；
+顶部的图就是整体架构：消息从六类渠道进入，经发现与调度写入本地队列；Consumer 读材料起草方案，Audit 只读审核，System Executor 执行批准的方案并读回结果；
 控制台、质量巡检、自动修复和发布门禁贯穿全程。现行合同见 [architecture.md](docs/architecture.md)。
 
 ---
