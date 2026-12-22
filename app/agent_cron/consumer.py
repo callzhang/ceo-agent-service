@@ -108,7 +108,7 @@ class ScheduledTaskTriggerConsumer:
         outage: while it is still unresolved, later failures add nothing.
         """
         started_at, earlier_failures = self._store.scheduled_task_failure_streak(
-            run.scheduled_task_id
+            run, outage_window=TRANSIENT_DEPENDENCY_ESCALATION
         )
         if (
             started_at is None

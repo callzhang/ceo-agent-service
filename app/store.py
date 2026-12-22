@@ -20246,7 +20246,7 @@ class AutoReplyStore(
 
 
     def scheduled_task_failure_streak(
-        self, task_id: int
+        self, run: ScheduledTaskRun, *, outage_window: timedelta
     ) -> tuple[datetime | None, int]:
         """When this task's current unbroken run of failed attempts began, and
         how many attempts it holds.
@@ -20255,27 +20255,38 @@ class AutoReplyStore(
         command, so it neither starts nor ends a streak.  Returns (None, 0) when
         the most recent attempt did not fail.
         """
+        from app.agent_cron.schedule import CronSchedule
+
         with self._connect() as db:
             rows = db.execute(
                 """
-                select dispatch_status, created_at
+                select dispatch_status, created_at, dispatched_at
                 from schedule_occurrences as scheduled_task_runs
                 where scheduled_task_id=?
                   and dispatch_status in ('failed', 'dispatched')
                 order by id desc
                 limit 500
                 """,
-                (task_id,),
+                (run.scheduled_task_id,),
             ).fetchall()
         started_at: datetime | None = None
         failed_attempts = 0
+        next_start = run.created_at
         for row in rows:
             if row["dispatch_status"] != "failed":
                 break
+            started = self._parse_stored_timestamp(row["created_at"])
+            finished = self._parse_stored_timestamp(row["dispatched_at"]) or started
+            if started is None or finished is None:
+                break
+            # A sleeping host supplies no outage evidence. Allow the normal
+            # cadence of sparse schedules and count slow attempts as work.
+            if next_start - finished > outage_window:
+                schedule = CronSchedule.parse(run.snapshot.cron_expression, run.snapshot.timezone_name)
+                if next_start - schedule.next_after(finished) >= outage_window:
+                    break
             failed_attempts += 1
-            parsed = self._parse_stored_timestamp(row["created_at"])
-            if parsed is not None:
-                started_at = parsed
+            started_at = next_start = started
         return started_at, failed_attempts
 
     @staticmethod

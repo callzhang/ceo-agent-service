@@ -932,6 +932,32 @@ def test_two_slow_failures_are_not_an_outage_even_when_far_apart(tmp_path):
     assert notifications == []
 
 
+def test_network_failure_after_scheduler_gap_gets_a_fresh_recovery_window(tmp_path):
+    store = AutoReplyStore(tmp_path / "wake.sqlite3")
+    first = command_task_run(store)
+    notices = []
+
+    def offline():
+        raise TimeoutError("mail connection unavailable")
+
+    def attempt(minutes, command=offline):
+        now = NOW + timedelta(minutes=minutes)
+        run = first if minutes == 0 else store.create_scheduled_task_run(
+            first.scheduled_task_id, trigger_kind="manual", scheduled_for=now, now=now
+        )
+        return dispatch(store, run, None, registry=commands(command), now=now,
+                        notification_sender=lambda **kw: notices.append(kw))
+
+    for minute in (0, 22, 23, 26):
+        assert attempt(minute).dispatch_status == "failed"
+    assert not notices and not error_rows(store)
+    assert attempt(27, lambda: unknown_service_result("recovered")).dispatch_status == "dispatched"
+    assert not notices
+    for minute in (28, 34, 43, 44):
+        attempt(minute)
+    assert len(notices) == 1
+
+
 def test_transient_service_outage_coalesces_macos_failure_notifications(tmp_path):
     store = AutoReplyStore(tmp_path / "command-outage-notifications.sqlite3")
     first = command_task_run(store)
