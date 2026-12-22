@@ -55,6 +55,7 @@ reverts committed work they did not author.
    anything conflicts. Every other use of stash stays forbidden.
 
 ## Current claims
+| codex-okr-baseline-20261222 | ci/consumer-system-contract-release.json | Align public OKR baseline preconditions | 2026-12-22 |
 
 
 
