@@ -55,6 +55,7 @@ reverts committed work they did not author.
    anything conflicts. Every other use of stash stays forbidden.
 
 ## Current claims
+| codex-okr-resume-20261222 | app/task_artifacts.py, tests/test_scheduled_agent_consumer.py, docs/architecture.md, docs/runtime-mechanism.md | Resume file-only artifacts across tool working directories | 2026-12-22 |
 
 
 
