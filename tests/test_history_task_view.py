@@ -50,3 +50,27 @@ def test_history_attempt_without_a_run_link_belongs_to_the_task_of_its_message(t
     assert row["detail_url"] == f"/history/tasks/{row['task_id']}"
     assert row["run_count"] == 0
     assert [entry["id"] for entry in task["attempts"]] == [attempt_id]
+
+
+def test_history_shows_only_bound_receipt_fields_and_separates_generations(tmp_path, monkeypatch):
+    from app.web_api.history_tasks import build_task_history
+
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    attempt_id = _seed_email_attempt(store, with_agent_runs=True)
+    task_id = store.get_agent_run(store.get_reply_attempt(attempt_id).agent_run_id).reply_task_id
+    generation = store.get_reply_task(task_id).execution_generation
+    common = dict(updated_at="2026-12-22 23:35:31", execution_generation=generation,
+                  operation="respond_calendar_event", provider_receipt_id=51,
+                  provider_result_json='{"self_response_status":"accepted","private":"hidden"}')
+    monkeypatch.setattr(store, "list_verified_candidate_actions", lambda ident: [
+        dict(common, execution_generation="previous", operation="send_direct_message",
+             provider_receipt_id=50, provider_result_json='{"private":"hidden"}'),
+        common, dict(common, provider_receipt_id=None),
+    ])
+    receipts = build_task_history(store, task_id)["verified_actions"]
+    assert receipts == [
+        dict(operation="send_direct_message", receipt_id=50, current=False,
+             verified_at="2026-12-22 23:35:31", response=""),
+        dict(operation="respond_calendar_event", receipt_id=51, current=True,
+             verified_at="2026-12-22 23:35:31", response="accepted"),
+    ]

@@ -2239,7 +2239,7 @@ def test_producer_does_not_call_dws_when_gate_is_not_ready(tmp_path, monkeypatch
         },
     )
 
-    assert worker.produce_once() == 0
+    assert worker.produce_once() is None
     assert dws.list_unread_calls == 0
     assert dws.upgrade_check_calls == 0
     assert dws.auth_login_starts == 1
@@ -2381,7 +2381,7 @@ def test_produce_once_records_list_unread_failure_without_crashing(
     )
     queued = worker.produce_once()
 
-    assert queued == 0
+    assert queued is None
     assert worker.store.count_errors() == 0
     assert notifications == []
     assert codex.calls == []
@@ -2399,12 +2399,12 @@ def test_produce_once_suppresses_transient_list_unread_notification(
         lambda **kwargs: notifications.append(kwargs),
     )
 
-    assert worker.produce_once() == 0
-    assert worker.produce_once() == 0
+    assert worker.produce_once() is None
+    assert worker.produce_once() is None
     assert notifications == []
     assert worker.store.count_errors() == 0
 
-    assert worker.produce_once() == 0
+    assert worker.produce_once() is None
 
     assert notifications == []
     assert worker.store.count_errors() == 0
@@ -2429,7 +2429,7 @@ def test_produce_once_clears_transient_list_unread_error_after_success(
         lambda **kwargs: notifications.append(kwargs),
     )
 
-    assert worker.produce_once() == 0
+    assert worker.produce_once() is None
     dws.list_error = None
     assert worker.produce_once() == 0
 
@@ -3033,8 +3033,8 @@ def test_produce_once_starts_dws_auth_login_once_for_non_ready_gate(
         lambda **kwargs: notifications.append(kwargs),
     )
 
-    assert worker.produce_once() == 0
-    assert worker.produce_once() == 0
+    assert worker.produce_once() is None
+    assert worker.produce_once() is None
 
     assert dws.auth_login_starts == 1
     state = json.loads(worker.store.get_service_state(DWS_AUTH_LOGIN_STATE_KEY))
@@ -3078,8 +3078,8 @@ def test_produce_once_uses_non_ready_gate_for_unclassified_dws_failure(
         lambda **kwargs: notifications.append(kwargs),
     )
 
-    assert worker.produce_once() == 0
-    assert worker.produce_once() == 0
+    assert worker.produce_once() is None
+    assert worker.produce_once() is None
 
     assert dws.auth_status_calls == 0
     assert dws.auth_login_starts == 1
@@ -3113,7 +3113,7 @@ def test_produce_once_restarts_stale_persisted_dws_auth_login(
         lambda **kwargs: notifications.append(kwargs),
     )
 
-    assert worker.produce_once() == 0
+    assert worker.produce_once() is None
 
     assert dws.auth_login_starts == 1
     state = json.loads(worker.store.get_service_state(DWS_AUTH_LOGIN_STATE_KEY))
@@ -3154,7 +3154,7 @@ def test_produce_once_does_not_start_second_dws_auth_login_for_recent_request(
         lambda **kwargs: notifications.append(kwargs),
     )
 
-    assert worker.produce_once() == 0
+    assert worker.produce_once() is None
 
     assert dws.auth_login_starts == 0
     state = json.loads(worker.store.get_service_state(DWS_AUTH_LOGIN_STATE_KEY))
@@ -3190,7 +3190,7 @@ def test_produce_once_restarts_dws_auth_login_after_previous_terminal_state(
         lambda **kwargs: notifications.append(kwargs),
     )
 
-    assert worker.produce_once() == 0
+    assert worker.produce_once() is None
 
     assert dws.auth_login_starts == 1
     state = json.loads(worker.store.get_service_state(DWS_AUTH_LOGIN_STATE_KEY))
@@ -17727,3 +17727,34 @@ def test_direct_calendar_scan_reports_incomplete_listing(tmp_path, monkeypatch):
                         lambda **kw: dict(events=[], has_more=True, next_cursor="loop"), raising=False)
     with pytest.raises(ValueError, match="cursor"):
         worker.produce_calendar_invites(max_tasks=3)
+
+
+@pytest.mark.parametrize("interruption", ["batch_limit", "unavailable"])
+def test_producer_resumes_unscanned_conversations_without_another_message(
+    tmp_path, monkeypatch, interruption
+):
+    conversations = []
+    messages = {}
+    for cid in ("first", "second"):
+        conversations.append(DingTalkConversation(
+            open_conversation_id=cid, title=cid, single_chat=True, unread_point=1,
+            last_message_create_at=int(fixed_worker_now().timestamp() * 1000) - 1000,
+        ))
+        trigger = message("请看一下", message_id="msg-" + cid, single_chat=True)
+        trigger.open_conversation_id = cid
+        messages[cid] = [trigger]
+    dws = FakeDws(conversations, messages, unread_messages=messages)
+    worker = make_worker(tmp_path, dws, FakeCodex([]), monkeypatch)
+    if interruption == "unavailable":
+        dws.list_error = DwsError("discovery timeout", code="6")
+        worker.produce_once(calendar_only=False)
+        dws.list_error = None
+        remaining = 2
+    else:
+        assert worker.produce_once(max_tasks=1, calendar_only=False) == 1
+        remaining = 1
+    assert worker.produce_once(calendar_only=False) == remaining
+    assert worker.produce_once(calendar_only=False) == 0
+    assert {t.trigger_message_id for t in worker.store.list_reply_tasks(limit=10)} == {
+        "msg-first", "msg-second"
+    }

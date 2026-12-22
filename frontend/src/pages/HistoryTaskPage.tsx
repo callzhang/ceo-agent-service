@@ -6,12 +6,21 @@ import { ConsolePageLayout } from "../components/layout/ConsolePageLayout";
 import { RecoveryPanel } from "../components/RecoveryPanel";
 import { SnapshotBadge } from "../components/status/SnapshotBadge";
 import { StatusBadge } from "../components/status/StatusBadge";
+import { formatWorkbenchDateTime, parseWorkbenchTimestamp } from "../presentation";
 import { previewText } from "./HistoryPage";
 
 interface TaskRun { id: number; execution_generation: string; current: boolean; role: string; proposal_revision: number; turn_attempt: number; status: string; started_at: string; completed_at: string; runtime_attempts?: Array<{ id: number; url: string; runtime: string; status: string }> }
 interface WechatReplyOutcome { manual_wechat_reply?: { status: ManualWechatReplyStatus } | null }
 interface TaskAttempt extends WechatReplyOutcome { id: number; action: string; status: string; updated_at: string; summary: string; detail_url: string }
+interface VerifiedAction {
+  receipt_id: number;
+  operation: string;
+  response: string;
+  verified_at: string;
+  current: boolean;
+}
 interface TaskHistory {
+  verified_actions?: VerifiedAction[];
   task: WechatReplyOutcome & { id: number; title: string; channel: string; sender: string; trigger_text: string; status: string; error: string; execution_generation: string; created_at: string; updated_at: string };
   runs: TaskRun[];
   attempts: TaskAttempt[];
@@ -21,8 +30,36 @@ const roleLabels: Record<string, string> = { consumer: "Consumer", audit: "Audit
 
 function shortTime(value: string) {
   if (!value) return "";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(undefined, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  const date = parseWorkbenchTimestamp(value);
+  return !date ? value : date.toLocaleString(undefined, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+const actionLabels: Record<string, string> = {
+  respond_calendar_event: "日历邀请", reply_to_message: "回复消息", send_direct_message: "发送私聊",
+  send_message: "发送消息", send_group_message: "发送群消息", add_message_emoji: "添加表情",
+  approve: "同意审批", reject: "拒绝审批", comment: "添加评论", send_file: "发送文件",
+  request_review: "请求复核", create_doc_comment: "添加文档评论", prepare_reply: "准备回复",
+};
+const responseLabels: Record<string, string> = {
+  accepted: "已接受", declined: "已拒绝", tentative: "暂定参加", needsAction: "待响应",
+};
+
+function VerifiedActions({ actions }: { actions: VerifiedAction[] }) {
+  if (!actions.length) return null;
+  return <section className="console-card" aria-label="已核验动作">
+    <h2>已核验动作</h2>
+    <p className="muted">以下为执行时核验的结果，后续变更以原平台为准。</p>
+    <dl className="detail-definition-list">
+      {[...actions].reverse().map((action, index) => {
+        const time = formatWorkbenchDateTime(action.verified_at);
+        return <div key={index}>
+          <dt>{action.current ? "回执" : "历史回执"} #{action.receipt_id}</dt>
+          <dd><strong>{[actionLabels[action.operation] || action.operation, responseLabels[action.response]].filter(Boolean).join(" · ")}</strong>
+            {time && <> · <time dateTime={time.dateTime}>{time.label}</time></>}</dd>
+        </div>;
+      })}
+    </dl>
+  </section>;
 }
 
 /** One History record is a task; its attempts and runs are what happened to it. */
@@ -63,6 +100,7 @@ function HistoryTaskContent({ taskId }: { taskId: string }) {
           </dl>
           {task.channel !== "email" && <RecoveryPanel key={task.id} url={`/api/console/recovery/reply-task/${task.id}`} enabled={task.status === "failed" || task.status === "processing"} onChange={() => setRefresh((value) => value + 1)} />}
         </section>
+        <VerifiedActions actions={history.verified_actions ?? []} />
         <section className="console-card" aria-label="处理结果">
           <h2>处理结果 · {history.attempts.length}</h2>
           <div className="history-row-list">

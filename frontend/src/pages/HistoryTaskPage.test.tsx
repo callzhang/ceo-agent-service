@@ -33,6 +33,21 @@ describe("HistoryTaskPage", () => {
     });
   });
 
+  it("distinguishes a verified response from a previous clarification", async () => {
+    const { item, meta } = await getResource();
+    getResource.mockResolvedValueOnce({ item: { ...item, verified_actions: [
+      { operation: "send_direct_message", receipt_id: 50, current: false, response: "", verified_at: "2026-12-22 23:15:35" },
+      { operation: "respond_calendar_event", receipt_id: 51, current: true, response: "accepted", verified_at: "2026-12-22 23:35:31" },
+    ] }, meta });
+    renderHistoryTask();
+    const results = await screen.findByRole("region", { name: "已核验动作" });
+    expect(results).toHaveTextContent("日历邀请 · 已接受");
+    expect(results).toHaveTextContent("回执 #51");
+    expect(results).toHaveTextContent("历史回执 #50");
+    expect(results).toHaveTextContent("发送私聊");
+    expect(results.querySelector("time")).toHaveAttribute("datetime", "2026-12-22T23:35:31.000Z");
+  });
+
   it("shows the current WeChat draft alongside local completion and keeps past attempts distinct", async () => {
     const { item, meta } = await getResource();
     getResource.mockResolvedValueOnce({

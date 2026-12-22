@@ -284,7 +284,7 @@ Runtime、Skill 或工作目录。判断标准是这次执行本身有没有判�
 已派发的 Scheduled Agent 在执行预检发现所有候选 Runtime 暂时不可用时，保留原任务、执行代、候选和动作回执，按现有上限退避重试。恢复后继续原执行，耗尽时按失败保存，记录路由原因并通知。
 Scheduled Agent 执行按 trigger 冻结托管 Skill 的精确 revision 和正文。重试继续使用该冻结版本；即使该 revision 不在当前进程启动时加载的 Skill snapshot 中，运行时仍按精确 Skill ID、revision ID 和名称从不可变 revision store 读取它。缺失、跨 Skill 或显式禁用的 revision 仍拒绝执行；系统不替换为最新版。
 这些输入的逻辑 `payload_json` 对较大内容使用带版本标记的 zlib BLOB，小内容仍用 JSON 文本；最终 Tasks 向量按原 SQLite 值类型编码该字段，应用模型和离线导入/修复入口统一还原为原始 JSON 文本。Attention 的 JSON 字段投影在该查询连接上使用同一解码器；副本回放比较准确解码正文后，CAS 绑定当前投影返回的精确 TEXT/BLOB 值，通过当前 Tasks 写入器沿用原编码器。迁移命令 `python -m app.work_summary_payload --db <database>` 按小批事务压缩仍需保留正文的非终态行；`done` 和 `skipped` 行继续使用终态精简，命令可重复运行、不删除记录且不执行 VACUUM，必须在维护窗口及已验证备份后单独执行。
-钉钉消息增量扫描与小时补查共享一把锁。补查期间，增量扫描返回 `deferred=producer_busy`，下分钟再扫。两者都不从聊天卡片创建日历任务。待响应邀请以实际参会决定为目标，Agent 结合职责、会议目的与已有沟通判断。仅当特定缺失事实会改变决定时才追问，已协商由他人讨论并同步结论时可直接拒绝参会。日历邀请每分钟独立分页读取主日历未来七天的待响应实例，按实例 ID 入队，沿用原有冲突判断、独立审核、执行前检查和回执核验。
+钉钉消息增量扫描与小时补查共享一把锁。补查期间，增量扫描返回 `deferred=producer_busy`，本轮记为跳过，下分钟再扫。未读列表或会话未读读取失败、批次提前达到上限时，保留原扫描时间，下一轮按消息 ID 去重接续。两者都不从聊天卡片创建日历任务。待响应邀请以实际参会决定为目标，Agent 结合职责、会议目的与已有沟通判断。仅当特定缺失事实会改变决定时才追问，已协商由他人讨论并同步结论时可直接拒绝参会。日历邀请每分钟独立分页读取主日历未来七天的待响应实例，按实例 ID 入队，沿用原有冲突判断、独立审核、执行前检查和回执核验。
 日历短链接中的 `uniqueId` 是对 DWS 日程 ID 再做一次 Base64 编码的值；读取前只解开这一层，再按来源中的 `recurrenceId` 组装实例标识。正文链接和原始消息 payload 共用相同转换，直接日程 ID 保持原值。
 scheduled adapter 领取 trigger 后，Dispatcher 在本进程内直接运行该命令；成功时把
 `service_command + 命令名` 记为 trigger 的 execution link、保存命令返回的单行结果摘要并标记 `dispatched`，失败时 trigger
@@ -979,6 +979,7 @@ History 是任务和执行记录的单一展示入口。同一个任务不得被
   `newCalendar=1` / `calendarDetail` / `uniqueId=`，含 URL 编码形式），另加 attempt 上的
   `calendar_response` / `calendar_reconciliation` 动作或 `calendar_event_id`；测试把两处
   判定绑在一起。OKR 评审 attempt（`action='okr_review'`）归入钉钉消息。
+- 回复任务详情按执行代次分开展示已核验的动作、回执号与核验时间。日历展示当时读回的本人响应。任务结束、消息投递和日历响应分别记录，历史回执不代表平台此刻的状态。
 - History 的逻辑来源是 `HISTORY_SOURCE_TABLES`：`reply_attempts` 投影、会议、Task 各来源，
   以及两类新来源。Audit web 启动不预热大范围 History 查询；打开尝试详情时批量读取该任务代次的
   Agent run 及工具事件，图表只投影所选时间范围内 attempt 的当前 History 状态。

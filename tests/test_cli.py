@@ -5528,6 +5528,7 @@ def test_minute_producer_defers_instead_of_waiting_behind_recovery(
         minute.join(timeout=0.5)
         assert not minute.is_alive(), "minute scan must not queue behind recovery"
         assert result == ["produce-once deferred=producer_busy"]
+        assert registry.run_with_result("produce-once").skipped
         assert registry.run("calendar-invites-once") == "calendar-invites-once queued=2"
         assert calls == ["recovery"]
     finally:

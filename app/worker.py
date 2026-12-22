@@ -1023,10 +1023,10 @@ class DingTalkAutoReplyWorker:
     def _host_matches(host: str, suffixes: tuple[str, ...]) -> bool:
         return any(host == suffix or host.endswith(f".{suffix}") for suffix in suffixes)
 
-    def produce_calendar_invites(self, *, max_tasks: int | None = None) -> int:
+    def produce_calendar_invites(self, *, max_tasks: int | None = None) -> int | None:
         """Read pending instances from the primary calendar, independent of chat."""
         if max_tasks == 0 or not self.feature_registry.feature_enabled("calendar_invite"):
-            return 0
+            return None
         now = self._now().astimezone(DINGTALK_MESSAGE_TIME_ZONE)
         principal = self.store.get_current_user_id() or ""
         cursor = ""
@@ -1095,9 +1095,10 @@ class DingTalkAutoReplyWorker:
         *,
         recovery: bool = False,
         calendar_only: bool | None = None,
-    ) -> int:
+    ) -> int | None:
         """Run one producer pass; ``recovery`` widens the read past unread state.
 
+        None means no successful scan or queued work. Zero means a completed empty scan.
         The fast pass reads only what DingTalk reports as unread.  The recovery
         pass is its own scheduled service command, so the caller — not an
         elapsed interval — decides which of the two runs.  Scheduled calls set
@@ -1105,10 +1106,10 @@ class DingTalkAutoReplyWorker:
         uses produce_calendar_invites instead.
         """
         if max_tasks == 0:
-            return 0
+            return None
         self._pass_channel_results = {}
         if not self._required_channels_ready({"dingtalk"}):
-            return 0
+            return None
         self._sync_processing_reactions()
         self._maybe_upgrade_dws_once_per_day()
         self._maybe_refresh_org_cache_once_per_week()
@@ -1125,6 +1126,8 @@ class DingTalkAutoReplyWorker:
             notify_title="CEO read unread conversations failed",
             default=None,
         )
+        unread_list_available = conversations is not None
+        all_unread_read = unread_list_available
         if conversations is None:
             conversations = []
         else:
@@ -1198,6 +1201,7 @@ class DingTalkAutoReplyWorker:
                     default=None,
                 )
                 if unread_messages is None:
+                    all_unread_read = False
                     unread_messages = []
                     candidate_unread_messages = context_messages
                     if not candidate_unread_messages:
@@ -1220,10 +1224,6 @@ class DingTalkAutoReplyWorker:
                     context_messages,
                 )
                 if max_tasks is not None and queued_tasks >= max_tasks:
-                    self.store.set_service_state(
-                        fast_path_checked_at_state_key,
-                        fast_path_checked_at.isoformat(),
-                    )
                     return queued_tasks
             if (
                 not context_messages
@@ -1308,16 +1308,12 @@ class DingTalkAutoReplyWorker:
                 ):
                     queued_tasks += 1
                 if max_tasks is not None and queued_tasks >= max_tasks:
-                    self.store.set_service_state(
-                        fast_path_checked_at_state_key,
-                        fast_path_checked_at.isoformat(),
-                    )
                     return queued_tasks
-        self.store.set_service_state(
-            fast_path_checked_at_state_key,
-            fast_path_checked_at.isoformat(),
-        )
-        return queued_tasks
+        # A partial pass must leave the old cutoff intact. The next pass
+        # reuses message IDs already queued and can reach the unread tail.
+        if all_unread_read:
+            self.store.set_service_state(fast_path_checked_at_state_key, fast_path_checked_at.isoformat())
+        return queued_tasks if unread_list_available or queued_tasks else None
 
     @staticmethod
     def _should_read_unread_messages(

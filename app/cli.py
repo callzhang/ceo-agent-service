@@ -1033,16 +1033,16 @@ def _service_command_registry(
 
     def produce_once_command() -> ServiceCommandResult:
         if not dingtalk_producer_lock.acquire(blocking=False):
-            return ServiceCommandResult("produce-once deferred=producer_busy", None, False)
+            return ServiceCommandResult("produce-once deferred=producer_busy", skipped=True)
         try:
             queued = reply_worker.produce_once(max_tasks=settings.max_batches, calendar_only=False)
         finally:
             dingtalk_producer_lock.release()
-        return ServiceCommandResult(f"produce-once queued={queued}", (("queued", queued),), True)
+        return ServiceCommandResult.scan("produce-once", queued)
 
     def calendar_invites_once_command() -> ServiceCommandResult:
         queued = reply_worker.produce_calendar_invites(max_tasks=settings.max_batches)
-        return ServiceCommandResult(f"calendar-invites-once queued={queued}", (("queued", queued),), True)
+        return ServiceCommandResult.scan("calendar-invites-once", queued)
 
     def recover_recent_messages_command() -> ServiceCommandResult:
         with dingtalk_producer_lock:
@@ -1051,10 +1051,7 @@ def _service_command_registry(
                 max_tasks=settings.max_batches,
             )
         closed = scan_completed_dingtalk_todos_command(settings)
-        return ServiceCommandResult(
-            f"recover-recent-messages queued={queued} dingtalk_todos_closed={closed}",
-            (("queued", queued), ("dingtalk_todos_closed", closed)), True,
-        )
+        return ServiceCommandResult.scan("recover-recent-messages", queued, dingtalk_todos_closed=closed)
 
     def scan_meetings_service_command() -> ServiceCommandResult:
         created = scan_meetings_once_command(settings)
@@ -1069,17 +1066,13 @@ def _service_command_registry(
             settings, max_new_items=settings.max_batches,
             runtime_skill_snapshot=runtime_skill_snapshot,
         )
-        return ServiceCommandResult(
-            f"scan-oa-approvals queued={queued}", (("queued", queued),), True,
-        )
+        return ServiceCommandResult.scan("scan-oa-approvals", queued)
 
     def scan_meeting_todos_service_command() -> ServiceCommandResult:
         queued = scan_meeting_todos_once_command(
             settings, max_new_items=settings.max_batches,
         )
-        return ServiceCommandResult(
-            f"scan-meeting-todos-once queued={queued}", (("queued", queued),), True,
-        )
+        return ServiceCommandResult.scan("scan-meeting-todos-once", queued)
 
     def request_minutes_access_service_command() -> ServiceCommandResult:
         result = request_minutes_access_command(settings, return_result=True)
@@ -1535,6 +1528,13 @@ def run_once(settings: WorkerSettings) -> None:
     print(json.dumps(summary, ensure_ascii=False), flush=True)
 
 
+def _print_scan_result(name: str, queued: int | None) -> int:
+    from app.agent_cron.commands import ServiceCommandResult
+
+    print(ServiceCommandResult.scan(name, queued).summary, flush=True)
+    return queued or 0
+
+
 def produce_once(settings: WorkerSettings) -> int:
     try:
         queued = create_worker(settings).produce_once(
@@ -1544,8 +1544,7 @@ def produce_once(settings: WorkerSettings) -> int:
     except Exception as exc:
         _record_service_failure(settings, "producer", exc)
         raise
-    print(f"produce-once queued={queued}", flush=True)
-    return queued
+    return _print_scan_result("produce-once", queued)
 
 
 def calendar_invites_once(settings: WorkerSettings) -> int:
@@ -1557,8 +1556,7 @@ def calendar_invites_once(settings: WorkerSettings) -> int:
     except Exception as exc:
         _record_service_failure(settings, "calendar_invitation_producer", exc)
         raise
-    print(f"calendar-invites-once queued={queued}", flush=True)
-    return queued
+    return _print_scan_result("calendar-invites-once", queued)
 
 
 def recover_recent_messages(settings: WorkerSettings) -> int:
@@ -1571,8 +1569,7 @@ def recover_recent_messages(settings: WorkerSettings) -> int:
     except Exception as exc:
         _record_service_failure(settings, "producer", exc)
         raise
-    print(f"recover-recent-messages queued={queued}", flush=True)
-    return queued
+    return _print_scan_result("recover-recent-messages", queued)
 
 
 def consume_once(settings: WorkerSettings) -> int:

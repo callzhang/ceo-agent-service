@@ -107,6 +107,27 @@ def annotate_task_identity(store: Any, items: list[dict[str, Any]]) -> None:
         item["detail_url"] = f"/history/tasks/{task_id}"
 
 
+def _verified_actions(store: Any, task_id: int, current_generation: str) -> list[dict[str, Any]]:
+    """Summarize existing verified effects without exposing provider payloads."""
+    actions = []
+    for row in store.list_verified_candidate_actions(task_id):
+        if not row["provider_receipt_id"]:
+            continue
+        try:
+            result = json.loads(row["provider_result_json"] or "{}")
+        except (TypeError, ValueError):
+            result = {}
+        response = result.get("self_response_status") if isinstance(result, dict) else None
+        actions.append({
+            "operation": row["operation"],
+            "receipt_id": row["provider_receipt_id"],
+            "current": row["execution_generation"] == current_generation,
+            "verified_at": row["updated_at"],
+            "response": response if response in ("accepted", "declined", "tentative", "needsAction") else "",
+        })
+    return actions
+
+
 def build_task_history(store: Any, task_id: int) -> dict[str, Any] | None:
     with store._connect() as db:
         task = db.execute(
@@ -182,6 +203,7 @@ def build_task_history(store: Any, task_id: int) -> dict[str, Any] | None:
             }
             for run in runs
         ],
+        "verified_actions": _verified_actions(store, task_id, current_generation),
         "attempts": [
             {
                 "id": int(attempt["id"]),

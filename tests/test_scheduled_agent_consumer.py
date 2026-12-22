@@ -932,6 +932,34 @@ def test_two_slow_failures_are_not_an_outage_even_when_far_apart(tmp_path):
     assert notifications == []
 
 
+def test_skipped_poll_cannot_clear_incident_but_empty_success_can(tmp_path):
+    from app.agent_cron.commands import ServiceCommandResult
+
+    store = AutoReplyStore(tmp_path / "skip.sqlite3")
+    first = command_task_run(store)
+    source = f"scheduled-task:{first.scheduled_task_id}"
+
+    def fail():
+        raise RuntimeError("unavailable")
+
+    def attempt(minutes, result):
+        now = datetime.now(UTC) + timedelta(minutes=minutes)
+        run = store.create_scheduled_task_run(
+            first.scheduled_task_id, trigger_kind="manual", scheduled_for=now, now=now
+        )
+        return dispatch(store, run, None, registry=commands(lambda: result), now=now)
+
+    dispatch(store, first, None, registry=commands(fail), notification_sender=lambda **kw: None)
+    skipped = attempt(1, ServiceCommandResult("busy", skipped=True))
+    assert skipped.dispatch_status == "skipped"
+    assert skipped.skip_or_error_reason == "busy"
+    assert not skipped.execution_id and not store.has_later_scheduled_service_success(first)
+    assert store.has_unresolved_error(source, SERVICE_COMMAND_FAILED)
+    empty = attempt(2, ServiceCommandResult("busy", (("queued", 0),), True))
+    assert empty.dispatch_status == "dispatched"
+    assert not store.has_unresolved_error(source, SERVICE_COMMAND_FAILED)
+
+
 def test_network_failure_after_scheduler_gap_gets_a_fresh_recovery_window(tmp_path):
     store = AutoReplyStore(tmp_path / "wake.sqlite3")
     first = command_task_run(store)

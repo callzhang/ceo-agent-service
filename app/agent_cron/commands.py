@@ -55,6 +55,17 @@ class ServiceCommandResult:
     summary: str
     producer_counts: tuple[tuple[str, int], ...] | None = None
     complete: bool = False
+    # Counts can be unknown for a successful command. Only the producer
+    # knows whether it actually ran, regardless of the wording of summary.
+    skipped: bool = False
+
+    @classmethod
+    def scan(cls, name: str, queued: int | None, **additional: int) -> ServiceCommandResult:
+        counts = {"queued": queued, **additional} if queued is not None else additional
+        summary = " ".join([name, *(f"{key}={value}" for key, value in counts.items())])
+        if queued is None:
+            return cls(f"{summary} scan_skipped", skipped=True)
+        return cls(summary, tuple(counts.items()), True)
 
     def __post_init__(self) -> None:
         if not isinstance(self.summary, str):

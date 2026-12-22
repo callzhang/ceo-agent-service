@@ -16,8 +16,8 @@ from app.wechat.service import (
 )
 
 
-def _unknown_result(summary: str) -> ServiceCommandResult:
-    return ServiceCommandResult(summary=summary, producer_counts=None, complete=False)
+def _skipped_result(summary: str) -> ServiceCommandResult:
+    return ServiceCommandResult(summary, skipped=True)
 
 
 WECHAT_READER_COMPONENT = "wechat.reader"
@@ -51,7 +51,7 @@ class WechatProduceOnceCommand:
 
     def __call__(self) -> ServiceCommandResult:
         if not wechat_reader_enabled():
-            return _unknown_result("wechat produce-once skipped: reader disabled")
+            return _skipped_result("wechat produce-once skipped: reader disabled")
         if self._reader is None:
             self._reader = self._reader_factory()
         # A skill Reader reports its account on every run; the Reader app's
@@ -64,7 +64,7 @@ class WechatProduceOnceCommand:
                 return self._reader_unavailable(exc)
         state = ready_account_state(self._store)
         if state is None:
-            return _unknown_result("wechat produce-once skipped: no ready WeChat account")
+            return _skipped_result("wechat produce-once skipped: no ready WeChat account")
         account = account_from_state(state)
         try:
             queued = run_produce_once(
@@ -95,7 +95,7 @@ class WechatProduceOnceCommand:
         if not self._reported:
             self._store.record_error("wechat", "", WECHAT_DATA_PERMISSION_REQUIRED, detail)
             self._reported = True
-        return _unknown_result("wechat produce-once paused: data permission required")
+        return _skipped_result("wechat produce-once paused: data permission required")
 
     def _reader_unavailable(self, exc: ReaderIpcError) -> ServiceCommandResult:
         self._consecutive_reader_failures += 1
@@ -113,4 +113,4 @@ class WechatProduceOnceCommand:
                 f"WeChat reader unavailable; producer retrying automatically: {exc}",
             )
             self._reported = True
-        return _unknown_result(f"wechat produce-once reader unavailable: {exc}")
+        return _skipped_result(f"wechat produce-once reader unavailable: {exc}")

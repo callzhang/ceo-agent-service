@@ -56,7 +56,7 @@ def test_disabled_reader_is_a_summary_and_never_touches_the_store(tmp_path, monk
     result = _command(object(), readers=[])()
 
     assert result.summary == "wechat produce-once skipped: reader disabled"
-    assert result.producer_counts is None and not result.complete
+    assert result.skipped and result.producer_counts is None and not result.complete
 
 
 def test_missing_ready_account_is_a_summary_and_reads_nothing(tmp_path, monkeypatch):
@@ -67,7 +67,7 @@ def test_missing_ready_account_is_a_summary_and_reads_nothing(tmp_path, monkeypa
     result = _command(store, readers=readers)()
 
     assert result.summary == "wechat produce-once skipped: no ready WeChat account"
-    assert result.producer_counts is None and not result.complete
+    assert result.skipped and result.producer_counts is None and not result.complete
     assert _error_kinds(store) == []
 
 
@@ -100,7 +100,7 @@ def test_skill_reader_that_cannot_report_its_account_is_reader_unavailable(tmp_p
 
     result = WechatProduceOnceCommand(store, reader_factory=SkillReader)()
     assert result.summary == "wechat produce-once reader unavailable: no backend"
-    assert not result.complete
+    assert result.skipped and not result.complete
 
 
 def test_successful_pass_reports_queued_count_and_marks_reader_healthy(tmp_path, monkeypatch):

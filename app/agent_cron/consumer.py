@@ -200,6 +200,9 @@ class ScheduledTaskTriggerConsumer:
         if command_result is None:
             guard.finish_source(now, status="skipped", reason="covered_by_later_service_success")
             return
+        if command_result.skipped:
+            guard.finish_source(now, status="skipped", reason=command_result.summary)
+            return
         self._store.link_scheduled_task_run_execution(
             run.id, owner=guard.token.owner,
             execution_kind=SERVICE_COMMAND_EXECUTION_KIND, execution_id=command,
