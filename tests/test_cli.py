@@ -5369,7 +5369,7 @@ def test_recover_recent_messages_command_runs_the_widened_producer_pass(
     queued = cli.recover_recent_messages(settings)
 
     assert queued == 4
-    assert calls == [(3, True, None)]
+    assert calls == [(3, True, False)]
     assert capsys.readouterr().out == "recover-recent-messages queued=4\n"
     assert build_parser().parse_args(
         ["recover-recent-messages", "--db", str(tmp_path / "worker.sqlite3")]
@@ -5382,8 +5382,8 @@ def test_calendar_invites_once_command_runs_only_calendar_invitation_producer(
     calls = []
 
     class FakeWorker:
-        def produce_once(self, max_tasks=None, *, recovery=False, calendar_only=False):
-            calls.append((max_tasks, recovery, calendar_only))
+        def produce_calendar_invites(self, *, max_tasks):
+            calls.append(max_tasks)
             return 4
 
     monkeypatch.setattr(cli, "create_worker", lambda settings: FakeWorker())
@@ -5397,7 +5397,7 @@ def test_calendar_invites_once_command_runs_only_calendar_invitation_producer(
     queued = cli.calendar_invites_once(settings)
 
     assert queued == 4
-    assert calls == [(3, False, True)]
+    assert calls == [3]
     assert capsys.readouterr().out == "calendar-invites-once queued=4\n"
     assert build_parser().parse_args(
         ["calendar-invites-once", "--db", str(tmp_path / "worker.sqlite3")]
@@ -5495,6 +5495,10 @@ def test_minute_producer_defers_instead_of_waiting_behind_recovery(
     calls: list[str] = []
 
     class Worker:
+        def produce_calendar_invites(self, *, max_tasks):
+            assert max_tasks == 1
+            return 2
+
         def produce_once(self, max_tasks=None, *, recovery=False, calendar_only=None):
             label = "recovery" if recovery else "fast"
             calls.append(label)
@@ -5524,6 +5528,7 @@ def test_minute_producer_defers_instead_of_waiting_behind_recovery(
         minute.join(timeout=0.5)
         assert not minute.is_alive(), "minute scan must not queue behind recovery"
         assert result == ["produce-once deferred=producer_busy"]
+        assert registry.run("calendar-invites-once") == "calendar-invites-once queued=2"
         assert calls == ["recovery"]
     finally:
         release_recovery.set()
@@ -7962,6 +7967,10 @@ def test_service_command_registry_binds_the_catalog_to_service_operations(
     calls: list[object] = []
 
     class Worker:
+        def produce_calendar_invites(self, *, max_tasks):
+            calls.append(("calendar", max_tasks))
+            return 3
+
         def produce_once(self, max_tasks=None, *, recovery=False, calendar_only=None):
             calls.append((max_tasks, recovery, calendar_only))
             return 3
@@ -7990,7 +7999,7 @@ def test_service_command_registry_binds_the_catalog_to_service_operations(
     assert registry.run("recover-recent-messages") == (
         "recover-recent-messages queued=3 dingtalk_todos_closed=0"
     )
-    assert calls == [(7, False, False), (7, False, True), (7, True, None)]
+    assert calls == [(7, False, False), ("calendar", 7), (7, True, False)]
     wechat = registry._implementations["wechat-produce-once"]
     assert isinstance(wechat, WechatProduceOnceCommand)
     # The registry wires the real reader_factory default; avoid running it

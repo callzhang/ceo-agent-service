@@ -14962,7 +14962,7 @@ def test_single_chat_recovery_does_not_coalesce_across_current_user_context(
     ]
 
 
-def test_single_chat_recovery_keeps_unseen_message_and_calendar_invitation(
+def test_message_only_recovery_leaves_calendar_invitation_to_calendar_scan(
     tmp_path: Path, monkeypatch
 ):
     seen_anchor = message("已经处理过", message_id="msg-seen-anchor", single_chat=True)
@@ -15006,12 +15006,11 @@ def test_single_chat_recovery_keeps_unseen_message_and_calendar_invitation(
     worker.store.upsert_conversation("cid-1", "吴婷", True)
     worker.store.mark_seen("msg-seen-anchor", "cid-1")
 
-    assert worker.produce_once(recovery=True, calendar_only=False) == 2
+    assert worker.produce_once(recovery=True, calendar_only=False) == 1
 
     tasks = sorted(worker.store.list_reply_tasks(limit=10), key=lambda task: task.id)
     assert [task.trigger_message_id for task in tasks] == [
         "msg-missed-message",
-        "msg-missed-calendar-invitation",
     ]
 
 
@@ -17677,3 +17676,53 @@ def test_retryable_context_refresh_infra_failures_do_not_exhaust_task_attempts(
         assert current.status == 'pending'
         assert current.error == 'agent_context_refresh_failed'
     assert worker.store.claim_reply_tasks(1,now='2099-01-02 00:00:00')
+
+
+def test_direct_calendar_scan_pages_without_chat_and_deduplicates_instances(tmp_path, monkeypatch):
+    dws = FakeDws([], {})
+    worker = make_worker(tmp_path, dws, FakeCodex([]), monkeypatch)
+    event = DwsCalendarEvent(
+        event_id="series_1", title="Design", organizer="Alex",
+        start_time="2026-05-13T11:00:00-07:00", end_time="2026-05-13T12:00:00-07:00",
+        status="confirmed", self_response_status="needsAction",
+    )
+    other = event.model_copy(update={"event_id": "series_2"})
+    def page(*, start, end, cursor):
+        if cursor:
+            assert cursor == "next"
+            return dict(events=[event, other], has_more=False)
+        return dict(events=[
+            event,
+            event.model_copy(update={"event_id": "cancel", "status": "cancelled"}),
+            event.model_copy(update={"event_id": "mine", "organizer_details": {"self": True}}),
+            event.model_copy(update={"event_id": "old", "end_time": "2026-05-12T12:00:00-07:00"}),
+            *[event.model_copy(update={"event_id": state, "self_response_status": state})
+              for state in ("accepted", "declined", "tentative", "")],
+        ], has_more=True, next_cursor="next")
+    monkeypatch.setattr(dws, "list_calendar_events_page", page, raising=False)
+    monkeypatch.setattr(dws, "list_unread_conversations", lambda **kw: pytest.fail("chat"))
+    assert worker.produce_calendar_invites(max_tasks=1) == 1
+    assert worker.produce_calendar_invites(max_tasks=1) == 1
+    assert worker.produce_calendar_invites(max_tasks=1) == 0
+    tasks = worker.store.list_reply_tasks(statuses=("pending",), limit=10)
+    assert len(tasks) == 2
+    triggers = [DingTalkMessage.model_validate_json(t.trigger_message_json) for t in tasks]
+    assert {worker._raw_calendar_event_id(m) for m in triggers} == {"series_1", "series_2"}
+    assert all(worker._is_service_task_trigger(m) and worker._is_calendar_message(m) for m in triggers)
+    assert dws.calendar_responses == []
+    original = next(t for t in tasks if t.trigger_message_id == "calendar:series_1")
+    claimed = worker.store.claim_reply_task(original.id)
+    worker.store.complete_reply_task(original.id, expected_execution_generation=claimed.execution_generation)
+    assert worker.produce_calendar_invites() == 0
+    event = event.model_copy(update={"start_time": "2026-05-13T11:30:00-07:00"})
+    assert worker.produce_calendar_invites() == 1
+    assert worker.produce_calendar_invites() == 0
+
+
+def test_direct_calendar_scan_reports_incomplete_listing(tmp_path, monkeypatch):
+    dws = FakeDws([], {})
+    worker = make_worker(tmp_path, dws, FakeCodex([]), monkeypatch)
+    monkeypatch.setattr(dws, "list_calendar_events_page",
+                        lambda **kw: dict(events=[], has_more=True, next_cursor="loop"), raising=False)
+    with pytest.raises(ValueError, match="cursor"):
+        worker.produce_calendar_invites(max_tasks=3)

@@ -1031,34 +1031,23 @@ def _service_command_registry(
     # will make the same idempotent discovery after recovery completes.
     dingtalk_producer_lock = threading.Lock()
 
-    def run_fast_producer(
-        command_name: str, *, calendar_only: bool
-    ) -> ServiceCommandResult:
+    def produce_once_command() -> ServiceCommandResult:
         if not dingtalk_producer_lock.acquire(blocking=False):
-            return ServiceCommandResult(
-                f"{command_name} deferred=producer_busy", None, False,
-            )
+            return ServiceCommandResult("produce-once deferred=producer_busy", None, False)
         try:
-            queued = reply_worker.produce_once(
-                max_tasks=settings.max_batches,
-                calendar_only=calendar_only,
-            )
+            queued = reply_worker.produce_once(max_tasks=settings.max_batches, calendar_only=False)
         finally:
             dingtalk_producer_lock.release()
-        return ServiceCommandResult(
-            f"{command_name} queued={queued}", (("queued", queued),), True,
-        )
-
-    def produce_once_command() -> ServiceCommandResult:
-        return run_fast_producer("produce-once", calendar_only=False)
+        return ServiceCommandResult(f"produce-once queued={queued}", (("queued", queued),), True)
 
     def calendar_invites_once_command() -> ServiceCommandResult:
-        return run_fast_producer("calendar-invites-once", calendar_only=True)
+        queued = reply_worker.produce_calendar_invites(max_tasks=settings.max_batches)
+        return ServiceCommandResult(f"calendar-invites-once queued={queued}", (("queued", queued),), True)
 
     def recover_recent_messages_command() -> ServiceCommandResult:
         with dingtalk_producer_lock:
             queued = reply_worker.produce_once(
-                recovery=True,
+                recovery=True, calendar_only=False,
                 max_tasks=settings.max_batches,
             )
         closed = scan_completed_dingtalk_todos_command(settings)
@@ -1560,11 +1549,10 @@ def produce_once(settings: WorkerSettings) -> int:
 
 
 def calendar_invites_once(settings: WorkerSettings) -> int:
-    """Discover new DingTalk calendar invitation cards once."""
+    """Discover pending DingTalk calendar invitations once."""
     try:
-        queued = create_worker(settings).produce_once(
+        queued = create_worker(settings).produce_calendar_invites(
             max_tasks=settings.max_batches,
-            calendar_only=True,
         )
     except Exception as exc:
         _record_service_failure(settings, "calendar_invitation_producer", exc)
@@ -1578,7 +1566,7 @@ def recover_recent_messages(settings: WorkerSettings) -> int:
     try:
         queued = create_worker(settings).produce_once(
             max_tasks=settings.max_batches,
-            recovery=True,
+            recovery=True, calendar_only=False,
         )
     except Exception as exc:
         _record_service_failure(settings, "producer", exc)

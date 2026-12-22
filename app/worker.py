@@ -1023,6 +1023,71 @@ class DingTalkAutoReplyWorker:
     def _host_matches(host: str, suffixes: tuple[str, ...]) -> bool:
         return any(host == suffix or host.endswith(f".{suffix}") for suffix in suffixes)
 
+    def produce_calendar_invites(self, *, max_tasks: int | None = None) -> int:
+        """Read pending instances from the primary calendar, independent of chat."""
+        if max_tasks == 0 or not self.feature_registry.feature_enabled("calendar_invite"):
+            return 0
+        now = self._now().astimezone(DINGTALK_MESSAGE_TIME_ZONE)
+        principal = self.store.get_current_user_id() or ""
+        cursor = ""
+        cursors: set[str] = set()
+        invitations: dict[str, DwsCalendarEvent] = {}
+        while True:
+            page = self.dws.list_calendar_events_page(
+                start=now.isoformat(timespec="seconds"),
+                end=(now + timedelta(days=7)).isoformat(timespec="seconds"),
+                cursor=cursor,
+            )
+            for event in page["events"]:
+                if (event.self_response_status != "needsAction"
+                        or not self._calendar_event_is_active(event)
+                        or event.is_organized_by(principal)):
+                    continue
+                end = self._parse_calendar_time(event.end_time)
+                if not event.event_id or end is None:
+                    raise ValueError("pending calendar invitation missing event ID or end time")
+                if end.tzinfo is None:
+                    end = end.replace(tzinfo=now.tzinfo)
+                if end > now:
+                    invitations[event.event_id] = event
+            if page["has_more"] is False:
+                break
+            cursor = page.get("next_cursor")
+            if not cursor or cursor in cursors:
+                raise ValueError("incomplete calendar listing: missing or repeated cursor")
+            cursors.add(cursor)
+
+        queued = 0
+        for event in invitations.values():
+            # Stable instance identity, independent of scan time and Cron run.
+            key = f"calendar:{event.event_id}"
+            text = (
+                f"[日程] {event.title}\n{event.start_time} — {event.end_time}\n"
+                f"组织者：{event.organizer}\n{event.description}"
+            ).strip()
+            trigger = DingTalkMessage(
+                open_conversation_id=key, open_message_id=key,
+                conversation_title=event.title, single_chat=False,
+                sender_name=event.organizer, message_type="calendar",
+                create_time=now.strftime(DINGTALK_TIME_FORMAT), content=text,
+                raw_payload={"service_task": True, "source": "calendar_invite",
+                             "calendarEvent": event.model_dump(mode="json")},
+            )
+            fields = dict(
+                conversation_id=key, conversation_title=event.title, single_chat=False,
+                trigger_message_id=key, trigger_create_time=trigger.create_time,
+                trigger_sender=event.organizer, trigger_text=text,
+                trigger_message_json=self._scheduled_trigger_message_json(trigger),
+                channel="dingtalk",
+            )
+            if (self.store.enqueue_reply_task(**fields)
+                    or self.store.requeue_terminal_reply_task_for_revised_trigger(**fields)):
+                queued += 1
+                if max_tasks is not None and queued >= max_tasks:
+                    break
+        self.store.set_service_state(CALENDAR_INVITE_FAST_PATH_CHECKED_AT_STATE_KEY, now.astimezone(timezone.utc).isoformat())
+        return queued
+
     def produce_once(
         self,
         max_tasks: int | None = None,
@@ -1035,9 +1100,8 @@ class DingTalkAutoReplyWorker:
         The fast pass reads only what DingTalk reports as unread.  The recovery
         pass is its own scheduled service command, so the caller — not an
         elapsed interval — decides which of the two runs.  Scheduled calls set
-        ``calendar_only`` explicitly so calendar invitation cards use their own
-        Trigger. Recovery and the unqualified one-shot runner retain combined
-        message-and-calendar behavior.
+        ``calendar_only=False`` for both passes. The scheduled calendar scan
+        uses produce_calendar_invites instead.
         """
         if max_tasks == 0:
             return 0
@@ -1149,7 +1213,7 @@ class DingTalkAutoReplyWorker:
                     conversation,
                     [*context_messages, *unread_messages],
                 )
-            if recovery and context_messages:
+            if recovery and context_messages and calendar_only is not False:
                 queued_tasks += self._requeue_revised_seen_calendar_messages(
                     conversation,
                     context_messages,
@@ -1179,7 +1243,7 @@ class DingTalkAutoReplyWorker:
                 conversation,
                 candidate_source_messages,
             )
-            if calendar_only is not None and not recovery:
+            if calendar_only is not None:
                 candidates = [
                     message
                     for message in candidates

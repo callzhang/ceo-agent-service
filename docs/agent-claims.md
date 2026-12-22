@@ -55,7 +55,6 @@ reverts committed work they did not author.
    anything conflicts. Every other use of stash stays forbidden.
 
 ## Current claims
-| codex-direct-calendar-20261222 | app/cli.py, app/worker.py, tests/test_worker.py, tests/test_cli.py, docs/architecture.md, docs/runtime-mechanism.md | Direct pending calendar discovery independent of message scans | 2026-12-22 |
 
 
 
