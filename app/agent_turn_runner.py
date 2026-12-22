@@ -83,6 +83,7 @@ from app.leak_check import (
     redact_credentials,
     redact_forbidden_leak_markers,
 )
+from app.codex_role_commands import without_unavailable_ocr
 from app.process_runner import ProcessRunResult, run_process_with_idle_timeout
 from app.store import (
     AgentRole,
@@ -1400,15 +1401,26 @@ class AgentTurnProcess(Generic[ResultT]):
                             and run.role is AgentRole.CONSUMER
                             else {}
                         )
-                        process = self.executor(
-                            command,
-                            prompt=executor_prompt,
-                            env=command_env,
-                            total_timeout_seconds=TOTAL_TIMEOUT_SECONDS,
-                            idle_timeout_seconds=IDLE_TIMEOUT_SECONDS,
-                            on_stdout_line=persist_line,
-                            **run_options,
-                        )
+                        started = time.monotonic()
+
+                        def execute_cli(argv, budget):
+                            return self.executor(
+                                argv, prompt=executor_prompt, env=command_env,
+                                total_timeout_seconds=budget,
+                                idle_timeout_seconds=IDLE_TIMEOUT_SECONDS,
+                                on_stdout_line=persist_line, **run_options,
+                            )
+
+                        process = execute_cli(command, TOTAL_TIMEOUT_SECONDS)
+                        degraded = without_unavailable_ocr(command, process)
+                        remaining = TOTAL_TIMEOUT_SECONDS - (time.monotonic() - started)
+                        if degraded is not None and remaining > 0:
+                            self.store.append_agent_run_event(run.id, {
+                                "type": "runtime.ocr.startup_failed",
+                                "runtime_attempt_id": active_attempt.id,
+                                "reason": "ai_services_initialization_failed",
+                            }, owner=self.owner)
+                            process = execute_cli(degraded, remaining)
                         self.store.append_agent_run_event(run.id, {"type": "runtime.prompt.invoked",
                             "runtime_attempt_id": active_attempt.id}, owner=self.owner)
                 except FridayRuntimeError as exc:

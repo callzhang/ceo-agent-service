@@ -187,6 +187,20 @@ def inherited_native_server_names() -> tuple[str, ...]:
     return tuple(sorted(servers))
 
 
+_OA_OCR_READY = "mcp_servers.ai_services.required=true"
+
+
+def without_unavailable_ocr(command: list[str], process) -> list[str] | None:
+    """Only a failed thread start with no turn events is safe to retry."""
+    if (_OA_OCR_READY not in command or not process.returncode or process.timed_out
+            or process.stdout.strip()
+            or not re.search(r"^Error: thread/start: .*required MCP servers failed to initialize: ai_services:",
+                             process.stderr, re.MULTILINE)):
+        return None
+    return ["mcp_servers.ai_services.enabled=false" if arg == _OA_OCR_READY else arg
+            for arg in command]
+
+
 def make_role_agent_command(
     command: list[str],
     *,
@@ -292,6 +306,9 @@ def make_role_agent_command(
             while flag in command:
                 index = command.index(flag)
                 del command[index:index + 2]
+    # Codex can freeze the optional tool catalog while OAuth is still connecting.
+    if purpose_name == "oa" and "ai_services" in configured_names:
+        options.extend(("-c", _OA_OCR_READY))
     for name in sorted(configured_names):
         if name != "agent_cli":
             if role != "consumer" and AUDIT_DISABLED_MCP_TOOLS.get(name):

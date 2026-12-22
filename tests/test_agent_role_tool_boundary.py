@@ -698,3 +698,35 @@ def test_audit_command_is_unchanged_by_the_consumer_tool_surface(
     for feature in ("apps", "plugins", "remote_plugin", "multi_agent", "computer_use"):
         assert f"features.{feature}=false" in audit
     assert 'mcp_servers.memory_connector.disabled_tools=["memory_write", "memory_delete", "document_upload", "upload_file", "recall_feedback", "rsi_execution_create", "rsi_execution_cancel", "rsi_execution_append_evidence", "rsi_execution_clarification_answer", "rsi_recipe_create", "rsi_recipe_test"]' in audit
+
+
+def test_oa_waits_for_configured_ocr_only_before_thread_start(tmp_path, monkeypatch):
+    from app.codex_role_commands import without_unavailable_ocr
+    from app.process_runner import ProcessRunResult
+
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    required = "mcp_servers.ai_services.required=true"
+    error = ("Error: thread/start: thread/start failed: error creating thread: "
+             "required MCP servers failed to initialize: ai_services: timeout")
+    for role in ("audit", "consumer"):
+        for purpose in ("oa", "general"):
+            command = _codex_command()
+            if role == "consumer":
+                make_consumer_agent_command(command, task_workspace=str(tmp_path), purpose_name=purpose)
+            else:
+                make_audit_agent_command(command, purpose_name=purpose)
+            assert (required in command) == (purpose == "oa")
+            failure = ProcessRunResult(1, "", error)
+            retry = without_unavailable_ocr(command, failure)
+            if purpose == "general":
+                assert retry is None
+                continue
+            assert "mcp_servers.ai_services.enabled=false" in retry
+            assert without_unavailable_ocr(retry, failure) is None
+            for result in (
+                ProcessRunResult(1, '{"type":"thread.started"}', error),
+                ProcessRunResult(1, "", error, timed_out=True),
+                ProcessRunResult(1, "", error.replace("ai_services", "other")),
+                ProcessRunResult(0, "", error),
+            ):
+                assert without_unavailable_ocr(command, result) is None
