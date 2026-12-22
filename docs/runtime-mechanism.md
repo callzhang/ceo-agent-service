@@ -808,6 +808,10 @@ load receipt 和 Skill revision 证据；是否需要代码提交由原有 Store
 Feedback API 是现有本地后端边界内的操作接口，供 Workbench 和仓库 Agent 共用；它不对
 公网暴露，也不增加 feedback 专用鉴权或第二套 Agent 流程。
 
+Attempt 反馈由 `AutoReplyStore.record_reply_feedback` 统一写入：非空反馈会在同一事务内同时保存
+Attempt 的评语、`feedback_events` 源事件和唯一 `feedback_processing` Task。控制台、旧表单、CLI
+等入口因此共享同一条自我迭代触发路径；反馈写入成功就不会留下“只保存评语、没有迭代任务”的孤立状态。
+
 反馈 intake、列表和待处理数读使用实际 native Store。
 首次 event upsert 在同一事务中创建唯一 `feedback_processing` Task 和对应 detail，
 并依据源 event 当前 `resolved_at` 初始化 Task 状态；重复 upsert 按既有冲突规则更新源 event 并更新 Task.updated_at。新 detail 的 `resolved_at` 使用源 SQL 的 `coalesce(resolved_at, '')`，按原 SQLite 值和存储类型复制；因此空 BLOB 与空格等空白 TEXT 仍保留其原值。Task 状态空值分类沿用 SQLite `trim(resolved_at) <> ''`：新建时空值对应 `pending`，非空值对应 `resolved`。若更新后的 source `resolved_at` 按该表达式非空，则现有 Task 状态变为

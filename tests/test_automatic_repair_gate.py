@@ -228,6 +228,48 @@ def test_user_feedback_sync_claim_restart_and_result_readback(store, tmp_path):
     assert result["processing_task_id"] == entry["task_id"]
 
 
+def test_record_reply_feedback_durably_triggers_self_iteration(store, tmp_path):
+    from app.automatic_repair_contracts import FEEDBACK_REPAIR_CONTRACT
+    from app.feedback_repair import FeedbackRepairQueue
+
+    store.set_feedback_iteration_enabled(True)
+    task = store.ensure_reply_task(
+        conversation_id="feedback-conversation", conversation_title="Feedback",
+        single_chat=True, trigger_message_id="feedback-message",
+        trigger_create_time="2026-12-22 00:00:00", trigger_sender="Derek",
+        trigger_text="Review this result",
+    )
+    attempt_id = store.record_reply_attempt(
+        conversation_id=task.conversation_id,
+        conversation_title=task.conversation_title,
+        trigger_message_id=task.trigger_message_id,
+        trigger_sender=task.trigger_sender,
+        trigger_text=task.trigger_text,
+        action="reply", sensitivity_kind="normal", send_status="sent",
+    )
+
+    assert store.record_reply_feedback(
+        attempt_id, feedback="The answer missed the requested correction",
+    )
+    item = store.get_feedback_processing_item(f"manual:{attempt_id}")
+    assert item is not None and item.status == "pending"
+    assert store.get_feedback_event(f"manual:{attempt_id}").comment == (
+        "The answer missed the requested correction"
+    )
+
+    coordinator = AutomaticRepairCoordinator(
+        store, repository=tmp_path / "dev", interval_seconds=0,
+        user_feedback=FeedbackRepairQueue(store, sync=lambda *_args, **_kwargs: 0),
+        pr_reader=lambda _branch: [],
+    )
+    coordinator.run_once()
+    item = store.get_feedback_processing_item(f"manual:{attempt_id}")
+    assert item.status == "processing"
+    entry = get_repair(store, "user_feedback", item.current_round_id)
+    assert entry["turn_ids"]
+    assert store.get_turn_result_contract(entry["turn_ids"][0]) == FEEDBACK_REPAIR_CONTRACT
+
+
 def test_user_feedback_delivery_check_does_not_reenqueue_the_original(store):
     from app.feedback_repair import FeedbackRepairQueue
     from app.automatic_repair_store import save_repair

@@ -13120,55 +13120,62 @@ class AutoReplyStore(
         raw_json: str = "{}",
     ) -> None:
         with self._connect() as db:
-            upsert_feedback_event(db, {
+            self._upsert_feedback_event_in_connection(db, {
                 "key": key, "feedback_token": feedback_token, "rating": rating,
                 "rating_label": rating_label, "comment": comment,
                 "original_text": original_text, "reply_text": reply_text,
                 "source": source, "received_at": received_at, "raw_json": raw_json,
             })
-            existing = db.execute(
-                "select task_id from feedback_processing_items where feedback_key=?",
+
+    def _upsert_feedback_event_in_connection(
+        self, db: sqlite3.Connection, values: dict[str, object],
+    ) -> None:
+        """Persist a feedback event and its native processing task atomically."""
+        key = str(values["key"])
+        upsert_feedback_event(db, values)
+        existing = db.execute(
+            "select task_id from feedback_processing_items where feedback_key=?",
+            (key,),
+        ).fetchone()
+        if existing is None:
+            event = db.execute(
+                f"select resolved_at,trim(resolved_at)<>'' as is_resolved "
+                f"from ({FEEDBACK_EVENT_SQL}) where key=?",
                 (key,),
             ).fetchone()
-            if existing is None:
-                event = db.execute(
-                    f"select resolved_at,trim(resolved_at)<>'' as is_resolved "
-                    f"from ({FEEDBACK_EVENT_SQL}) where key=?",
-                    (key,),
-                ).fetchone()
-                status = "resolved" if event and event["is_resolved"] else "pending"
-                task_timestamp = str(db.execute("select current_timestamp").fetchone()[0])
-                task = task_entity_storage.create_task(
-                    db,
-                    values={
-                        "kind": "feedback_processing",
-                        "status": status,
-                        "created_at": task_timestamp,
-                        "updated_at": task_timestamp,
-                    },
-                )
+            status = "resolved" if event and event["is_resolved"] else "pending"
+            task_timestamp = str(db.execute("select current_timestamp").fetchone()[0])
+            task = task_entity_storage.create_task(
+                db,
+                values={
+                    "kind": "feedback_processing",
+                    "status": status,
+                    "created_at": task_timestamp,
+                    "updated_at": task_timestamp,
+                },
+            )
+            db.execute(
+                "insert into feedback_processing_items(task_id,feedback_key,batch_id,current_round_id) values(?,?,?,0)",
+                (task["id"], key, ""),
+            )
+        else:
+            event = db.execute(
+                f"select resolved_at,trim(resolved_at)<>'' as is_resolved "
+                f"from ({FEEDBACK_EVENT_SQL}) where key=?",
+                (key,),
+            ).fetchone()
+            if event and event["is_resolved"]:
                 db.execute(
-                    "insert into feedback_processing_items(task_id,feedback_key,batch_id,current_round_id) values(?,?,?,0)",
-                    (task["id"], key, ""),
+                    "update tasks set status='resolved',updated_at=current_timestamp "
+                    "where id=? and kind='feedback_processing'",
+                    (existing["task_id"],),
                 )
             else:
-                event = db.execute(
-                    f"select resolved_at,trim(resolved_at)<>'' as is_resolved "
-                    f"from ({FEEDBACK_EVENT_SQL}) where key=?",
-                    (key,),
-                ).fetchone()
-                if event and event["is_resolved"]:
-                    db.execute(
-                        "update tasks set status='resolved',updated_at=current_timestamp "
-                        "where id=? and kind='feedback_processing'",
-                        (existing["task_id"],),
-                    )
-                else:
-                    db.execute(
-                        "update tasks set updated_at=current_timestamp "
-                        "where id=? and kind='feedback_processing'",
-                        (existing["task_id"],),
-                    )
+                db.execute(
+                    "update tasks set updated_at=current_timestamp "
+                    "where id=? and kind='feedback_processing'",
+                    (existing["task_id"],),
+                )
 
     @staticmethod
     def _feedback_processing_round_pointer(
@@ -17168,7 +17175,43 @@ class AutoReplyStore(
                 "corrected_reply_text": corrected_reply_text,
                 "reviewed_at": now, "updated_at": now,
             })
-            return cursor.rowcount == 1
+            if cursor.rowcount != 1:
+                return False
+            # Feedback entered through the Store/CLI path must have the same
+            # self-iteration trigger as feedback entered through the console.
+            # Keep the attempt update, source event and processing task in one
+            # transaction so a crash cannot leave feedback recorded without a
+            # durable iteration request.
+            if feedback.strip():
+                attempt = db.execute(
+                    f"select * from ({REPLY_ATTEMPT_COMMON_SQL}) where id=?",
+                    (attempt_id,),
+                ).fetchone()
+                if attempt is None:
+                    return False
+                sent = db.execute(
+                    f"select feedback_token from ({SENT_REPLY_SQL}) "
+                    "where conversation_id=? and trigger_message_id=? "
+                    "order by id desc limit 1",
+                    (attempt["conversation_id"], attempt["trigger_message_id"]),
+                ).fetchone()
+                feedback_token = (
+                    str(sent["feedback_token"] or "").strip()
+                    if sent is not None else ""
+                ) or f"manual-attempt:{attempt_id}"
+                self._upsert_feedback_event_in_connection(db, {
+                    "key": f"manual:{attempt_id}",
+                    "feedback_token": feedback_token,
+                    "rating": "",
+                    "rating_label": "用户反馈",
+                    "comment": feedback,
+                    "original_text": attempt["trigger_text"] or "",
+                    "reply_text": attempt["final_reply_text"] or attempt["draft_reply_text"] or "",
+                    "source": "workbench",
+                    "received_at": datetime.now(timezone.utc).isoformat(),
+                    "raw_json": "{}",
+                })
+            return True
 
     def close_needs_human_task_with_decision(
         self, task_id: int, *, decision: str

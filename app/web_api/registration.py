@@ -960,8 +960,6 @@ def register_console_routes(
             corrected_reply_text=str(payload.get("corrected_reply") or ""),
         ):
             return JSONResponse({"ok": False, "code": "not_found", "message": "Attempt not found", "details": {}}, status_code=404)
-        from app.audit_web import _record_feedback_event_for_attempt
-        _record_feedback_event_for_attempt(store, attempt_id, feedback)
         return command_result(message="反馈已保存")
 
     @app.get("/api/console/reply-tasks/{task_id}")
