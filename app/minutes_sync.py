@@ -374,6 +374,8 @@ def _started_at(basic: dict[str, Any]) -> datetime:
 def _duration(basic: dict[str, Any]) -> timedelta | None:
     raw = basic.get("duration")
     try:
+        if raw is None:
+            return timedelta(microseconds=int(basic.get("durationMicros")))
         return timedelta(milliseconds=int(raw))
     except (TypeError, ValueError):
         return None
@@ -388,7 +390,7 @@ def should_request_access(duration: timedelta | None) -> bool:
     return duration is not None and duration >= RESTRICTED_MINUTE_MINIMUM_DURATION
 
 
-def _is_restricted_minute_error(error: DwsError) -> bool:
+def _is_restricted_minute_error(error: DwsError, *, archive_info: bool = False) -> bool:
     """Read provider denial for a single minute, never a credential failure."""
     if error.server_key != MINUTES_SERVER_KEY or error.needs_login or error.needs_authorization:
         return False
@@ -399,10 +401,13 @@ def _is_restricted_minute_error(error: DwsError) -> bool:
         detail = json.loads(message)
     except json.JSONDecodeError:
         return False
-    return (
-        isinstance(detail, dict)
-        and detail.get("errorCode") == "0002"
-        and detail.get("errorMsg") == "permission not true"
+    if not isinstance(detail, dict):
+        return False
+    denial = (detail.get("errorCode"), detail.get("errorMsg"))
+    # The original page shows an access panel for this metadata response.
+    # Defer the read only. It does not establish a valid request recipient.
+    return denial == ("0002", "permission not true") or (
+        archive_info and denial == ("1086", "none")
     )
 
 
@@ -597,7 +602,9 @@ def _sync_minutes_once(
         transcript_error = ""
         summary_error = ""
         try:
+            reading_info = True
             basic_payload = dws.get_minutes_info(task_uuid)
+            reading_info = False
             basic = (basic_payload or {}).get("result") or {}
             summary, summary_error = _read_summary_with_retry(dws, task_uuid)
             try:
@@ -622,7 +629,7 @@ def _sync_minutes_once(
             failures.append((task_uuid, f"summary_shape_unknown:{exc}"[:200]))
             continue
         except DwsError as exc:
-            if not _is_restricted_minute_error(exc):
+            if not _is_restricted_minute_error(exc, archive_info=reading_info):
                 failed += 1
                 detail = f"dws_error:{exc}"
                 if summary_error:

@@ -884,13 +884,19 @@ def test_both_spellings_of_the_refusal_mean_the_same_restricted_minute(
     assert _cursor(store)["permission_pending_ids"] == ["coded", "lower"]
 
 
-def test_structured_denial_without_readable_metadata_stays_pending_until_granted(tmp_path):
+@pytest.mark.parametrize("denial,short_duration", [
+    ('{"errorCode":"0002","errorMsg":"permission not true"}', {"duration": 120000}),
+    ('{"errorCode":"1086","errorMsg":"none"}', {"durationMicros": 256034000}),
+])
+def test_structured_denial_without_readable_metadata_stays_pending_until_granted(
+    tmp_path, denial, short_duration,
+):
     store = _store(tmp_path)
     archive_dir = tmp_path / "AI听记"
     dws = FakeDws(
-        [{"taskUuid": "long"}, {"taskUuid": "short", "duration": 120000}],
+        [{"taskUuid": "long"}, {"taskUuid": "short", **short_duration}],
         errors={
-            task_uuid: _restricted('{"errorCode":"0002","errorMsg":"permission not true"}')
+            task_uuid: _restricted(denial)
             for task_uuid in ("long", "short")
         },
     )
@@ -1141,3 +1147,16 @@ def test_sync_minutes_once_command_distinguishes_permission_wait_from_processing
             sync_minutes_once_command(settings, return_result=True)
     else:
         assert sync_minutes_once_command(settings, return_result=True) == result
+
+def test_metadata_denial_only_defers_archive_not_access_requests(tmp_path):
+    from app.minutes_access import _readable
+
+    denied = _restricted('{"errorCode":"1086","errorMsg":"none"}')
+    dws = FakeDws(
+        [{"taskUuid": "long", "durationMicros": 300000000}, {"taskUuid": "unknown"}],
+        errors={"long": denied, "unknown": _restricted('{"errorCode":"1086","errorMsg":"other"}')},
+    )
+    result = sync_minutes_once(_store(tmp_path), dws, archive_dir=tmp_path / "archive")
+    assert result.permission_pending == result.failed == 1
+    assert result.failures[0][0] == "unknown"
+    assert _readable(dws, "long") is None
