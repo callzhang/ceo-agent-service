@@ -70,14 +70,33 @@ def test_replaced_trigger_cleans_old_message(setup):
     assert provider.calls[-1] == ('add', 'm2')
 
 
-def test_failed_remove_survives_restart_for_retry(setup):
+@pytest.fixture
+def clock(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr("app.processing_reaction.time", lambda: now[0], raising=False)
+    return now
+
+
+def test_failed_remove_survives_restart_for_retry(setup, clock):
     store, provider, progress = setup
     progress.start('c1', 'm1')
     provider.reject = True
     progress.finish('c1', 'm1')
+    restarted = ProcessingReaction(AutoReplyStore(store.path), provider)
+    restarted.sync()
+    restarted.finish("c1", "m1")
+    assert provider.calls.count(("remove", "m1")) == 1
+    clock[0] += 60
+    restarted.sync()
+    assert provider.calls.count(("remove", "m1")) == 2
     provider.reject = False
-    ProcessingReaction(AutoReplyStore(store.path), provider).sync()
-    assert provider.calls[-1] == ('remove', 'm1')
+    clock[0] += 119
+    restarted.sync()
+    assert provider.calls.count(("remove", "m1")) == 2
+    clock[0] += 1
+    restarted.sync()
+    assert provider.calls.count(("remove", "m1")) == 3
+    assert not store.get_service_state(progress._key("c1", "m1"))
 
 
 @pytest.mark.parametrize(
@@ -94,7 +113,7 @@ def test_failed_remove_survives_restart_for_retry(setup):
     ],
 )
 def test_reconcile_legacy_progress_only_with_exact_provider_absence(
-    setup, source_conversation, returned_message, replies, settled,
+    setup, source_conversation, returned_message, replies, settled, clock,
 ):
     store, provider, progress = setup
     provider.reject = True
@@ -118,6 +137,7 @@ def test_reconcile_legacy_progress_only_with_exact_provider_absence(
 
     provider.read_exact_message_by_id = read_source
     provider.list_message_emotion_replies = read_replies
+    clock[0] += 60
     progress.sync()
     key = progress._key('c1', 'm1')
     saved = json.loads(store.get_service_state(key))
@@ -144,13 +164,19 @@ def test_reconcile_legacy_progress_only_with_exact_provider_absence(
     assert json.loads(store.get_service_state(key)) == saved
 
 
-def test_interrupted_add_intent_resumes(setup):
+def test_interrupted_add_intent_resumes(setup, clock):
     store, provider, progress = setup
     provider.reject = True
     progress.start('c1', 'm1')
     provider.reject = False
-    ProcessingReaction(AutoReplyStore(store.path), provider).sync()
-    assert provider.calls[-1] == ('add', 'm1')
+    restarted = ProcessingReaction(AutoReplyStore(store.path), provider)
+    restarted.sync()
+    assert provider.calls.count(("add", "m1")) == 1
+    clock[0] += 60
+    restarted.sync()
+    assert provider.calls.count(("add", "m1")) == 2
+    restarted.finish("c1", "m1")
+    assert provider.calls[-1] == ("remove", "m1")
     assert len([c for c in provider.calls if c[0] == 'create']) == 1
 
 

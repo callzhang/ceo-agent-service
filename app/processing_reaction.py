@@ -6,7 +6,9 @@ import json
 import logging
 from datetime import datetime, timezone
 from threading import RLock
+from time import time
 
+from app.external_retry import retry_delay_seconds
 from app.state_definitions import state_projection
 from app.state_storage import update_state_rows
 from app.task_entity_storage import get_task
@@ -46,6 +48,19 @@ class ProcessingReaction:
         self.store.set_service_state(TEMPLATE_KEY, json.dumps(template, ensure_ascii=False))
         return template
 
+    def _begin_attempt(self, key, state, *, removing):
+        """Persist the next retry before I/O, including across restarts."""
+        now = time()
+        same_intent = state['removing'] == removing
+        if same_intent and now < state.get('retry_at', 0):
+            return None
+        previous = state.get('retry_delay', 0) if same_intent else 0
+        delay = retry_delay_seconds(previous, 1) if previous else 60
+        state.update(removing=removing, retry_delay=delay, retry_at=now + delay)
+        saved = json.dumps(state, ensure_ascii=False)
+        self.store.set_service_state(key, saved)
+        return saved
+
     def start(self, conversation_id, message_id):
         """Persist add intent first; failed cosmetics never fail a business task."""
         try:
@@ -63,7 +78,8 @@ class ProcessingReaction:
                 }
                 if state['added'] or state['removing']:
                     return
-                self.store.set_service_state(key, json.dumps(state, ensure_ascii=False))
+                if self._begin_attempt(key, state, removing=False) is None:
+                    return
                 result = self.dws.add_message_text_emotion(conversation_id, message_id,
                                                          **state['template'])
                 self._require_success(result)
@@ -83,11 +99,13 @@ class ProcessingReaction:
                 state = json.loads(saved)
                 if state.get('reconciliation') is not None:
                     return
-                if state['removing'] and state['added'] is False:
+                retry = state['removing']
+                saved = self._begin_attempt(key, state, removing=True)
+                if saved is None:
+                    return
+                if retry and state['added'] is False:
                     if self._reconcile_alias_removal(key, saved, state):
                         return
-                state['removing'] = True
-                self.store.set_service_state(key, json.dumps(state, ensure_ascii=False))
                 result = self.dws.remove_message_text_emotion(conversation_id, message_id,
                                                             **state['template'])
                 self._require_success(result)
