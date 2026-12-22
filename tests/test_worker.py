@@ -17707,6 +17707,7 @@ def test_direct_calendar_scan_pages_without_chat_and_deduplicates_instances(tmp_
     tasks = worker.store.list_reply_tasks(statuses=("pending",), limit=10)
     assert len(tasks) == 2
     triggers = [DingTalkMessage.model_validate_json(t.trigger_message_json) for t in tasks]
+    assert all("参会决定" in m.content and "已有沟通" in m.content for m in triggers)
     assert {worker._raw_calendar_event_id(m) for m in triggers} == {"series_1", "series_2"}
     assert all(worker._is_service_task_trigger(m) and worker._is_calendar_message(m) for m in triggers)
     assert dws.calendar_responses == []

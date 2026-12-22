@@ -1063,7 +1063,8 @@ class DingTalkAutoReplyWorker:
             key = f"calendar:{event.event_id}"
             text = (
                 f"[日程] {event.title}\n{event.start_time} — {event.end_time}\n"
-                f"组织者：{event.organizer}\n{event.description}"
+                f"组织者：{event.organizer}\n{event.description}\n"
+                "请核对已有沟通，按当前日程作出参会决定，避免重复追问或回复。"
             ).strip()
             trigger = DingTalkMessage(
                 open_conversation_id=key, open_message_id=key,

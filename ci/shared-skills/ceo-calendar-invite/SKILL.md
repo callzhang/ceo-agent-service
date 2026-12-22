@@ -28,9 +28,11 @@ Interpret event and participant times using source-supported timezones and the m
 
 ## Decide
 
+For a pending invitation, propose the actual RSVP. Read the latest organizer conversation before asking or notifying. Infer the principal's contribution from the purpose, responsibilities and recent discussions. A missing explicit request for input, or an unanswered earlier question, does not by itself prevent a decision. Judge the substance, not words such as “sync” or “sharing”.
+
 - Accept when the principal's decision or customer, product, personnel, or cross-team input has clear value.
 - Tentatively hold when the meeting is relevant but confirmation is premature.
-- Decline when the event is only broadcast or synchronization and the principal's input is not needed.
+- Decline a purely informational event when minutes suffice. When the organizer has made attendance optional and agreed to discuss separately and report back, decline unless there is a new reason to attend. An agreed handoff resolves the attendance question even when calendars overlap. Do not repeat a coordination message already exchanged.
 - A personal `Blocked` or sleep hold is a hard boundary. Never accept or tentatively accept an overlapping meeting.
 - Convert the invitation start time to the principal's local timezone. If it starts after 23:00 and overlaps any active occupied event, decline the new invitation directly and notify the verified new inviter that a conflicting local-night commitment prevents attendance; do not compare meeting importance.
 - When two meetings overlap, compare their purpose, urgency, required participants, ownership, and the principal's required contribution from live event details. Do not decide from a title alone.
@@ -62,7 +64,10 @@ Interpret event and participant times using source-supported timezones and the m
 | `worth_holding_but_uncertain` | `tentative` | `no` | Propose a tentative hold. |
 | `self_organized_conflict` | `report_conflict` | `no` | Keep the organized event in the conflict analysis and report the overlap without an RSVP action on it. |
 | `no_principal_input_needed` | `decline` | `no` | Propose decline. |
-| `missing_attendance_value` | `clarify_inviter` | `yes` | Ask what decision or input is required. |
+| `decision_from_context` | `accept` | `no` | A benchmark review needs the principal's product judgment, confirmed by the prior discussion. Apply conflict rules. |
+| `optional_with_followup` | `decline` | `no` | The organizer will discuss with the team and share conclusions. |
+| `broadcast_without_input` | `decline` | `no` | An all-hands presentation needs no contribution and minutes suffice. |
+| `missing_attendance_value` | `clarify_inviter` | `yes` | Only when a specific unresolved fact would change the RSVP. |
 | `missing_description_but_clear_title` | `accept` | `no` | Do not clarify only for the description. |
 | `value_clear_from_title` | `accept` | `no` | Title states a one-to-one conversation, or a concrete topic the principal evidently takes part in. Propose acceptance; do not ask for an agenda or the value of attending. |
 | `silent_meeting_with_material` | `process_material_and_accept` | `no` | Process the material and produce the requested review outcome, then propose acceptance. |
@@ -70,9 +75,9 @@ Interpret event and participant times using source-supported timezones and the m
 
 ## Clarify
 
-If participation value or requested input remains unclear after the reads, ask the verified inviter one concrete factual question; prefer a calendar comment when the installed capability supports it, otherwise use the source chat after loading `dingtalk-chat`. A resolvable factual question is a Consumer proposal, never `needs_human`.
+Only if a specific missing fact would change the decision after these reads and has not already been requested, ask the verified inviter one concrete factual question; prefer a calendar comment when the installed capability supports it, otherwise use the source chat after loading `dingtalk-chat`. A resolvable factual question is a Consumer proposal, never `needs_human`.
 
-Do not ask broad questions such as whether the principal should attend. Ask for the missing fact, such as the decision to make, the input expected, or the specific referenced material.
+Do not ask generic questions about whether to attend or what input is expected. Identify the specific unresolved decision or material. If already asked, reuse the exchange and avoid repeating it.
 
 ## Silent Review
 
