@@ -1459,6 +1459,7 @@ Consumer 可以直接使用普通工作工具，写入并读回本任务本代�
 真实工具结果与读回。文档写入与核验分别表达：provider 已确认执行的写入返回 `ok=true/status=success`，即使后续目标解析、读回或核验失败；此时保留 `verified=false`、原始错误与已有目标，不生成成功读回。未执行或提交状态未知仍返回原错误。`consumer_artifact_write` 将本任务材料写入
 `/tmp/ceo-agent-service-task-artifacts/<task_id>/<generation>`，`read_task_artifact` 与
 `list_task_artifacts` 为两角色提供当前代的只读材料；Audit 没有对应写入工具。
+恢复材料与清单共用同一文件范围。只复用旧代顶层普通文件，跳过工具工作子目录，不递归复制，符号链接仍按原规则拒绝。
 清单只列文件名并流式计算 SHA-256；单个文件超过正文读取上限不影响清单，正文读取仍受原有上限约束。
 任务在 `pending` 或 `processing` 时保留文件供恢复和审核。定时任务进入可重试的 `failed` 后保留
 全部代次工件；同一 Task 通过正式入口重跑时，Consumer 将前代文件复制到新执行代，当前代写入围栏不变，

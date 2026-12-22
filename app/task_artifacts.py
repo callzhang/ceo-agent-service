@@ -120,6 +120,10 @@ def carry_forward_task_artifacts(task_id: int, generation: str) -> None:
         for source in prior.iterdir():
             if source.name.startswith(".task-artifact-"):
                 continue
+            # The artifact list exposes top-level files only. Tools may also
+            # leave working directories, which never belong to a new turn.
+            if not source.is_symlink() and source.is_dir():
+                continue
             if source.is_symlink() or not source.is_file() or not _valid_component(source.name):
                 raise ValueError("task file is invalid")
             destination = current / source.name

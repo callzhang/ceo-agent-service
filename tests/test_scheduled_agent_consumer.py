@@ -1728,7 +1728,11 @@ def test_scheduled_context_lists_current_task_artifacts_without_their_contents(
         task_id, task.execution_generation, create=True
     )
     body = '{"sourceOutcome":{"kind":"collected"},"private":"do not expose"}'
-    (root / "okr-member-a.json").write_text(body)
+    prior = task_artifacts.task_artifact_directory(task_id, "previous", create=True)
+    (prior / ".tool-state").mkdir()
+    (prior / ".tool-state" / "private.json").write_text("not an artifact")
+    (prior / "okr-member-a.json").write_text(body)
+    (prior / "plan.json").write_text("old")
     (root / "plan.json").write_text('{"step":"analyze"}')
 
     context = build_role_server(
@@ -1741,6 +1745,11 @@ def test_scheduled_context_lists_current_task_artifacts_without_their_contents(
         {"name": "plan.json", "sha256": hashlib.sha256(b'{"step":"analyze"}').hexdigest()},
     ]
     assert "do not expose" not in json.dumps(context)
+    assert not (root / ".tool-state").exists()
+    assert (prior / "plan.json").read_text() == "old"
+    (prior / "linked").symlink_to(prior / ".tool-state", target_is_directory=True)
+    with pytest.raises(ValueError, match="task file is invalid"):
+        task_artifacts.carry_forward_task_artifacts(task_id, task.execution_generation)
 
 
 def test_scheduled_roles_fall_back_on_the_service_route_health(tmp_path, monkeypatch):

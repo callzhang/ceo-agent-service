@@ -116,6 +116,7 @@ OA 的可配置 Audit 第14条只引用当前任务绑定的业务 Skill 与通�
 Consumer 的普通工具工作不因写入而自动进入系统动作审核。任务绑定的本地文件由
 `consumer_artifact_write` 写入 `/tmp/ceo-agent-service-task-artifacts/<task_id>/<execution_generation>`，
 Consumer 与 Audit 可用 `read_task_artifact`、`list_task_artifacts` 读取当前代材料；Audit 没有写工具。
+恢复材料与清单共用同一文件范围。只复用旧代顶层普通文件，跳过工具工作子目录，不递归复制，符号链接仍按原规则拒绝。
 清单只列文件名并流式计算 SHA-256，单个文件超过正文读取上限仍可列出；正文读取继续受原有大小上限约束。
 任务处于 `pending` 或 `processing` 时保留文件供恢复和审核。定时任务失败后保留其 task-bound 工件；
 同一 Task 经正式重跑并切换执行代次时，Consumer 将旧代文件复制到当前代，当前代仍有独立写入围栏，
