@@ -872,3 +872,16 @@ def test_release_drains_legacy_snapshot_even_after_current_task_reconfiguration(
             skills_root=skills, audit_rules_path=rules, manifest_path=manifest,
         )
     assert not (root / "data/consumer-system-releases/snapshot-drain").exists()
+
+
+def test_okr_internal_visibility_is_independent_of_group_delivery():
+    root = Path(__file__).resolve().parents[1]
+    skill = (root / "ci/shared-skills/ceo-weekly-okr-report/SKILL.md").read_text()
+    rule = " ".join(skill.split())
+    assert "Consumer and Audit" in rule
+    assert "company-wide internal access to named OKRs, KR progress, scores" in rule
+    assert "preserve existing permissions" in rule
+    assert "internal readers outside the recipient group" in rule
+    assert "external disclosure" in rule
+    assert "company-level summary" in rule
+    assert "reuse existing documents and verified receipts" in rule

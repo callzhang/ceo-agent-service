@@ -55,7 +55,6 @@ reverts committed work they did not author.
    anything conflicts. Every other use of stash stays forbidden.
 
 ## Current claims
-| codex-okr-visibility-20261222 | ci/shared-skills/ceo-weekly-okr-report/SKILL.md, ci/consumer-system-contract-release.json, tests/test_consumer_system_release.py, docs/architecture.md, docs/runtime-mechanism.md, managed OKR Skill | Approved internal OKR visibility for Consumer and Audit | 2026-12-22 |
 
 
 
