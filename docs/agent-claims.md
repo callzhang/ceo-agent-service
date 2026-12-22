@@ -55,6 +55,7 @@ reverts committed work they did not author.
    anything conflicts. Every other use of stash stays forbidden.
 
 ## Current claims
+| codex-minutes-read-20261222 | app/minutes_sync.py, tests/test_minutes_sync.py, docs/architecture.md, docs/runtime-mechanism.md | Archive-only access denial and listing duration | 2026-12-22 |
 
 
 
