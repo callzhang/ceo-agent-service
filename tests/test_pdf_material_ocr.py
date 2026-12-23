@@ -194,3 +194,38 @@ def test_large_pdf_page_renderer_returns_bounded_identity_bound_jpeg(
     assert result["ocr_mime_type"] == "image/jpeg"
     assert result["ocr_original_page_number"] == 2
     assert result["ocr_source_sha256"] == "f" * 64
+
+
+def test_renderable_pdf_with_invalid_metadata_uses_page_ocr(tmp_path, monkeypatch):
+    from pypdf import PdfWriter
+
+    path = tmp_path / "document.pdf"
+    writer = PdfWriter()
+    writer.add_blank_page(width=120, height=120)
+    writer.write(path)
+
+    def fail_reader(stream):
+        stream.read()
+        raise agent_cli.PdfReadError("Could not read Boolean object")
+
+    monkeypatch.setattr(agent_cli, "PdfReader", fail_reader)
+    result = agent_cli.read_text_file(str(path))
+    assert result["ocr_page_numbers"] == [1]
+    assert result["ocr_page_image_required"] is True
+    assert "ocr_input_base64" not in result
+    assert result["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+    image = agent_cli._pdf_page_ocr_input(path, page_number=1, source_sha256=result["sha256"])
+    assert image["ocr_mime_type"] == "image/jpeg"
+    assert image["ocr_original_page_number"] == 1
+    writer.add_blank_page(width=120, height=120)
+    writer.write(path)
+    monkeypatch.setattr(agent_cli, "MAX_PDF_PAGES", 1)
+    with pytest.raises(AgentReadOnlyViolationError, match="pdf_material_page_limit_exceeded"):
+        agent_cli.read_text_file(str(path))
+    writer.encrypt("")
+    writer.write(path)
+    with pytest.raises(AgentReadOnlyViolationError, match="pdf_material_encrypted"):
+        agent_cli.read_text_file(str(path))
+    path.write_bytes(b"%PDF-garbage")
+    with pytest.raises(AgentReadOnlyViolationError, match="pdf_material_invalid"):
+        agent_cli.read_text_file(str(path))

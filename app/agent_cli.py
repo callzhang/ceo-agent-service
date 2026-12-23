@@ -610,8 +610,32 @@ def _read_image_material(material_file, material_path: Path) -> dict[str, object
 def _read_pdf_material(material_file, material_path: Path) -> dict[str, object]:
     try:
         reader = PdfReader(material_file)
-    except (PdfReadError, ValueError) as exc:
-        raise AgentReadOnlyViolationError("pdf_material_invalid") from exc
+    except (PdfReadError, ValueError):
+        # Some incremental PDF updates have malformed metadata but render intact.
+        # Use the existing bounded per-page OCR path, never the rejected PDF.
+        import pypdfium2 as pdfium
+
+        material_file.seek(0)
+        try:
+            with pdfium.PdfDocument(material_file, autoclose=False) as document:
+                if pdfium.raw.FPDF_GetSecurityHandlerRevision(document) != -1:
+                    raise AgentReadOnlyViolationError("pdf_material_encrypted")
+                count = len(document)
+        except (pdfium.PdfiumError, ValueError) as exc:
+            raise AgentReadOnlyViolationError("pdf_material_invalid") from exc
+        if not count:
+            raise AgentReadOnlyViolationError("pdf_material_empty_pages")
+        if count > MAX_PDF_PAGES:
+            raise AgentReadOnlyViolationError("pdf_material_page_limit_exceeded")
+        material_file.seek(0)
+        numbers = list(range(1, count + 1))
+        return {
+            "format": "pdf", "page_count": count,
+            "pages": [{"index": n, "text": ""} for n in numbers],
+            "ocr_required": True, "ocr_page_numbers": numbers,
+            "ocr_page_image_required": True, "path": str(material_path),
+            "sha256": hashlib.file_digest(material_file, "sha256").hexdigest(),
+        }
     if reader.is_encrypted:
         raise AgentReadOnlyViolationError("pdf_material_encrypted")
     if not reader.pages:
@@ -2304,7 +2328,7 @@ def build_role_server(
 
         Use after drive metadata identifies an accessible attachment node. Returns
         bounded image, PDF, workbook, presentation, or text contents. For a
-        scanned PDF above the inline OCR input limit, first read it normally,
+        PDF with ocr_page_image_required=true, first read it normally,
         then pass each listed one-based ocr_page_numbers value as page_number to
         receive a bounded JPEG for ai_services.ocr_document. Map its OCR text
         back to ocr_original_page_number. The exact PDF is retained only for
