@@ -562,3 +562,52 @@ def test_principal_handoff_needs_the_original_message_not_a_ref_spelling(tmp_pat
     with pytest.raises(ResultParseError, match='original DingTalk message'):
         _prepare_reviewable_candidate(other, store=store, task=task,
             context=context, proposal_revision=0, source_client=None)
+
+
+@pytest.mark.parametrize("error,new_record,resumes", [
+    (RETRY_EXHAUSTED, True, True),
+    (RETRY_EXHAUSTED, False, False),
+    ("principal_decision_required", True, False),
+])
+def test_oa_reply_after_exhaustion_preserves_permission_history(tmp_path, error, new_record, resumes):
+    from app import task_entity_storage
+
+    store, _, context = task_and_context(tmp_path)
+    trigger = dict(conversation_id="oa_pending_scan:p", conversation_title="OA", single_chat=True,
+                   trigger_sender="Derek OA", trigger_text="Review OA",
+                   trigger_create_time="2026-11-17 09:12:00", business_object_key="oa:p:t")
+    old = store.ensure_reply_task(trigger_message_id="old", **trigger)
+    with store._immediate_write_transaction() as db:
+        assert task_entity_storage.update_task_cas(
+            db, task_id=old.id, expected={"status": old.status},
+            changes={"status": "needs_human", "error": error})
+    now = datetime.now(timezone.utc)
+    budget = PurposeRetryBudget(store, "oa:p:t", "oa")
+    start = now - timedelta(hours=40)
+    budget.schedule("receipt", start, "review", start)
+    for i in range(MAX_PURPOSE_RETRIES):
+        budget.reserve(str(i), now)
+    previous = budget.state()
+    source = {"source": "oa_pending_scan", "processInstanceId": "p", "taskId": "t",
+              "oa_review_has_new_evidence": new_record}
+    task = store.ensure_reply_task(trigger_message_id="reply",
+                                   trigger_message_json=json.dumps({"raw_payload": source}), **trigger)
+    if not resumes:
+        assert task.status == "needs_human"
+        assert budget.state() == previous
+        return
+    assert task.status == "pending"
+    task = store.claim_reply_tasks(1)[0]
+    assert task.id == old.id and task.execution_generation != old.execution_generation
+    fresh = replace(context, task_id=task.id, conversation_id=task.conversation_id,
+                    trigger_message_id="reply", trigger_raw_payload=source,
+                    skill_names=("dingtalk-oa-approval",))
+    consumer = ScriptedConsumer(store, output("no_action"))
+    runtime = AgentOrchestrator(store=store, consumer=consumer,
+                                audit=ScriptedAudit(store, "approve"), now=lambda: now)
+    result = runtime.process(task, fresh, refresh_context=lambda: fresh)
+    assert result.status == "no_action"
+    assert len(consumer.calls) == 1
+    assert budget.state()["closed"]
+    for field in ("count", "deadline", "reservations", "receipts"):
+        assert budget.state()[field] == previous[field]

@@ -9,6 +9,7 @@ from app.agent_cron.commands import (
     SERVICE_COMMAND_CONSUMER_CONTEXT_KEY,
     current_service_command_consumer_context,
 )
+from app.consumer_purpose_retry import RETRY_EXHAUSTED
 from app.dingtalk_models import DingTalkMessage
 from app.dws_client import (
     DINGTALK_MESSAGE_TIME_ZONE,
@@ -682,6 +683,17 @@ def scan_pending_oa_approvals(
         if task.conversation_id.startswith("oa_pending_scan:")
     }
 
+    # Older versions stored new OA replies without ever claiming them.
+    unread = {}
+    for blocked in store.list_reply_tasks(statuses=("needs_human",), channel="dingtalk"):
+        if (blocked.error == RETRY_EXHAUSTED
+                and blocked.conversation_id.startswith("oa_pending_scan:")
+                and blocked.input_version > blocked.claimed_input_version
+                and json.loads(blocked.trigger_message_json).get("raw_payload", {}).get(
+                    "oa_review_has_new_evidence"
+                ) is True):
+            unread[blocked.business_object_key] = blocked.current_input_id
+
     def bind_current_oa_skills_for_new_round() -> None:
         nonlocal scheduled_consumer, skill_binding_checked
         if skill_binding_checked or scheduled_consumer is None or skill_options is None:
@@ -828,7 +840,8 @@ def scan_pending_oa_approvals(
         # revision already excludes the principal's own records, so it moves
         # only when somebody else comments or acts -- which is exactly the
         # wake-up signal.
-        if review_request is None and previous_revisions.get(process_instance_id) == revision and (
+        unread_id = unread.get(f"oa:{process_instance_id}:{task_id}")
+        if not unread_id and review_request is None and previous_revisions.get(process_instance_id) == revision and (
             _oa_principal_has_commented(
                 records_payload, current_user_id=current_user_id
             )
@@ -859,7 +872,7 @@ def scan_pending_oa_approvals(
                     str(review_request["request_key"]).encode("utf-8")
                 ).hexdigest()[:12]
                 if review_request is not None
-                else ""
+                else f":unread-{unread_id}" if unread_id else ""
             ),
             conversation_title="审批待办",
             single_chat=True,
@@ -923,7 +936,7 @@ def scan_pending_oa_approvals(
                 **({"principalUserid": current_user_id} if current_user_id else {}),
                 "processName": process_name,
                 "title": title,
-                "oa_review_has_new_evidence": new_source_records or review_request is not None,
+                "oa_review_has_new_evidence": new_source_records or review_request is not None or bool(unread_id),
                 **(
                     {"originatorUserid": applicant_user_id}
                     if applicant_user_id

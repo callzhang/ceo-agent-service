@@ -4213,7 +4213,20 @@ class AutoReplyStore(
                 "current_input_id": input_id,
                 "input_version": int(current["input_version"]) + 1,
             }
-            if str(current["status"]) in {"done", "failed"}:
+            resume_oa = False
+            if current["status"] == "needs_human" and key.startswith("oa:"):
+                from app.consumer_purpose_retry import RETRY_EXHAUSTED
+
+                if current["error"] == RETRY_EXHAUSTED and spec.channel == "dingtalk":
+                    source = json.loads(spec.trigger_message_json or "{}").get("raw_payload", {})
+                    process_id = source.get("processInstanceId")
+                    resume_oa = (
+                        source.get("source") == "oa_pending_scan"
+                        and source.get("oa_review_has_new_evidence") is True
+                        and spec.conversation_id == f"oa_pending_scan:{process_id}"
+                        and key == f"oa:{process_id}:{source.get('taskId')}"
+                    )
+            if str(current["status"]) in {"done", "failed"} or resume_oa:
                 reset = task_entity_storage.update_task_cas(
                     db,
                     task_id=task_id,

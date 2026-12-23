@@ -179,6 +179,12 @@ class PurposeRetryBudget:
                 or received_at <= utc_time(state["requested_at"])
             ):
                 return state, None
+            # A real reply can settle the question without the inaccessible file.
+            # End the stale wait, retaining every reservation and its deadline.
+            try:
+                self._check(state, now)
+            except RetryBudgetExhausted:
+                state["closed"] = True
             state["latest_evidence_input_id"] = input_id
             state["next_at"] = min(utc_time(state["next_at"]), now).isoformat()
             return state, None

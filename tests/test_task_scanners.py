@@ -2338,6 +2338,23 @@ def test_scan_pending_oa_approvals_waits_for_a_new_comment_once_reviewed(tmp_pat
     assert json.loads(task.trigger_message_json)["raw_payload"]["oa_review_has_new_evidence"] is True
 
 
+    # Simulate pre-fix data: the reply landed but no one claimed the new input.
+    from app import task_entity_storage
+    from app.consumer_purpose_retry import RETRY_EXHAUSTED
+
+    with store._immediate_write_transaction() as db:
+        assert task_entity_storage.update_task_cas(
+            db, task_id=task.id, expected={"status": task.status},
+            changes={"status": "needs_human", "error": RETRY_EXHAUSTED,
+                     "claimed_input_version": task.input_version - 1},
+        )
+    assert scan_pending_oa_approvals(store, dws, now=day_one + timedelta(days=10)) == 1
+    resumed = store.get_reply_task(task.id)
+    assert resumed.status == "pending"
+    assert resumed.trigger_message_id.endswith(f":unread-{task.current_input_id}")
+    assert scan_pending_oa_approvals(store, dws, now=day_one + timedelta(days=10)) == 0
+
+
 def test_scan_pending_oa_approvals_starts_each_review_from_a_clean_session(tmp_path):
     """A new scan is a fresh look at DingTalk, not a continuation.
 
