@@ -46,7 +46,7 @@ class Source:
     def read_oa_approval_detail(self, process_id):
         self.read_calls += 1
         return {"success": True, "result": {"processInstanceId": process_id,
-            "businessId": "business", "operationRecords": self.active_history,
+            "originatorUserid": "submitter", "businessId": "business", "operationRecords": self.active_history,
             "tasks": [{"taskId": "original",
                 "userId": "retired-owner" if self.returned else "principal",
                 "taskStatus": "CANCELED" if self.returned else "RUNNING", "taskResult": "NONE"}]}}
@@ -301,3 +301,51 @@ def test_historical_resubmit_return_can_still_be_verified():
 
     assert result.status == "verified"
     assert source.calls == []
+
+
+@pytest.mark.parametrize("case", [
+    "initial", "resubmitted", "wrong_owner", "missing_history", "intervening_approval",
+    "wrong_action", "redirect", "older_route", "mismatched_source", "wrong_route_action",
+])
+def test_start_is_allowed_only_for_verified_immediate_submitter(case):
+    source = Source()
+    proposal = action()
+    proposal.target["target_activity_id"] = "sid-startevent"
+    proposal.payload["revert_action"] = "REVERT_FOR_RESUBMIT"
+    owner = {"emplId": "submitter"}
+    start = source.routes[0]
+    start.update(activityActioners=[owner], actualActioners=[owner])
+    source.routes = [start]
+    source.active_history = [{"type": "START_PROCESS_INSTANCE", "userId": "submitter"}]
+    if case == "resubmitted":
+        source.active_history.extend([
+            {"type": "REDIRECT_PROCESS"},
+            {"type": "EXECUTE_TASK_NORMAL", "activityId": "sid-startevent",
+             "result": "AGREE", "userId": "submitter"},
+            {"type": "ADD_REMARK", "userId": "principal"},
+        ])
+    elif case == "wrong_owner":
+        start["actualActioners"] = [{"emplId": "other"}]
+    elif case == "missing_history":
+        source.active_history.clear()
+    elif case == "intervening_approval":
+        source.active_history.append({"type": "EXECUTE_TASK_NORMAL", "activityId": "later",
+                                      "result": "AGREE", "userId": "submitter"})
+    elif case == "wrong_action":
+        proposal.payload["revert_action"] = "REVERT_FOR_APPROVAL"
+    elif case == "redirect":
+        source.active_history.append({"type": "REDIRECT_PROCESS"})
+    elif case == "older_route":
+        source.routes.append({"activityId": "older", "approvalIndex": 1})
+    elif case == "mismatched_source":
+        source.active_history[0]["userId"] = "other"
+    elif case == "wrong_route_action":
+        start["revertAction"] = "REVERT_FOR_APPROVAL"
+    result = OaRevertHandler(source).dispatch(proposal, action_key="key", candidate=attempt())
+    if case in {"initial", "resubmitted"}:
+        assert len(source.calls) == 1
+        assert source.calls[0]["revert_action"] == "REVERT_FOR_RESUBMIT"
+        assert result.provider_result["reason"] == "oa_return_readback_pending"
+    else:
+        assert result.status == "business_state_changed"
+        assert source.calls == []

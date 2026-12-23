@@ -2897,21 +2897,21 @@ def build_role_server(
         """Read DingTalk return destinations and verify the immediately previous single member.
 
         Supply the exact process instance and task IDs to obtain
-        previous_approval_activity_id. A null target disallows automatic return.
+        previous_approval_activity_id. Use its matching revertAction. The submitter
+        is eligible only as the immediate predecessor. A null target disallows automatic return.
         """
         from app.dws_client import DwsClient
-        from app.oa_return_target import previous_approval_activity
+        from app.oa_return_target import previous_return_route
 
         dws = DwsClient()
         routes = dws.read_oa_revert_activities(oa_task_id)
         if not process_instance_id:
             return routes
         native = dws.read_oa_approval_detail(process_instance_id)
+        route = previous_return_route(routes, native, process_instance_id, oa_task_id)
         return {
             **routes,
-            "previous_approval_activity_id": previous_approval_activity(
-                routes, native, process_instance_id, oa_task_id
-            ),
+            "previous_approval_activity_id": route[0] if route else None,
         }
 
     def read_dingtalk_calendar_event(event_id: str) -> dict[str, object]:

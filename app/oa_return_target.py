@@ -2,11 +2,12 @@
 
 OA_START_ACTIVITY_ID = "sid-startevent"
 OA_REVERT_FOR_APPROVAL = "REVERT_FOR_APPROVAL"
+OA_REVERT_FOR_RESUBMIT = "REVERT_FOR_RESUBMIT"
 
 
-def previous_approval_activity(
+def previous_return_route(
     routes: dict, native: dict, process_id: str, task_id: str
-) -> str | None:
+) -> tuple[str, str] | None:
     if routes.get("success") is not True or routes.get("dingOpenErrcode") != 0:
         return None
     route_result = routes.get("result")
@@ -20,15 +21,21 @@ def previous_approval_activity(
         if isinstance(item, dict) and type(item.get("approvalIndex")) is int
         and item["approvalIndex"] == 0
     ]
-    if len(previous) != 1:
+    if len(previous) == 1:
+        node = previous[0]
+        activity_id = node.get("activityId")
+        if not isinstance(activity_id, str) or not activity_id.strip() or activity_id == OA_START_ACTIVITY_ID:
+            return None
+        action = OA_REVERT_FOR_APPROVAL
+    elif len(activities) == 1 and isinstance(activities[0], dict):
+        node = activities[0]
+        activity_id = node.get("activityId")
+        if activity_id != OA_START_ACTIVITY_ID or node.get("approvalIndex") is not None:
+            return None
+        action = OA_REVERT_FOR_RESUBMIT
+    else:
         return None
-    node = previous[0]
-    activity_id = node.get("activityId")
-    if (
-        not isinstance(activity_id, str) or not activity_id.strip()
-        or activity_id == OA_START_ACTIVITY_ID
-        or node.get("revertAction") != OA_REVERT_FOR_APPROVAL
-    ):
+    if node.get("revertAction") != action:
         return None
     live_owner = _single_owner(node.get("activityActioners"))
     if not live_owner or live_owner != _single_owner(node.get("actualActioners")):
@@ -39,6 +46,8 @@ def previous_approval_activity(
         native.get("success") is not True or not isinstance(detail, dict)
         or detail.get("processInstanceId") != process_id
     ):
+        return None
+    if activity_id == OA_START_ACTIVITY_ID and detail.get("originatorUserid") != live_owner:
         return None
     tasks, records = detail.get("tasks"), detail.get("operationRecords")
     if not isinstance(tasks, list) or not isinstance(records, list):
@@ -57,7 +66,11 @@ def previous_approval_activity(
         if not isinstance(kind, str):
             continue
         if kind.startswith(("EXECUTE_TASK_", "REDIRECT_", "APPEND_TASK_")) or kind == "START_PROCESS_INSTANCE":
-            return activity_id if (
+            if kind == "START_PROCESS_INSTANCE":
+                if activity_id == OA_START_ACTIVITY_ID and record.get("userId") == live_owner:
+                    return activity_id, action
+                return None
+            return (activity_id, action) if (
                 kind == "EXECUTE_TASK_NORMAL" and record.get("result") == "AGREE"
                 and record.get("activityId") == activity_id
                 and str(record.get("userId") or "") == live_owner
