@@ -7449,6 +7449,46 @@ def test_a_business_error_carries_the_provider_message_and_server_key(
     assert raised.value.needs_authorization is False
 
 
+def test_a_business_error_after_cli_diagnostics_keeps_provider_identity(
+    monkeypatch,
+) -> None:
+    """DWS diagnostics may precede the JSON error on stderr.
+
+    The Minutes sync uses ``server_key`` and the provider message to tell a
+    single inaccessible minute from a broken credential.  Parsing the whole
+    stderr as one JSON document dropped those fields whenever the CLI emitted
+    a warning first.
+    """
+    payload = json.dumps(
+        {
+            "error": {
+                "category": "api",
+                "code": 1,
+                "message": '{"errorCode":"1086","errorMsg":"none"}',
+                "reason": "business_error",
+                "server_key": "minutes",
+                "operation": "tools/call",
+            }
+        }
+    )
+    monkeypatch.setattr(
+        "app.dws_client.subprocess.run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(
+            args=["dws"],
+            returncode=1,
+            stdout="",
+            stderr=f"2026/12/24 WARN plugin: descriptor conflict\n{payload}\n",
+        ),
+    )
+    client = DwsClient(dws_bin="dws")
+
+    with pytest.raises(DwsError) as raised:
+        client.run_json(["dws", "minutes", "get", "info", "--id", "u1"])
+
+    assert raised.value.business_message == '{"errorCode":"1086","errorMsg":"none"}'
+    assert raised.value.server_key == "minutes"
+
+
 def test_the_push_title_of_a_markdown_message_has_no_markdown_markers():
     client = DwsClient(dws_bin="dws")
 

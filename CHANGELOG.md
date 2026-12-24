@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-24 — 修复 AI 听记定时任务的单条权限失败
+
+- `dws` 原生 CLI 在结构化 provider 错误前输出插件诊断行时，服务此前无法解析末尾 JSON，丢失 `server_key` 与业务消息。固定的 `1086 / none` 听记拒绝因此被记为 `failed`，反复让 `sync-minutes-once` 失败。现在沿用成功响应的混合输出解析，保留 provider 身份并按既有规则记为 `permission_pending`，不会把单条不可读听记误报成整轮失败。
+- 新增 DWS 混合输出回归测试。没有重放历史听记，也没有发送新的权限申请。
+
 ## 2026-11-13 — Claude 连接被重置归为传输失败
 
 - Claude CLI 重试耗尽后只留下 `API Error: Connection dropped (ECONNRESET)`，旧分类器不认这两个标记，记为 `claude_runtime_unclassified`（错误 #16373）。现在归为 `claude_transport_failed`（传输类，允许换路由）。新增回归用例。

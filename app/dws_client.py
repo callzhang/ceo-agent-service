@@ -4627,8 +4627,12 @@ class DwsClient:
         """Keep the provider error separate from the sanitized display message."""
         for raw_output in (stderr, stdout):
             try:
-                payload = json.loads(raw_output)
-            except (json.JSONDecodeError, TypeError):
+                # The native CLI can write a diagnostic warning before its
+                # structured error.  Keep using the same trailing-JSON parser
+                # as successful mixed stdout so provider identity survives
+                # those diagnostics.
+                payload = cls._json_from_mixed_stdout(raw_output)
+            except (DwsError, TypeError):
                 continue
             if not isinstance(payload, dict):
                 continue
