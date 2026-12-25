@@ -12,6 +12,8 @@
 
 ## Current assessment implementation coordination
 
+| codex-prompt-template-repair-20261211 | data/prompts/user_prompt.md; tests/test_prompt.py; tests/test_prompt_composition.py; docs/architecture.md; docs/runtime-mechanism.md | Replace stale legacy Consumer user template with the canonical single task_context slot so automatic Attention re-evaluation can run; preserve source context and route-neutral prompt behavior | 2026-12-11 |
+
 
 | codex-attention-noise-recovery-20261225 | app/dws_client.py; app/minutes_sync.py; tests/test_minutes_sync.py; tests/test_meeting_alignment.py; docs/architecture.md; docs/runtime-mechanism.md | Treat provider pagination-limit empty TODO searches and stale minute readbacks as retryable non-attention outcomes | 2026-12-25 |
 
