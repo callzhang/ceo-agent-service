@@ -12,6 +12,8 @@
 
 ## Current assessment implementation coordination
 
+| codex-attention-severity-20261211 | ci/shared-skills/ceo-message-triage/SKILL.md; tests/test_consumer_system_release.py; ci/consumer-system-contract-release.json | Clarify generic Attention severity: routine low-risk work and operational failures stay Agent-owned or important reminders, only principal decisions/authentication/irreversible commitments use needs_human; consolidate same matter and use context/history before escalating | 2026-12-11 |
+
 | codex-attention-noise-recovery-20261225 | app/dws_client.py; app/minutes_sync.py; tests/test_minutes_sync.py; tests/test_meeting_alignment.py; docs/architecture.md; docs/runtime-mechanism.md | Treat provider pagination-limit empty TODO searches and stale minute readbacks as retryable non-attention outcomes | 2026-12-25 |
 
 

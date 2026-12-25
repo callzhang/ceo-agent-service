@@ -68,6 +68,18 @@ def test_repository_consumer_release_manifest_tracks_every_source_digest():
 
 
 
+def test_attention_severity_keeps_routine_work_agent_owned():
+    root = Path(__file__).resolve().parents[1]
+    triage = (root / "ci/shared-skills/ceo-message-triage/SKILL.md").read_text()
+    section = triage.split("### Attention severity and escalation", 1)[1].split("### ", 1)[0]
+    assert "普通内部工作、低风险会议安排、面试提醒" in section
+    assert "不是 `needs_human`" in section
+    assert "值班规则自动恢复" in section
+    assert "必须合并" in section
+    assert "只有剩余动作确实是 Derek 的业务决定" in section
+    assert "不要因为请求人提到 Derek" in section
+
+
 def test_principal_handoff_rule_starts_with_the_applicable_workflow():
     root = Path(__file__).resolve().parents[1]
     triage = (root / "ci/shared-skills/ceo-message-triage/SKILL.md").read_text()
