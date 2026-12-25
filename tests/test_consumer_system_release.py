@@ -90,6 +90,17 @@ def test_principal_handoff_rule_starts_with_the_applicable_workflow():
     assert "an authorized, useful action remains in this conversation" in audit
 
 
+def test_oa_skill_explains_blocked_agent_work_to_requester():
+    root = Path(__file__).resolve().parents[1]
+    skill = (root / "ci/shared-skills/dingtalk-oa-approval/SKILL.md").read_text()
+
+    assert "already processing" in skill
+    assert "reply in the original requester conversation" in skill
+    assert "verified reason and one concrete next step" in skill
+    assert "Do not send the requester to the principal" in skill
+    assert "actual business decision reserved for the principal" in skill
+
+
 def test_group_acknowledgment_has_its_own_reply_rule():
     root = Path(__file__).resolve().parents[1]
     triage = (root / "ci/shared-skills/ceo-message-triage/SKILL.md").read_text()

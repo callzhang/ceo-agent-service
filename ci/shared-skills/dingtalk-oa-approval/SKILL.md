@@ -28,3 +28,14 @@ For native platform operations, use the installed DingTalk operation documentati
 and the configured service tools. The bundled `scripts/oa_openapi_detail.py` is a
 read-only detail reader; run `python scripts/oa_openapi_detail.py --help` for its
 supported arguments. Supply an actual source instance identifier, not a sample ID.
+
+## When a requester asks the principal to act
+
+When another person urges the principal to handle an OA item that the Agent is
+already processing, inspect the current process, active task and latest provider
+result before deciding on a handoff. If the Agent is blocked, the run failed, or
+the provider state is inconsistent, keep the approval pending and reply in the original requester conversation with the verified reason and one concrete next step the requester can take, such as supplying the missing material or the
+current task link. Do not send the requester to the principal merely because the
+request mentions the principal. Use `handoff_principal` only when the remaining
+step is an actual business decision reserved for the principal after the Agent
+has completed its available review.

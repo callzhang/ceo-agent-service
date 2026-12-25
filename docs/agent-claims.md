@@ -12,6 +12,9 @@
 
 ## Current assessment implementation coordination
 
+| codex-blocked-requester-oa-reply-20261225 | ci/shared-skills/dingtalk-oa-approval/SKILL.md; docs/architecture.md; docs/runtime-mechanism.md | Add generic blocked-Agent requester response rule for OA work, with focused regression and deployment | 2026-12-25 |
+
+
 | Owner | Files | What | Since |
 | --- | --- | --- | --- |
 

@@ -2609,3 +2609,6 @@ Stalled recovery also refuses live dispatcher owners, unexpired or unparseable R
 钉钉公司文档归档检查可通过原角色工具读取确切 Wiki 节点及知识空间：`read_dingtalk_wiki_node` 取原件/父目录元数据，`read_dingtalk_wiki_space` 取空间详情。Consumer 与 Audit 使用相同的只读原生 DWS 入口，保留原始字段和权限错误，不根据分享权限、作者或链接外观生成合规结论，不执行迁移、改权或通知；业务判断由安装的 `company-document-check` Skill 承载。
 
 备份完整性回归的 WAL 造数连接在事务提交后显式关闭，保证测试读取主文件字节前已完成检查点，不依赖垃圾回收触发写回；原来的完整性失败保护、旧备份保留与源文件逐字节不变断言保持。
+
+
+审批任务遇阻时，系统先读回流程、当前节点和外部结果。对方催促本人不等于需要 handoff。若阻塞来自材料、权限、接口或任务状态冲突，保持审批待处理，并在原请求会话说明已核实的原因和请求人下一步要做的具体动作。只有剩下确实需要本人作业务决定时才转交本人。
