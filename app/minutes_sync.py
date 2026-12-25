@@ -711,12 +711,12 @@ def _sync_minutes_once(
         if path.exists() and (summary_error or transcript_error):
             # An incomplete read must not destroy an artifact from an earlier
             # pass. Keep it until a complete read can replace the same file.
-            if summary_error:
-                failed += 1
-                failures.append((task_uuid, summary_error[:200]))
-            else:
-                skipped += 1
-                skips.append((task_uuid, transcript_error))
+            # An earlier archive is already the durable result. A temporary
+            # summary read failure must remain eligible for a later refresh,
+            # but it is not a failed scheduled task and should not create
+            # operator Attention.
+            skipped += 1
+            skips.append((task_uuid, summary_error or transcript_error))
             continue
         body = _render_archive(
             task_uuid=task_uuid, rendered_summary=rendered_summary, paragraphs=paragraphs

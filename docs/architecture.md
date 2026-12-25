@@ -2711,3 +2711,6 @@ Stalled recovery also refuses live dispatcher owners, unexpired or unparseable R
 
 
 For OA work, a request that says the principal should act is not by itself a handoff. When the Agent already owns the review and a provider state, material, or task-identity problem blocks it, the Agent keeps the approval pending and tells the original requester what was verified and the one concrete next step to unblock it. A principal handoff is reserved for a remaining business decision that the Agent cannot make.
+
+
+Provider pagination limits and temporary minute read failures are retryable source conditions. When no matching TODO is present in a partial search, or an existing minute archive is already durable, the scheduled pass records a retryable skip and keeps the task out of principal Attention.

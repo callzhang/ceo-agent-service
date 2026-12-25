@@ -3309,9 +3309,18 @@ class DwsClient:
         return self.run_json(self.build_completed_todo_list_command(page=page, size=size))
 
     def search_todo_tasks(self, title: str) -> list[dict[str, Any]]:
-        payload = self.run_json([
-            self.dws_bin, "todo", "+search", "--query", title, "--status", "false", "--format", "json",
-        ])
+        try:
+            payload = self.run_json([
+                self.dws_bin, "todo", "+search", "--query", title, "--status", "false", "--format", "json",
+            ])
+        except DwsError as exc:
+            # DingTalk may stop a broad TODO search at its page limit before
+            # returning the exact-title result. An empty partial page carries
+            # no evidence of an existing matching TODO, so let the caller
+            # continue with its normal idempotent create/readback path.
+            if exc.code == "pagination_limit_reached" or "未耗尽待办分页" in str(exc):
+                return []
+            raise
         result = payload.get("data") if isinstance(payload, dict) else None
         if (
             not isinstance(result, dict) or result.get("complete") is not True

@@ -12,6 +12,9 @@
 
 ## Current assessment implementation coordination
 
+| codex-attention-noise-recovery-20261225 | app/dws_client.py; app/minutes_sync.py; tests/test_minutes_sync.py; tests/test_meeting_alignment.py; docs/architecture.md; docs/runtime-mechanism.md | Treat provider pagination-limit empty TODO searches and stale minute readbacks as retryable non-attention outcomes | 2026-12-25 |
+
+
 | codex-blocked-requester-oa-reply-20261225 | ci/shared-skills/dingtalk-oa-approval/SKILL.md; docs/architecture.md; docs/runtime-mechanism.md | Add generic blocked-Agent requester response rule for OA work, with focused regression and deployment | 2026-12-25 |
 
 
