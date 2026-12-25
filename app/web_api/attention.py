@@ -232,10 +232,42 @@ def runtime_route_outage_attention_row(
     }
 
 
+def _keep_after_automatic_reevaluation(row: dict[str, Any]) -> bool:
+    """Keep only current decisions or unresolved business blockers.
+
+    Historical provider read failures and completed projections are retained in
+    History, but they do not belong in the live Attention queue after the
+    retryable source handling has been deployed.
+    """
+    category = normalize_display_value(row.get("category"))
+    root = normalize_display_value(row.get("root_cause"))
+    error = normalize_display_value(row.get("error"))
+    combined = f"{root} {error}"
+    if category == "OA approval" and "All approved actions verified" in combined:
+        return False
+    if category == "Meeting" and (
+        "未耗尽待办分页" in combined
+        or "pagination_limit_reached" in combined
+        or "transcript_unavailable" in combined
+        or "no_summary_and_no_transcript_yet" in combined
+    ):
+        return False
+    if category == "Scheduled task" and (
+        "no_summary_and_no_transcript_yet" in combined
+        or "transcript_unavailable" in combined
+        or "pagination_limit_reached" in combined
+        or "未耗尽待办分页" in combined
+    ):
+        return False
+    return True
+
+
 def group_attention_rows(rows: Iterable[dict[str, Any]]) -> list[AttentionGroup]:
     grouped: dict[tuple[str, str, str], list[AttentionRecord]] = {}
     affected_by_group: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
     for row in rows:
+        if not _keep_after_automatic_reevaluation(row):
+            continue
         record = _record(row)
         cause_key = record.root_cause or record.error_code or "unknown"
         key = (record.category, cause_key, record.context)

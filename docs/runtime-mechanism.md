@@ -2615,3 +2615,6 @@ Stalled recovery also refuses live dispatcher owners, unexpired or unparseable R
 
 
 钉钉待办搜索遇到分页上限但当前页没有匹配事项时按可重试的空结果继续。已有听记归档的临时摘要读取失败只记录跳过并等待下次刷新，不把定时任务标成失败或转给本人。
+
+
+Attention 重评会把已完成投影和可重试的历史读取失败留在 History，并从实时本人决策队列移除。只有当前仍需业务决定或存在无法自动恢复的业务阻塞才保留。

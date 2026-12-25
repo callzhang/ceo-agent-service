@@ -2714,3 +2714,6 @@ For OA work, a request that says the principal should act is not by itself a han
 
 
 Provider pagination limits and temporary minute read failures are retryable source conditions. When no matching TODO is present in a partial search, or an existing minute archive is already durable, the scheduled pass records a retryable skip and keeps the task out of principal Attention.
+
+
+Live Attention is re-evaluated from current evidence. Completed projections and historical retryable provider read failures remain in History but are excluded from the live principal decision queue.
