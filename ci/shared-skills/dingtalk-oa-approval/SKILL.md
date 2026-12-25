@@ -1,6 +1,9 @@
 ---
 name: dingtalk-oa-approval
 description: Use when reading or reviewing a DingTalk OA approval instance, current task, operation history, or linked materials.
+metadata:
+  managed_by: ceo-agent-service
+  version: 2
 ---
 
 # DingTalk OA approval integration
