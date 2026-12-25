@@ -241,6 +241,11 @@ def _keep_after_automatic_reevaluation(row: dict[str, Any]) -> bool:
     """
     category = normalize_display_value(row.get("category"))
     root = normalize_display_value(row.get("root_cause"))
+    # Runtime failures and meeting/mail/scheduled work belong to the Agent
+    # recovery queue. They are not principal decisions unless the source
+    # explicitly projects a current "待本人处理" or OA approval state.
+    if category in {"Meeting", "Reply task", "Email classification", "Work item", "Service error", "Scheduled task"}:
+        return False
     error = normalize_display_value(row.get("error"))
     combined = f"{root} {error}"
     if category == "OA approval" and "All approved actions verified" in combined:

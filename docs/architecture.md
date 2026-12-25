@@ -2717,3 +2717,6 @@ Provider pagination limits and temporary minute read failures are retryable sour
 
 
 Live Attention is re-evaluated from current evidence. Completed projections and historical retryable provider read failures remain in History but are excluded from the live principal decision queue.
+
+
+Agent-owned runtime failures, meeting follow-up failures, mail reads and scheduled-task errors stay in History and the recovery queue. Live Attention only projects current principal decisions and OA items still assigned to the principal.

@@ -2618,3 +2618,6 @@ Stalled recovery also refuses live dispatcher owners, unexpired or unparseable R
 
 
 Attention 重评会把已完成投影和可重试的历史读取失败留在 History，并从实时本人决策队列移除。只有当前仍需业务决定或存在无法自动恢复的业务阻塞才保留。
+
+
+会议、回复、邮件、听记和定时任务的运行失败属于 Agent 恢复队列，不进入本人决策 Attention。实时 Attention 只保留当前明确需要本人判断或仍在本人名下的 OA。
