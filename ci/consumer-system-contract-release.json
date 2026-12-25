@@ -46,7 +46,7 @@
       "source": "ci/shared-skills/ceo-message-triage/SKILL.md",
       "target": "skills/ceo-message-triage/SKILL.md",
       "old_sha256": "f0eb9cd2d0b75d4976f5c376a16c1baff368e56fc14e452f81dea16ffd5d3848",
-      "new_sha256": "7dcad9d2362e8509878f2abf87ddb143309a7a27ed784cd3f9b0c008f0f9a06f",
+      "new_sha256": "862aba5f94a8182531fdf8d99f9d130c92fd0ecdb77e6afc6452bdd137ec1f35",
       "old_managed_sha256": "853928dc6ecc53511febb845435908bcf2c144a4c12bc4e78b72f50134a3f70e"
     },
     {

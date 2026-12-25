@@ -80,6 +80,9 @@ def test_principal_handoff_rule_starts_with_the_applicable_workflow():
     assert "specific decision" in handoff
     assert "reserved for the principal" in handoff
     assert "what the Agent has prepared" in handoff
+    assert "work that the Agent already owns" in triage
+    assert "verified blocker and one concrete next step" in triage
+    assert "Do not send the requester to the principal" in triage
 
     audit = triage.split("### Audit interpretation of principal responsibility", 1)[1].split("### ", 1)[0]
     assert "independently identify the same decision" in audit
