@@ -98,6 +98,7 @@ def test_oa_skill_explains_blocked_agent_work_to_requester():
     assert "reply in the original requester conversation" in skill
     assert "verified reason and one concrete next step" in skill
     assert "Do not send the requester to the principal" in skill
+    assert "do not silently choose `no_action`" in skill
     assert "actual business decision reserved for the principal" in skill
 
 

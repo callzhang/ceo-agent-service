@@ -39,6 +39,6 @@ already processing, inspect the current process, active task and latest provider
 result before deciding on a handoff. If the Agent is blocked, the run failed, or
 the provider state is inconsistent, keep the approval pending and reply in the original requester conversation with the verified reason and one concrete next step the requester can take, such as supplying the missing material or the
 current task link. Do not send the requester to the principal merely because the
-request mentions the principal. Use `handoff_principal` only when the remaining
+request mentions the principal. If the live process is not assigned to the principal, or the Agent cannot safely identify the current owner, still reply to the requester with that verified fact and ask for the current owner or task link; do not silently choose `no_action`. Use `handoff_principal` only when the remaining
 step is an actual business decision reserved for the principal after the Agent
 has completed its available review.
