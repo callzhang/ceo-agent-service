@@ -2833,7 +2833,14 @@ def rerun_message_command(
     store = AutoReplyStore(settings.db_path)
     record = store.get_conversation(conversation_id)
     if record is None:
-        raise SystemExit(f"conversation not found: {conversation_id}")
+        # Conversation projections may be compacted after the original message
+        # has been retained in a current reply task.  Rerun must use that
+        # durable task input instead of turning a recoverable history case into
+        # a new operator Attention.
+        task = store.get_reply_task_for_message(conversation_id, message_id)
+        if task is None:
+            raise SystemExit(f"conversation not found: {conversation_id}")
+        record = task
     worker = create_worker(settings)
     try:
         processed_message_id = worker.rerun_message(
