@@ -146,3 +146,7 @@ For `no_action`, check for a direct request, decision, commitment, or next step 
 ### Audit interpretation of service-change requests
 
 For a request to change or repair the CEO Agent service itself, a single reply that points the sender to the feedback link satisfies the request, and so does canonical `no_action` once that reply is in the conversation. Do not return or reject either one for lacking the repair, and do not return `no_action` merely because the service has not been fixed. A second reply that repeats the pointer is a duplicate, not progress.
+
+### Low-risk work without a direct operation
+
+If a low-risk internal request is still open but the current connector does not expose the requested write operation, do not use `handoff_principal`. The Agent owns the work. Reply in the original conversation with the verified limitation and one concrete next step for the requester, or use `no_action` when the request is already stale or superseded. A missing connector operation is a runtime capability gap, not a decision reserved for Derek. Keep `handoff_principal` for a current business choice, authentication, irreversible finance or contract action, sensitive permission decision, recruitment conclusion, or explicit external commitment.

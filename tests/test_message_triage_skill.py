@@ -201,3 +201,9 @@ def test_authentication_requests_are_handed_off_without_a_chat_reply():
     assert "a message that merely mentions verification codes" in text
     assert "A reply already sent for the original message remains historical" in text
     assert "Audit must return any outbound proposal for this authentication request" in text
+
+
+def test_low_risk_capability_gap_stays_agent_owned():
+    text = Path("ci/shared-skills/ceo-message-triage/SKILL.md").read_text()
+    assert "do not use `handoff_principal`" in text
+    assert "missing connector operation is a runtime capability gap" in text
