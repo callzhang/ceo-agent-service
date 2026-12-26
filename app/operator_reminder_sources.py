@@ -244,9 +244,47 @@ def check_linked_operator_reminder(
     )
 
 
+def reconcile_recalled_operator_reminder(store: Any, dws: Any, *, limit: int = 20) -> list[int]:
+    """Close current reminders whose exact DingTalk trigger was later recalled.
+
+    A recalled trigger no longer represents an open request.  This is a
+    provider-backed closure of the local reminder only.  Read failures and
+    messages that remain visible are left untouched so a temporary source
+    outage cannot hide a real request.
+    """
+    rows = sorted(store.list_current_operator_handoffs(), key=lambda row: row["id"])
+    resolved: list[int] = []
+    for row in rows[: max(0, int(limit))]:
+        try:
+            message = dws.read_exact_message_by_id(
+                row["trigger_message_id"],
+                conversation_title=str(row["conversation_title"] or ""),
+                single_chat=False,
+            )
+        except Exception:
+            continue
+        if message is None or message.open_conversation_id != row["conversation_id"]:
+            continue
+        if not message.is_recalled():
+            continue
+        observed = {int(row["id"]): int(row["agent_run_id"])}
+        evidence = {
+            "source": "钉钉原消息",
+            "reference": f"message:{row['trigger_message_id']}",
+            "message": "原钉钉消息已撤回，当前提醒不再需要处理。",
+            "url": f"/api/console/history/{int(row['id'])}/trigger",
+        }
+        if int(row["id"]) in store.resolve_operator_reminders_from_source(
+            ("attempt", str(row["id"])), observed, evidence=evidence,
+        ):
+            resolved.append(int(row["id"]))
+    return resolved
+
+
 def reconcile_linked_operator_reminder(store: Any, dws: Any) -> bool:
     """Check one linked reminder per scheduled scan, progressing even if a source is unavailable."""
 
+    reconcile_recalled_operator_reminder(store, dws)
     rows = sorted((row for row in store.list_current_operator_handoffs()
                    if row["action"] != AUTHENTICATION_HANDOFF and (
                        reminder_identity(row)[0] == "mail" or linked_minutes(row)

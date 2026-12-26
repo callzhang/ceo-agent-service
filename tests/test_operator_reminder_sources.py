@@ -110,3 +110,35 @@ def test_minutes_evidence_stores_selected_source_and_checks_provider_version(
         event = reminder_events(record.resolution)[0]
         assert event["source"] == "钉钉会议纪要" and event["url"].endswith(MINUTES_KEY)
         assert event["message"] == completion_text
+
+
+def test_reconcile_recalled_operator_reminder_closes_only_exact_recalled_source(tmp_path):
+    from app.operator_reminder_sources import reconcile_recalled_operator_reminder
+
+    store, _, recalled_id = _approved_principal_handoff(tmp_path, "recalled-message", "")
+    _, _, live_id = _approved_principal_handoff(tmp_path, "live-message", "")
+
+    class Reader:
+        def read_exact_message_by_id(self, message_id, **_kwargs):
+            return SimpleNamespace(
+                open_conversation_id="conversation",
+                open_message_id=message_id,
+                is_recalled=lambda: message_id == "recalled-message",
+            )
+
+    assert reconcile_recalled_operator_reminder(store, Reader()) == [recalled_id]
+    assert store.get_reply_attempt(recalled_id).resolved_at
+    assert not store.get_reply_attempt(live_id).resolved_at
+
+
+def test_reconcile_recalled_operator_reminder_leaves_unreadable_source_open(tmp_path):
+    from app.operator_reminder_sources import reconcile_recalled_operator_reminder
+
+    store, _, attempt_id = _approved_principal_handoff(tmp_path, "unreadable-message", "")
+
+    class Reader:
+        def read_exact_message_by_id(self, *_args, **_kwargs):
+            raise RuntimeError("provider unavailable")
+
+    assert reconcile_recalled_operator_reminder(store, Reader()) == []
+    assert not store.get_reply_attempt(attempt_id).resolved_at
