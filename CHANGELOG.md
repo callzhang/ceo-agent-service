@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-26 — 邮件分类识别 Embedding 源站暂时不可用
+
+- 将 Cloudflare HTTP 530（源站不可用）纳入邮件分类 Embedding 的瞬时依赖故障分类。
+- `email-message-check-once` 继续使用既有的单账户三次、1 秒和 2 秒退避，不再把该上游故障立即报告为不可重试的 `OnlineEmbeddingBatchError`。
+- 增加回归测试，保留 403、协议错误和认证错误的普通失败语义。
+
 ## 2026-12-24 — 修复 AI 听记定时任务的单条权限失败
 
 - `dws` 原生 CLI 在结构化 provider 错误前输出插件诊断行时，服务此前无法解析末尾 JSON，丢失 `server_key` 与业务消息。固定的 `1086 / none` 听记拒绝因此被记为 `failed`，反复让 `sync-minutes-once` 失败。现在沿用成功响应的混合输出解析，保留 provider 身份并按既有规则记为 `permission_pending`，不会把单条不可读听记误报成整轮失败。

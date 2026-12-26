@@ -746,7 +746,10 @@ def is_transient_connection_error(exc: Exception) -> bool:
         if isinstance(cause, ssl.SSLError):
             return isinstance(cause, ssl.SSLEOFError)
         if isinstance(cause, httpx.HTTPStatusError):
-            return cause.response.status_code in {500, 502, 503, 504}
+            # Cloudflare 530 means the edge cannot reach the embedding origin.
+            # It is an upstream outage, so let the scheduled discovery command
+            # use its existing bounded retry budget.
+            return cause.response.status_code in {500, 502, 503, 504, 530}
         if isinstance(cause, ConnectionError):
             # The readonly adapter also uses ConnectionError for login/configuration
             # failures, which cannot be repaired by retrying the same credentials.

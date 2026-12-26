@@ -97,7 +97,7 @@ def test_discovery_recovers_temporary_embedding_failure_before_persisting():
         assert persisted == [1]
 
 
-@pytest.mark.parametrize("status", [500, 502, 503, 504, "timeout", "disconnect", "read", "connect"])
+@pytest.mark.parametrize("status", [500, 502, 503, 504, 530, "timeout", "disconnect", "read", "connect"])
 def test_exhausted_embedding_outage_remains_failed_transient_discovery(status):
     delays, persisted = [], []
     with _endpoint([status]) as (batcher, calls):
