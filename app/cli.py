@@ -3448,6 +3448,33 @@ def run_runtime_probe_loop(
             continue
 
 
+OPERATOR_REMINDER_RECONCILE_INTERVAL_SECONDS = 5 * 60
+
+
+def run_operator_reminder_reconcile_loop(
+    settings: WorkerSettings,
+    *,
+    sleep: Callable[[float], None] = time.sleep,
+) -> None:
+    """Read back current operator reminders without creating external actions."""
+    from app.operator_reminder_sources import reconcile_recalled_operator_reminder
+
+    store = AutoReplyStore(settings.db_path)
+    dws = DwsClient(
+        ding_robot_code=settings.ding_robot_code,
+        ding_robot_name=settings.ding_robot_name,
+        ding_receiver_user_id=settings.ding_receiver_user_id,
+        transient_retry_attempts=settings.dws_transient_retry_attempts,
+        transient_retry_delay_seconds=settings.dws_transient_retry_delay_seconds,
+    )
+    while True:
+        try:
+            reconcile_recalled_operator_reminder(store, dws)
+        except Exception:  # noqa: BLE001, S112 - readback retries on next cadence
+            pass
+        sleep(OPERATOR_REMINDER_RECONCILE_INTERVAL_SECONDS)
+
+
 RUNTIME_ATTEMPT_RECLAIM_INTERVAL_SECONDS = 5 * 60
 
 
@@ -4013,6 +4040,10 @@ def run_service(
         (
             "runtime-attempt-reclaim",
             lambda: run_runtime_attempt_reclaim_loop(settings),
+        ),
+        (
+            "operator-reminder-reconcile",
+            lambda: run_operator_reminder_reconcile_loop(settings),
         ),
         (
             "agent-cron-scheduler",

@@ -142,3 +142,19 @@ def test_reconcile_recalled_operator_reminder_leaves_unreadable_source_open(tmp_
 
     assert reconcile_recalled_operator_reminder(store, Reader()) == []
     assert not store.get_reply_attempt(attempt_id).resolved_at
+
+
+def test_reconcile_recalled_operator_reminder_is_bound_to_the_same_conversation(tmp_path):
+    from app.operator_reminder_sources import reconcile_recalled_operator_reminder
+
+    store, _, attempt_id = _approved_principal_handoff(tmp_path, "wrong-conversation", "")
+
+    class Reader:
+        def read_exact_message_by_id(self, *_args, **_kwargs):
+            return SimpleNamespace(
+                open_conversation_id="another-conversation",
+                is_recalled=lambda: True,
+            )
+
+    assert reconcile_recalled_operator_reminder(store, Reader()) == []
+    assert not store.get_reply_attempt(attempt_id).resolved_at
