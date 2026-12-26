@@ -6182,6 +6182,24 @@ def test_explicit_runtime_startup_refreshes_once_and_returns_owner(tmp_path):
     assert calls == [True]
 
 
+def test_historical_rerun_can_reuse_cached_runtime_snapshot(tmp_path):
+    calls = []
+
+    class Refresher:
+        def refresh_expired(self, *, force=False):
+            calls.append(force)
+
+    refresher = Refresher()
+    returned = cli.initialize_agent_runtime_routes(
+        WorkerSettings(db_path=tmp_path / "worker.sqlite3"),
+        refresher=refresher,
+        force_probe=False,
+    )
+
+    assert returned is refresher
+    assert calls == [False]
+
+
 def test_macos_wifi_connected_detects_not_associated(monkeypatch):
     monkeypatch.setattr(cli.sys, "platform", "darwin")
 

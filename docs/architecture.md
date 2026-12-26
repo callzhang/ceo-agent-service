@@ -2724,3 +2724,6 @@ Agent-owned runtime failures, meeting follow-up failures, mail reads and schedul
 ### Provider-confirmed recalled reminders
 
 Operator reminders are periodically checked against the exact DingTalk trigger message. When the provider returns that exact message as recalled, the service closes only the local reminder with source evidence and keeps the original Agent run and message history unchanged. A live message, an unreadable message, a different conversation, or a read failure leaves the reminder open for a later scan. This readback never sends a message and never changes the underlying business task.
+### Historical re-evaluation and runtime probes
+
+历史消息重评先复用已有的运行时能力快照并读取原始来源。它不会在排队前强制启动耗时的合成模型探针。服务启动仍执行完整探针，定期刷新仍按过期策略更新快照。这样，备用模型暂时不可用只会影响可选路线，不会把一个可重评的业务事项卡在入口，更不会产生外部动作。

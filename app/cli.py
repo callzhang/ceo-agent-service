@@ -4541,8 +4541,17 @@ def probe_agent_runtimes_command(
     return 0 if routes and all(route["healthy"] for route in routes) else 1
 
 
-def initialize_agent_runtime_routes(settings: WorkerSettings, *, refresher=None):
-    """Publish static surfaces and run one explicit startup probe."""
+def initialize_agent_runtime_routes(
+    settings: WorkerSettings, *, refresher=None, force_probe: bool = True,
+):
+    """Publish static surfaces and refresh route capabilities when needed.
+
+    Service startup deliberately forces a fresh probe. Historical reruns use
+    the cached capability snapshot so a slow or unavailable synthetic probe
+    cannot prevent the source read and task re-evaluation from being queued.
+    The normal refresher still probes routes whose cached snapshot is absent or
+    expired.
+    """
 
     if refresher is None:
         from app.agent_runtime_production import build_production_runtime_refresher
@@ -4551,7 +4560,7 @@ def initialize_agent_runtime_routes(settings: WorkerSettings, *, refresher=None)
             store=AutoReplyStore(settings.db_path),
             temporary_root=settings.workspace,
         )
-    refresher.refresh_expired(force=True)
+    refresher.refresh_expired(force=force_probe)
     return refresher
 
 
@@ -5096,7 +5105,7 @@ def main() -> None:
         test_ding_command(settings)
     elif args.command == "rerun-message":
         ensure_live_send_allowed(settings)
-        initialize_agent_runtime_routes(settings)
+        initialize_agent_runtime_routes(settings, force_probe=False)
         rerun_message_command(
             settings,
             conversation_id=args.conversation_id,
