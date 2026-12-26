@@ -112,6 +112,7 @@ Consumer 负责业务准备和完整候选，Audit 只读审核整份候选，�
 新的审阅轮次绑定更新后的冻结 Skill，历史退回记录和他人当前节点不因规则更新重新执行。
 
 OA 的可配置 Audit 第14条只引用当前任务绑定的业务 Skill 与通用 OA Skill：业务 Skill 提供判断条件，通用 Skill 提供证据、评分、阶段和动作映射。卡片的 partial 标记或缺少单独动作列表本身不构成本单规则缺口；真实材料、制度和授权缺口仍按适用 Skill 处理。已解决的问题不因旧规则重新打开；只读及终态任务不得由该条额外产生评论、通知或审批动作。默认种子更新不覆盖已有自定义文件；本次已获明确授权的线上第14条通过现有 Audit Rules 设置保存，其余自定义条款保留。
+OA Attention 只保留独立审核明确交给本人作业务决定或认证的当前节点；审核结果为 `no_action`、等待申请人/主管/HR/来源更新的事项继续保留在 OA 和 History，但不投影为本人 Attention。
 
 Consumer 的普通工具工作不因写入而自动进入系统动作审核。任务绑定的本地文件由
 `consumer_artifact_write` 写入 `/tmp/ceo-agent-service-task-artifacts/<task_id>/<execution_generation>`，

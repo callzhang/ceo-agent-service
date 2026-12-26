@@ -330,3 +330,16 @@ def test_unverified_ownership_or_status_cannot_close_human_attempt(tmp_path, ide
     assert store.get_reply_attempt(attempt_id).send_status == "needs_human"
     cursor = json.loads(store.get_daily_scan_state("oa_pending")["cursor_json"])
     assert cursor["pending_business_object_keys"] == ["oa:instance:node"]
+
+
+def test_no_action_oa_review_is_not_a_principal_attention_candidate():
+    from app.audit_web import _oa_review_candidate_action
+
+    class Store:
+        def reviewed_candidate_for_audit_run(self, run_id):
+            assert run_id == 42
+            return {"candidate_json": json.dumps({
+                "purpose_output": {"action": "no_action"},
+            })}
+
+    assert _oa_review_candidate_action(Store(), 42) == "no_action"

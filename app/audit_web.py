@@ -3330,6 +3330,26 @@ def _reply_task_attention_diagnostics(raw: str, task_error: str) -> dict[str, st
     return {"error_code": diagnostic, "error": description}
 
 
+def _oa_review_candidate_action(store: AutoReplyStore, agent_run_id: int) -> str:
+    """Return the reviewed OA candidate action, if the bound run has one."""
+    reviewed = store.reviewed_candidate_for_audit_run(agent_run_id)
+    if reviewed is None:
+        return ""
+    candidate = reviewed.get("candidate_json")
+    if isinstance(candidate, str):
+        try:
+            candidate = json.loads(candidate)
+        except (TypeError, json.JSONDecodeError):
+            return ""
+    if not isinstance(candidate, dict):
+        return ""
+    purpose_output = candidate.get("purpose_output")
+    if not isinstance(purpose_output, dict):
+        return ""
+    action = purpose_output.get("action")
+    return action.strip() if isinstance(action, str) else ""
+
+
 def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) -> list[dict[str, object]]:
     from app.agent_runtime_config import load_runtime_config
     from app.automatic_repair_store import active_service_error_repair_sql
@@ -3434,9 +3454,21 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                     latest is not None and not latest["resolved_at"]
                     and oa_review_keeps_pending(latest["send_status"], latest["oa_action"])
                 ):
-                    if latest["send_status"] == "skipped" and latest["agent_run_id"]:
+                    if latest["agent_run_id"]:
+                        candidate_action = _oa_review_candidate_action(
+                            store, latest["agent_run_id"]
+                        )
                         reviewed = store.reviewed_candidate_for_audit_run(latest["agent_run_id"])
-                        if reviewed is not None and reviewed.get("predecessor_review_id"):
+                        # A first-pass OA review that deliberately chose no_action
+                        # is waiting on a source owner or ordinary provider update.
+                        # A later revision may still be carrying a verified prior
+                        # decision for a different node, which remains actionable.
+                        if (
+                            candidate_action == "no_action"
+                            and not (reviewed or {}).get("predecessor_review_id")
+                        ):
+                            continue
+                        if latest["send_status"] == "skipped" and reviewed is not None and reviewed.get("predecessor_review_id"):
                             attempt = store.get_reply_attempt(latest["id"])
                             if attempt is not None:
                                 runs = store.list_agent_runs_for_task_generation(

@@ -12,6 +12,9 @@
 
 ## Current assessment implementation coordination
 
+| codex-attention-principal-boundary-20261226 | app/audit_web.py; tests/test_oa_business_attention.py; docs/architecture.md; docs/runtime-mechanism.md | Keep OA Attention only for verified principal decisions; hide no-action OA reviews waiting for applicant, supervisor, HR, or source replies while retaining the approval and history | 2026-12-26 |
+
+
 
 
 
