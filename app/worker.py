@@ -4107,6 +4107,10 @@ class DingTalkAutoReplyWorker:
             self._mark_seen([trigger])
             return trigger.open_message_id
         trigger = self._restore_richer_rerun_trigger(trigger)
+        if trigger.raw_payload.get("input_compacted"):
+            refreshed = self._lookup_rerun_message_by_id(conversation, trigger.open_message_id)
+            if refreshed is not None and not refreshed.raw_payload.get("input_compacted"):
+                trigger = refreshed
         feature_id = (
             "calendar_invite"
             if self._is_calendar_message(trigger)
