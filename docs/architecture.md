@@ -2720,3 +2720,7 @@ Live Attention is re-evaluated from current evidence. Completed projections and 
 
 
 Agent-owned runtime failures, meeting follow-up failures, mail reads and scheduled-task errors stay in History and the recovery queue. Live Attention only projects current principal decisions and OA items still assigned to the principal.
+
+### Provider-confirmed recalled reminders
+
+Operator reminders are periodically checked against the exact DingTalk trigger message. When the provider returns that exact message as recalled, the service closes only the local reminder with source evidence and keeps the original Agent run and message history unchanged. A live message, an unreadable message, a different conversation, or a read failure leaves the reminder open for a later scan. This readback never sends a message and never changes the underlying business task.

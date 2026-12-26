@@ -12,6 +12,9 @@
 
 ## Current assessment implementation coordination
 
+| codex-recalled-operator-reminder-20261226 | app/operator_reminder_sources.py; tests/test_operator_reminder_sources.py; docs/architecture.md; docs/runtime-mechanism.md | Read exact DingTalk trigger messages for current operator reminders and close only those provider-confirmed as recalled; keep unreadable/live messages open. | 2026-12-26 |
+
+
 
 
 | codex-attention-noise-recovery-20261225 | app/dws_client.py; app/minutes_sync.py; tests/test_minutes_sync.py; tests/test_meeting_alignment.py; docs/architecture.md; docs/runtime-mechanism.md | Treat provider pagination-limit empty TODO searches and stale minute readbacks as retryable non-attention outcomes | 2026-12-25 |
