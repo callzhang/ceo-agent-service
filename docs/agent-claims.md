@@ -68,7 +68,6 @@ reverts committed work they did not author.
 
 ## Current claims
 
-| codex-email-embedding-config-20261226 | app/config.py; tests/test_embedding_config.py; tests/test_cli.py; app/cli.py; app/audit_web.py; docs/architecture.md; docs/runtime-mechanism.md | Remove the hardcoded generic Embedding API key and unify all service Embedding configuration on CEO_EMAIL_EMBEDDING_*; add focused regression and deploy verification. | 2026-12-26 |
 
 
 
