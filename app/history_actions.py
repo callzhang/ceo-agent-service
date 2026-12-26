@@ -145,6 +145,23 @@ def can_reopen_skipped_oa_review(attempt, task) -> bool:
     )
 
 
+def can_reopen_skipped_handoff(attempt, task) -> bool:
+    """Permit a legacy, effect-free handoff to be re-evaluated."""
+    if attempt is None or task is None:
+        return False
+    return bool(
+        str(getattr(attempt, "send_status", "") or "").strip().lower() == "skipped"
+        and str(getattr(attempt, "action", "") or "").strip() in {
+            "handoff_principal", "handoff_authentication", "handoff_email_approval",
+        }
+        and not str(getattr(attempt, "reviewer_feedback", "") or "").strip()
+        and not str(getattr(attempt, "resolved_at", "") or "").strip()
+        and not str(getattr(attempt, "send_error", "") or "").strip()
+        and str(getattr(task, "status", "") or "").strip().lower() in {"done", "skipped"}
+        and str(getattr(task, "channel", "") or "").strip() in {"dingtalk", "scheduled"}
+    )
+
+
 def can_reassess_current_oa_needs_human(attempt, task) -> bool:
     """Allow a fresh reviewed generation only for the exact open OA review.
 

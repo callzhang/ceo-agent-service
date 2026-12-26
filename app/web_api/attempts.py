@@ -14,6 +14,7 @@ from app.attempt_what_happened import build_what_happened, deciding_scores, stop
 from app.history_actions import (
     can_reassess_current_oa_needs_human,
     can_reopen_skipped_oa_review,
+    can_reopen_skipped_handoff,
 )
 from app.web_api.common import json_safe, normalize_display_value
 from app.agent_contracts import parse_persisted_consumer_result
@@ -610,6 +611,7 @@ def _action_links(
             (status == "failed" and not failed_unsubscribe and not rerun_block_reason)
             or (status == "blocked" and attempt.send_error == "consumer_purpose_retry_exhausted" and not rerun_block_reason)
             or can_reopen_skipped_oa_review(attempt, reply_task)
+            or can_reopen_skipped_handoff(attempt, reply_task)
             or reassess_current_oa
         ),
         "rerun_label": rerun_label,

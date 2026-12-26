@@ -4624,6 +4624,7 @@ class AutoReplyStore(
         force_rotation: bool = False,
         expected_execution_generation: str | None = None,
         allow_skipped_oa_review: bool = False,
+        allow_skipped_handoff: bool = False,
         explicit_resend_message_id: str = "",
     ) -> ReplyTask:
         with self._immediate_write_transaction() as db:
@@ -4733,6 +4734,17 @@ class AutoReplyStore(
                         and str(current["business_object_key"] or "").strip()
                         == f"oa:{process_id}:{oa_task_id}"
                         and str(current["status"] or "").strip().lower() in {"done", "skipped"}
+                        and effect_receipt is None
+                    )
+                    reopenable = reopenable or bool(
+                        allow_skipped_handoff
+                        and attempt["send_status"] == "skipped"
+                        and str(attempt["action"] or "").strip() in {
+                            "handoff_principal", "handoff_authentication", "handoff_email_approval",
+                        }
+                        and not str(attempt["reviewer_feedback"] or "").strip()
+                        and not str(attempt["resolved_at"] or "").strip()
+                        and not str(attempt["send_error"] or "").strip()
                         and effect_receipt is None
                     )
                     if not reopenable:

@@ -104,6 +104,7 @@ from app.history_actions import (
     HistoryAttention,
     can_reassess_current_oa_needs_human,
     can_reopen_skipped_oa_review,
+    can_reopen_skipped_handoff,
     follow_up_history_attention,
     meeting_history_attention,
     meeting_run_display_status,
@@ -8997,10 +8998,12 @@ def handle_rerun_attempt_post(
                 "<p>只有仍未解决、且对应当前 OA 审批候选的事项可以重新评估。</p>",
             )
     allow_skipped_oa_review = can_reopen_skipped_oa_review(attempt, existing_task)
+    allow_skipped_handoff = can_reopen_skipped_handoff(attempt, existing_task)
     rerun_block_reason = _attempt_rerun_block_reason(
         attempt,
         [terminal_run] if terminal_run is not None else [],
         allow_skipped_oa_review=allow_skipped_oa_review,
+        allow_skipped_handoff=allow_skipped_handoff,
     )
     if rerun_block_reason:
         return (
@@ -9168,6 +9171,7 @@ def handle_rerun_attempt_post(
             force_rotation=force_rotation,
             expected_execution_generation=existing_task.execution_generation,
             allow_skipped_oa_review=allow_skipped_oa_review,
+            allow_skipped_handoff=allow_skipped_handoff,
         )
     except ManualRerunConflict as exc:
         return 409, {}, render_page("Rerun unavailable", f"<p>{escape(str(exc))}</p>")
@@ -11323,9 +11327,11 @@ def _attempt_rerun_block_reason(
     agent_runs: list[AgentRun],
     *,
     allow_skipped_oa_review: bool = False,
+    allow_skipped_handoff: bool = False,
 ) -> str:
     if attempt.resolved_at and attempt.send_status.strip().lower() in {"needs_human", "skipped"}:
-        if not (allow_skipped_oa_review and attempt.send_status.strip().lower() == "skipped"):
+        if not (attempt.send_status.strip().lower() == "skipped"
+                and (allow_skipped_oa_review or allow_skipped_handoff)):
             return attempt.resolution or "这条旧问题已退役，无需重新处理。"
     status = attempt.send_status.strip().lower()
     if status == "blocked":
