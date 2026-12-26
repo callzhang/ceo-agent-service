@@ -4560,7 +4560,8 @@ def initialize_agent_runtime_routes(
             store=AutoReplyStore(settings.db_path),
             temporary_root=settings.workspace,
         )
-    refresher.refresh_expired(force=force_probe)
+    if force_probe:
+        refresher.refresh_expired(force=True)
     return refresher
 
 

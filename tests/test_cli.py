@@ -6197,7 +6197,7 @@ def test_historical_rerun_can_reuse_cached_runtime_snapshot(tmp_path):
     )
 
     assert returned is refresher
-    assert calls == [False]
+    assert calls == []
 
 
 def test_macos_wifi_connected_detects_not_associated(monkeypatch):
