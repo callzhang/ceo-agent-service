@@ -6472,8 +6472,8 @@ def test_meeting_consumer_does_not_compete_with_dedicated_memory_writer(
         db_path=tmp_path / "worker.sqlite3",
         workspace=tmp_path / "memory",
     )
-    monkeypatch.setenv("CEO_EMBEDDING_API_KEY", "secret")
-    monkeypatch.delenv("CEO_EMBEDDING_DISABLED", raising=False)
+    monkeypatch.setenv("CEO_EMAIL_EMBEDDING_API_KEY", "secret")
+    monkeypatch.delenv("CEO_EMAIL_EMBEDDING_DISABLED", raising=False)
     monkeypatch.setattr(cli, "AutoReplyStore", lambda path: store)
     monkeypatch.setattr(cli, "_create_meeting_dws", lambda received: dws)
     monkeypatch.setattr(

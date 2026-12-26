@@ -1050,7 +1050,10 @@ designated reversible message plus `CEO_LIVE_EMAIL_FOLDER_CLASSIFIER_E2E=1`,
 `CEO_LIVE_EMAIL_LOCATOR_FOLDER`, and `CEO_LIVE_EMAIL_TEST_FOLDER`. UID/folder variables are only locator hints; the test restores the designated message afterwards and never configures SMTP or calls send/reply.
 
 The GPU4 check requires `CEO_LIVE_EMAIL_EMBEDDING_E2E=1` plus the normal
-`EmailEmbeddingClient.from_environment` endpoint and authentication variables. The cached check
+`EmailEmbeddingClient.from_environment` variables. All Embedding clients use the same
+`CEO_EMAIL_EMBEDDING_URL`, `CEO_EMAIL_EMBEDDING_API_KEY`, `CEO_EMAIL_EMBEDDING_MODEL`,
+`CEO_EMAIL_EMBEDDING_TIMEOUT_SECONDS`, and `CEO_EMAIL_EMBEDDING_DISABLED` configuration.
+There is no API-key default in code. The cached check
 runs the same normalized message through the warmed production `PromotedEmailClassifierRuntime`,
 including normalization, cache lookup, description-aware MLP head, and result validation, and proves
 cache hits before requiring P95 below 100 ms. Distinct uncached GPU requests require P95 below 500 ms.

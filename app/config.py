@@ -423,26 +423,32 @@ def repository_upgrade_enabled() -> bool:
 
 
 def embedding_base_url() -> str:
-    return os.getenv("CEO_EMBEDDING_BASE_URL", "https://embed.preseen.ai/v1")
+    endpoint = os.getenv(
+        "CEO_EMAIL_EMBEDDING_URL",
+        "https://embed.preseen.ai/v1/embeddings",
+    ).strip().rstrip("/")
+    if endpoint.endswith("/embeddings"):
+        endpoint = endpoint[: -len("/embeddings")]
+    return endpoint or "https://embed.preseen.ai/v1"
 
 
 def embedding_model() -> str:
-    return os.getenv("CEO_EMBEDDING_MODEL", "jinaai/jina-embeddings-v5-text-small")
-
-
-def embedding_api_key() -> str:
     return os.getenv(
-        "CEO_EMBEDDING_API_KEY",
-        "s4BVC8bymjW5cDiQjVKEkxq53lRNtvdiUmk-Tozt8JM",
+        "CEO_EMAIL_EMBEDDING_MODEL",
+        "jinaai/jina-embeddings-v5-text-small",
     )
 
 
+def embedding_api_key() -> str:
+    return os.getenv("CEO_EMAIL_EMBEDDING_API_KEY", "")
+
+
 def embedding_timeout_seconds() -> int:
-    return env_int("CEO_EMBEDDING_TIMEOUT_SECONDS", 120)
+    return env_int("CEO_EMAIL_EMBEDDING_TIMEOUT_SECONDS", 120)
 
 
 def embedding_enabled() -> bool:
-    disabled = os.getenv("CEO_EMBEDDING_DISABLED", "").strip().lower() in {
+    disabled = os.getenv("CEO_EMAIL_EMBEDDING_DISABLED", "").strip().lower() in {
         "1",
         "true",
         "yes",
