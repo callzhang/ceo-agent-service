@@ -4120,6 +4120,10 @@ class DingTalkAutoReplyWorker:
             )
             return trigger.open_message_id
         if force_new_decision:
+            previous_task = self.store.get_reply_task_for_message(
+                conversation.open_conversation_id, trigger.open_message_id
+            )
+            previous_generation = previous_task.execution_generation if previous_task else ""
             task = self.store.enqueue_manual_rerun_reply_task(
                 conversation_id=conversation.open_conversation_id,
                 conversation_title=conversation.title,
@@ -4132,6 +4136,8 @@ class DingTalkAutoReplyWorker:
                 oa_url=oa_url,
                 force_rotation=True,
             )
+            if previous_task is not None and task.execution_generation == previous_generation:
+                raise RuntimeError("forced rerun did not rotate reply task generation")
         else:
             self.store.enqueue_reply_task(
                 conversation_id=conversation.open_conversation_id,
