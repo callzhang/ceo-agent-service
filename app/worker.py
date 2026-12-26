@@ -4198,7 +4198,8 @@ class DingTalkAutoReplyWorker:
         self,
         trigger: DingTalkMessage,
     ) -> DingTalkMessage:
-        if trigger.content.strip() != "[互动卡片]":
+        compacted = bool(trigger.raw_payload.get("input_compacted"))
+        if not compacted and trigger.content.strip() != "[互动卡片]":
             return trigger
 
         persisted_task = self.store.get_reply_task_for_message(
@@ -4215,6 +4216,7 @@ class DingTalkAutoReplyWorker:
             if (
                 persisted_message is not None
                 and persisted_message.open_message_id == trigger.open_message_id
+                and not persisted_message.raw_payload.get("input_compacted")
                 and persisted_message.content.strip() != "[互动卡片]"
             ):
                 return persisted_message
@@ -4227,6 +4229,7 @@ class DingTalkAutoReplyWorker:
             return trigger
         raw_payload = dict(trigger.raw_payload)
         raw_payload["content"] = attempt.trigger_text
+        raw_payload.pop("input_compacted", None)
         return trigger.model_copy(
             update={
                 "content": attempt.trigger_text,
