@@ -12,7 +12,7 @@
 
 ## Current assessment implementation coordination
 
-| codex-recalled-operator-reminder-20261226 | app/operator_reminder_sources.py; tests/test_operator_reminder_sources.py; docs/architecture.md; docs/runtime-mechanism.md | Read exact DingTalk trigger messages for current operator reminders and close only those provider-confirmed as recalled; keep unreadable/live messages open. | 2026-12-26 |
+| codex-recalled-operator-reminder-20261226 | app/operator_reminder_sources.py; app/cli.py; tests/test_operator_reminder_sources.py; docs/architecture.md; docs/runtime-mechanism.md | Read exact DingTalk trigger messages for current operator reminders and close only those provider-confirmed as recalled; keep unreadable/live messages open. Run this readback on the standing service maintenance cadence. | 2026-12-26 |
 
 
 
