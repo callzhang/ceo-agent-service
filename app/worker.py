@@ -2731,6 +2731,7 @@ class DingTalkAutoReplyWorker:
         # Domain execution already persisted verified delivery and History
         # receipts. An Audit approval is never projected as a sent message.
         decision_options = result.consumer_result.decision_options if result.consumer_result is not None else ()
+        handoff_options = result.consumer_result.handoff_options if result.consumer_result is not None else ()
         if result.status == "needs_human":
             current = self.store.current_reviewed_candidate(task.id, task.execution_generation)
             if current is None or current["id"] != result.candidate_id or current["review_id"] != result.review_id:
@@ -2768,7 +2769,9 @@ class DingTalkAutoReplyWorker:
             ),
             audit_summary=result.summary,
             human_decision_options_json=json.dumps(
-                [option.model_dump(mode="json") for option in decision_options],
+                [option.model_dump(mode="json") for option in (
+                    handoff_options if handoff_options else decision_options
+                )],
                 ensure_ascii=False,
                 separators=(",", ":"),
             ),

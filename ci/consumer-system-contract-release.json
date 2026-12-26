@@ -12,7 +12,7 @@
       "source": "app/defaults/audit_rules.md",
       "target": "audit_rules",
       "old_sha256": "5dcfd33f48d23268296da5d89346eaf3a76ffec665e5d9a353c33654a5de8237",
-      "new_sha256": "780c037efb5ff3c13f1b7f01ec33504dfd6245b40e7d2565715aa83e30a761a2"
+      "new_sha256": "88bf45b8566f11a7f0009a46462ac5bbde5d6a5fbad66e1a7b0f5ad5e33b9c1a"
     },
     {
       "source": "ci/shared-skills/ceo-calendar-invite/SKILL.md",

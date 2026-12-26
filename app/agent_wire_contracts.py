@@ -20,6 +20,7 @@ from app.agent_contracts import (
     DINGTALK_MESSAGE_IDENTIFIER_FIELDS,
     DecisionBasis,
     DecisionOption,
+    HandoffOption,
     RiskLevel,
     _consumer_result_json_schema,
 )
@@ -83,6 +84,7 @@ class _ConsumerWire(_ConsumerWireBase, ConsumerPurposeOutput):
         return self.to_proposal()
 
     decision_options: list[DecisionOption] = Field(default_factory=list, max_length=4)
+    handoff_options: list[HandoffOption] = Field(default_factory=list, max_length=3)
     requested_input: str | None = None
     needs_human_reason: str | None = Field(default=None, max_length=100)
     decision_basis: DecisionBasis | None = None
@@ -144,6 +146,7 @@ class ConsumerAgentWireResult(RootModel[_ConsumerWire]):
             "reason": payload.reason,
             "target": payload.target,
             "evidence_refs": payload.evidence_refs,
+            "handoff_options": [item.model_dump(mode="json") for item in payload.handoff_options],
         }
         # The wire plan is also the canonical proposal reviewed and executed by
         # the service. Preserve the raw payload when validation changed its shape.
@@ -159,6 +162,7 @@ class ConsumerAgentWireResult(RootModel[_ConsumerWire]):
             "summary": payload.summary,
             "proposal": proposal,
             "decision_options": payload.decision_options,
+            "handoff_options": payload.handoff_options,
             "requested_input": payload.requested_input,
             "needs_human_reason": payload.needs_human_reason,
             "decision_basis": payload.decision_basis,

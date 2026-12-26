@@ -253,6 +253,44 @@
       "title": "DecisionOption",
       "type": "object"
     },
+    "HandoffOption": {
+      "additionalProperties": false,
+      "description": "A one-time choice for the current principal handoff.\n\nThis is deliberately separate from ``DecisionOption``.  A handoff choice\nchanges the current run only.  It is evidence for the next revision and\ndoes not silently become a reusable task-class rule.",
+      "properties": {
+        "key": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Key",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "instruction": {
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Instruction",
+          "type": "string"
+        },
+        "consequence": {
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Consequence",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "instruction",
+        "consequence"
+      ],
+      "title": "HandoffOption",
+      "type": "object"
+    },
     "JsonValue": {},
     "ProposalFact": {
       "additionalProperties": false,
@@ -647,6 +685,10 @@
           "maxItems": 0,
           "type": "array"
         },
+        "handoff_options": {
+          "maxItems": 0,
+          "type": "array"
+        },
         "requested_input": {
           "type": "null"
         },
@@ -675,6 +717,10 @@
           "maxItems": 0,
           "type": "array"
         },
+        "handoff_options": {
+          "maxItems": 0,
+          "type": "array"
+        },
         "requested_input": {
           "type": "null"
         },
@@ -698,6 +744,10 @@
         "decision_options": {
           "maxItems": 4,
           "minItems": 2,
+          "type": "array"
+        },
+        "handoff_options": {
+          "maxItems": 0,
           "type": "array"
         },
         "requested_input": {
@@ -748,6 +798,14 @@
         "$ref": "#/$defs/DecisionOption"
       },
       "title": "Decision Options",
+      "type": "array"
+    },
+    "handoff_options": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/HandoffOption"
+      },
+      "title": "Handoff Options",
       "type": "array"
     },
     "error": {

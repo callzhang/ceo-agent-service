@@ -71,13 +71,18 @@ def _trusted_agent_instruction_sections():
 def validate_audit_candidate_fields(result: AuditAgentResult, candidate: ConsumerAgentResult) -> None:
     validate_audit_candidate_decision_quality(candidate)
     purpose = candidate.purpose_output or {}
-    if (
-        purpose.get("action") == "handoff_principal"
-        and candidate.risk.value == "low"
-    ):
-        raise ResultParseError(
-            "low-risk purpose handoff must remain Agent-owned; return a normal proposal or no_action"
-        )
+    from app.consumer_purpose import OPERATOR_HANDOFF_ACTIONS
+    if purpose.get("action") in OPERATOR_HANDOFF_ACTIONS:
+        if candidate.risk.value == "low":
+            raise ResultParseError(
+                "low-risk purpose handoff must remain Agent-owned; return a normal proposal or no_action"
+            )
+        if not 1 <= len(candidate.handoff_options) <= 3:
+            raise ResultParseError(
+                "operator handoff requires one to three current-instance options"
+            )
+        if len({option.key for option in candidate.handoff_options}) != len(candidate.handoff_options):
+            raise ResultParseError("operator handoff option keys must be unique")
     if result.feedback is None:
         return
     document = candidate.model_dump(mode="json")

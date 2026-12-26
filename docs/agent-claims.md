@@ -68,6 +68,9 @@ reverts committed work they did not author.
 
 ## Current claims
 
+| codex-handoff-options-20261211 | app/consumer_purpose.py; app/agent_contracts.py; app/consumer_agent.py; app/audit_agent.py; app/worker.py; app/agent_cron/consumer.py; app/store.py; app/audit_web.py; app/web_api/attempts.py; app/web_api/registration.py; frontend/src/api/attempts.ts; frontend/src/pages/AttemptDetailPage.tsx; app/defaults/audit_rules.md; docs/architecture.md; docs/runtime-mechanism.md; focused tests | Add generic handoff options, custom feedback, durable next-revision context, and UI/API support. | 2026-12-11 |
+
+
 
 
 

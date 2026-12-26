@@ -95,17 +95,24 @@ def _consumer_decision_branches(root: dict) -> list[dict]:
                 variant for variant in root["properties"]["decision_basis"]["anyOf"] if "$ref" in variant
             )
         for name in action_rule.get("enum", [action_rule.get("const")]):
-            fields_by_action[name] = fields
+            action_fields = dict(fields)
+            if name in {"handoff_principal", "handoff_authentication", "handoff_email_approval"}:
+                action_fields["handoff_options"] = root["properties"]["handoff_options"]
+            fields_by_action[name] = action_fields
     branches = []
     for branch in _consumer_action_branches(root):
         properties = branch["properties"]
         name = properties["action"]["const"]
-        branches.append(_project({"type": "object", "properties": {
+        projected = _project({"type": "object", "properties": {
             "action": {"type": "string", "enum": [name]},
             "target": properties["target"],
             "payload": properties["payload"],
+            **({"handoff_options": properties["handoff_options"]}
+               if "handoff_options" in properties else {}),
             **fields_by_action[name],
-        }}))
+        }})
+        projected["required"] = [field for field in projected.get("required", []) if field != "handoff_options"]
+        branches.append(projected)
     return branches
 
 
@@ -284,8 +291,12 @@ def parse_native_output(raw: str, role: str = "consumer", *, purpose: str = "gen
             model.model_validate_json(result)
             return result
         decision = native.pop("decision", None)
+        expected_decision_fields = set(CONSUMER_DECISION_FIELDS)
+        action = decision.get("action") if isinstance(decision, dict) else None
+        if isinstance(decision, dict) and "handoff_options" in decision:
+            expected_decision_fields.add("handoff_options")
         if (not isinstance(decision, dict)
-                or set(decision) != set(CONSUMER_DECISION_FIELDS)
+                or set(decision) != expected_decision_fields
                 or any(name in native for name in CONSUMER_DECISION_FIELDS)):
             raise ValueError("native consumer decision is invalid")
         action = decision["action"]
@@ -294,7 +305,10 @@ def parse_native_output(raw: str, role: str = "consumer", *, purpose: str = "gen
                        if item["properties"]["action"]["const"] == action), None)
         if branch is None:
             raise ValueError("native consumer action is unknown")
-        restored = _decode({**native, **{name: decision[name] for name in _CONSUMER_OUTCOME_FIELDS}},
+        restored_fields = set(_CONSUMER_OUTCOME_FIELDS)
+        if "handoff_options" in expected_decision_fields:
+            restored_fields.add("handoff_options")
+        restored = _decode({**native, **{name: decision[name] for name in restored_fields}},
                            root, schema["$defs"])
         restored.update({
             "action": action,

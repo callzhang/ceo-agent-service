@@ -376,6 +376,7 @@ class ScheduledAgentConsumer:
         if final_run is None:
             raise RuntimeError("scheduled orchestration final run was not persisted")
         decision_options = result.consumer_result.decision_options if result.consumer_result else ()
+        handoff_options = result.consumer_result.handoff_options if result.consumer_result else ()
         self._store.finalize_orchestrated_reply_task(
             task_id=task.id, expected_execution_generation=task.execution_generation,
             run_id=final_run.id, task_status=task_status, task_error=error,
@@ -386,7 +387,9 @@ class ScheduledAgentConsumer:
             audit_tool_events_json=json.dumps(final_run.tool_events),
             audit_summary=result.summary,
             human_decision_options_json=json.dumps(
-                [item.model_dump(mode="json") for item in decision_options], ensure_ascii=False,
+                [item.model_dump(mode="json") for item in (
+                    handoff_options if handoff_options else decision_options
+                )], ensure_ascii=False,
             ),
             send_status=send_status, send_error=error, channel="scheduled",
         )

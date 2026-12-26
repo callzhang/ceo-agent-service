@@ -9381,6 +9381,41 @@ def handle_needs_human_decision_post(
         return 404, {}, render_page("Attempt not found", "Attempt not found")
     parsed = parse_qs(body.decode("utf-8"), keep_blank_values=True)
     kind = parsed.get("kind", [""])[0].strip()
+    if kind in {"handoff_select", "handoff_custom"}:
+        expected_fields = {"kind", "option_key"} if kind == "handoff_select" else {"kind", "instruction"}
+        if any(key not in expected_fields or len(values) != 1 for key, values in parsed.items()):
+            return 400, {}, render_page("Decision invalid", "<p>交接处理请求字段无效。</p>")
+        if source.action not in {"handoff_principal", "handoff_authentication", "handoff_email_approval"} or source.send_status != "skipped" or source.reviewed_at or source.resolved_at:
+            return 409, {}, render_page("Decision unavailable", "<p>这条交接已经处理过或不再可选。</p>")
+        try:
+            options = json.loads(source.human_decision_options_json or "[]")
+        except (TypeError, json.JSONDecodeError):
+            options = []
+        if not isinstance(options, list):
+            options = []
+        if kind == "handoff_select":
+            key = parsed.get("option_key", [""])[0].strip()
+            choice = next((item for item in options if isinstance(item, dict) and item.get("key") == key), None)
+            if choice is None:
+                return 400, {}, render_page("Decision invalid", "<p>请选择一个当前交接选项。</p>")
+            feedback = (
+                f"用户选择交接选项「{choice['label']}」：{choice['instruction']}"
+                f"\n预期后果：{choice['consequence']}"
+            )
+        else:
+            instruction = parsed.get("instruction", [""])[0].strip()
+            if not instruction:
+                return 400, {}, render_page("Decision invalid", "<p>请填写自定义处理方式或反馈。</p>")
+            feedback = f"用户自定义交接处理方式/反馈：{instruction}"
+        try:
+            handle_reviewed_message_reply(
+                store, attempt_id=source.id, reply_text="", reviewer_feedback=feedback,
+                actionable_source_attempt_id=source.id, review_candidate_id=0,
+                supplement_instruction="", skill_options_factory=skill_options_factory,
+            )
+        except ValueError as exc:
+            return 409, {}, render_page("Decision unavailable", f"<p>{escape(str(exc))}</p>")
+        return 303, {"Location": _safe_action_return_to(return_to, source.id)}, ""
     expected_fields = (
         {"kind", "candidate_id", "review_id", "candidate_digest", "option_key"}
         if kind == "select" else
