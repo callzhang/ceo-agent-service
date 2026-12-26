@@ -3843,6 +3843,23 @@ class AutoReplyStore(
             and latest_attempt["send_status"] in {"pending", "processing", "blocked", "needs_human"}
             and not str(latest_attempt["resolved_at"] or "").strip()):
             return False
+        # An unresolved operator handoff still needs its original message for
+        # reassessment.  Do not compact the only durable copy while it is
+        # visible in Attention, otherwise a later low-risk re-evaluation cannot
+        # reconstruct the request safely.
+        open_handoff = db.execute(
+            """select 1 from actions
+               where record_type='reply_attempts'
+                 and attempt_channel=? and attempt_conversation_id=?
+                 and attempt_trigger_message_id=?
+                 and attempt_action in ('handoff_principal','handoff_authentication','handoff_email_approval')
+                 and attempt_send_status='skipped'
+                 and trim(coalesce(attempt_resolved_at,''))=''
+               order by id desc limit 1""",
+            (task["channel"], task["conversation_id"], task["trigger_message_id"]),
+        ).fetchone()
+        if open_handoff is not None:
+            return False
         inputs = db.execute(
             'select * from task_inputs where task_id=? and input_compacted=0',
             (task_id,),
