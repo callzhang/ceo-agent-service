@@ -767,6 +767,16 @@ function AttemptDetailContent({ attemptId, role }: { attemptId: string; role: st
             <textarea id="attempt-custom-decision" value={customDecision} placeholder="说明这次事项的新事实或要求" onChange={(event) => setCustomDecision(event.target.value)} />
             <button type="button" className="primary-button" disabled={!customDecision.trim() || decisionSubmitting} onClick={() => void runDecision(`/api/console/history/${detail.id}/human-decision`, { kind: "supplement", candidate_id: detail.human_decision?.candidate_id, candidate_digest: detail.human_decision?.candidate_digest, review_id: detail.human_decision?.review_id, instruction: customDecision.trim() })}>{decisionSubmitting ? "提交中…" : "提交补充信息"}</button>
           </section>}
+          {(detail.handoff_options || []).length > 0 && <section className="console-card attempt-decision-card">
+            <h2>请选择本次处理方式</h2>
+            <p>这些选项只针对当前事项。选择后系统会带着你的选择重新处理，也可以填写自定义处理要求或反馈。</p>
+            {(detail.handoff_options || []).map((option, index) => <button className="attempt-decision-option" type="button" disabled={decisionSubmitting} key={option.key} onClick={() => void runDecision(option.url, { kind: "handoff_select", option_key: option.key })}>
+              <strong>{index + 1}. {option.label}</strong><span>{option.instruction}</span><small>结果：{option.consequence}</small>
+            </button>)}
+            <label htmlFor="attempt-custom-handoff">自定义处理方式或反馈</label>
+            <textarea id="attempt-custom-handoff" value={customDecision} placeholder="填写你希望 Agent 采用的处理方式、补充事实或反馈" onChange={(event) => setCustomDecision(event.target.value)} />
+            <button type="button" className="primary-button" disabled={!customDecision.trim() || decisionSubmitting} onClick={() => void runDecision(`/api/console/history/${detail.id}/human-decision`, { kind: "handoff_custom", instruction: customDecision.trim() })}>{decisionSubmitting ? "提交中…" : "提交自定义处理"}</button>
+          </section>}
           <MetadataGrid rows={[...detail.metadata, ...(detail.revision_count ? [{ label: "revisions", value: `${detail.revision_count} revisions` }] : [])]} consumerResult={detail.consumer_result} showScores={!detail.approval_review} />
           <FeedbackPanel detail={detail} onSaved={setMessage} />
           {message && <p className="attempt-action-message" role="status" aria-live="polite">{message}</p>}

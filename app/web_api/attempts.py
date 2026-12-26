@@ -1330,6 +1330,7 @@ def build_attempt_detail(
         ):
             status_message = "历史微信投递在发送前失败，可以重新起草。"
     decision_options = []
+    handoff_options = []
     decision_actionable = (
         attempt.send_status == "needs_human"
         and reply_task is not None and reply_task.status == "needs_human"
@@ -1359,6 +1360,32 @@ def build_attempt_detail(
                     "url": f"/api/console/history/{int(attempt.id)}/human-decision",
                 }
             )
+    pending_operator_handoff = (
+        attempt.channel == "dingtalk"
+        and attempt.action in {"handoff_principal", "handoff_authentication", "handoff_email_approval"}
+        and attempt.send_status == "skipped"
+        and reply_task is not None and reply_task.status == "done"
+        and latest_attempt is not None and latest_attempt.id == attempt.id
+        and not (attempt.reviewed_at or attempt.resolved_at or sent_reply or current_generation_changed)
+    )
+    if pending_operator_handoff:
+        try:
+            raw_handoff_options = json.loads(attempt.human_decision_options_json or "[]")
+        except (TypeError, json.JSONDecodeError):
+            raw_handoff_options = []
+        if isinstance(raw_handoff_options, list):
+            for option in raw_handoff_options[:3]:
+                if not isinstance(option, dict):
+                    continue
+                if not all(isinstance(option.get(field), str) and option[field].strip() for field in ("key", "label", "instruction", "consequence")):
+                    continue
+                handoff_options.append({
+                    "key": normalize_display_value(option["key"]),
+                    "label": normalize_display_value(option["label"]),
+                    "instruction": normalize_display_value(option["instruction"]),
+                    "consequence": normalize_display_value(option["consequence"]),
+                    "url": f"/api/console/history/{int(attempt.id)}/human-decision",
+                })
     human_decision = _human_decision_payload(decision_reviewed)
     system_execution = _system_execution_payload(
         store, display_reviewed, is_current=(
@@ -1734,6 +1761,7 @@ def build_attempt_detail(
             "events": _feedback_payload(feedback_events),
         },
         "decision_options": decision_options,
+        "handoff_options": handoff_options,
         "human_decision": human_decision,
         "system_execution": system_execution,
         "audit_summary": normalize_display_value(attempt.audit_summary),

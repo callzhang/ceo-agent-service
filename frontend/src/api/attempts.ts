@@ -218,6 +218,9 @@ export interface AttemptDetail {
     plan: { objective: string; actions: Array<{ description: string; operation: string; target: Record<string, unknown>; payload: Record<string, unknown> }> } | null;
     terminal_outcome: "skipped" | null; reason: string | null;
   }>;
+  handoff_options?: Array<{
+    key: string; label: string; instruction: string; consequence: string; url: string;
+  }>;
   human_decision?: AttemptHumanDecision | null;
   system_execution?: AttemptSystemExecution | null;
   audit_summary: string;

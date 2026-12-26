@@ -91,6 +91,20 @@ class Emoji(_Strict):
     emoji: str = Field(min_length=1)
 
 
+class HandoffOption(_Strict):
+    """A one-time choice for the current principal handoff.
+
+    This is deliberately separate from ``DecisionOption``.  A handoff choice
+    changes the current run only.  It is evidence for the next revision and
+    does not silently become a reusable task-class rule.
+    """
+
+    key: str = Field(min_length=1, max_length=64)
+    label: str = Field(min_length=1, max_length=120)
+    instruction: str = Field(min_length=1, max_length=500)
+    consequence: str = Field(min_length=1, max_length=500)
+
+
 AUTHENTICATION_HANDOFF = "handoff_authentication"
 EMAIL_APPROVAL_HANDOFF = "handoff_email_approval"
 PRINCIPAL_HANDOFF = "handoff_principal"
@@ -146,7 +160,16 @@ def _purpose_schema(schema, model):
             fields[field] = shape
         if name == 'retry' or name in OPERATOR_HANDOFF_ACTIONS:
             fields['evidence_refs'] = {'minItems': 1}
-        branches.append({'properties': fields, 'required': ['action', 'target', 'payload']})
+        if name in OPERATOR_HANDOFF_ACTIONS:
+            fields['handoff_options'] = {
+                'type': 'array', 'minItems': 1, 'maxItems': 3,
+                'items': {'$ref': '#/$defs/HandoffOption'},
+            }
+            schema.setdefault('$defs', {})['HandoffOption'] = HandoffOption.model_json_schema()
+        required = ['action', 'target', 'payload']
+        if name in OPERATOR_HANDOFF_ACTIONS:
+            required.append('handoff_options')
+        branches.append({'properties': fields, 'required': required})
     schema['allOf'] = [{'oneOf': branches}]
 
 
@@ -166,6 +189,7 @@ class ConsumerPurposeOutput(_Strict):
             "the original trigger message as message:<message_id>."
         )
     )
+    handoff_options: list[HandoffOption] = Field(default_factory=list, max_length=3)
 
     @classmethod
     def model_json_schema(cls, **kwargs):
@@ -194,6 +218,14 @@ class ConsumerPurposeOutput(_Strict):
             raise ValueError('retry requires verified request evidence')
         if self.action in OPERATOR_HANDOFF_ACTIONS and not self.evidence_refs:
             raise ValueError('operator handoff requires the original message as evidence')
+        if self.action in OPERATOR_HANDOFF_ACTIONS:
+            if not 1 <= len(self.handoff_options) <= 3:
+                raise ValueError('operator handoff requires one to three current-instance options')
+            keys = [option.key for option in self.handoff_options]
+            if len(keys) != len(set(keys)):
+                raise ValueError('handoff option keys must be unique')
+        elif self.handoff_options:
+            raise ValueError('handoff_options are only valid for operator handoff')
         if self.action == PRINCIPAL_HANDOFF:
             process_id = self.payload.get('oa_process_instance_id')
             if process_id is not None and oa_handoff_evidence_ids(self.evidence_refs) != {process_id}:

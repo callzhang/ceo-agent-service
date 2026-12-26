@@ -17332,6 +17332,7 @@ class AutoReplyStore(
                     raise ValueError("reviewed candidate supplement mismatch")
                 self._persist_candidate_supplement(db, candidate, supplement_instruction)
             source_row = None
+            handoff_source = False
             if source_attempt_id > 0:
                 source_row = db.execute(
                     f"select * from ({REPLY_ATTEMPT_COMMON_SQL}) as reply_attempts where id=?",
@@ -17339,6 +17340,14 @@ class AutoReplyStore(
                 ).fetchone()
                 if source_row is None:
                     raise ValueError("actionable attempt does not exist")
+                handoff_source = (
+                    str(source_row["send_status"] or "") == "skipped"
+                    and str(source_row["action"] or "") in {
+                        "handoff_principal", "handoff_authentication", "handoff_email_approval",
+                    }
+                    and bool(str(source_row["human_decision_options_json"] or "[]").strip())
+                )
+            if source_attempt_id > 0 and not handoff_source:
                 source_status = str(source_row["send_status"] or "")
                 if source_status == "decision_selected":
                     if str(source_row["reviewer_feedback"] or "") != feedback:
@@ -17514,6 +17523,23 @@ class AutoReplyStore(
             and row["send_status"] == "decision_selected"
             and str(row["reviewer_feedback"] or "") == reviewer_feedback
         ):
+            return
+        handoff = db.execute(
+            f"select send_status, action, human_decision_options_json from ({REPLY_ATTEMPT_COMMON_SQL}) where id=?",
+            (attempt_id,),
+        ).fetchone()
+        if (
+            handoff is not None
+            and handoff["send_status"] == "skipped"
+            and str(handoff["action"] or "") in {
+                "handoff_principal", "handoff_authentication", "handoff_email_approval",
+            }
+            and bool(str(handoff["human_decision_options_json"] or "[]").strip())
+        ):
+            update_action(db, "reply_attempts", attempt_id, {
+                "reviewer_feedback": reviewer_feedback,
+                "reviewed_at": now, "resolved_at": now, "updated_at": now,
+            }, where_sql="send_status='skipped'")
             return
         raise ValueError("attempt no longer requires a decision")
 

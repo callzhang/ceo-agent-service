@@ -1090,6 +1090,10 @@ def register_console_routes(
             {"kind", "candidate_id", "review_id", "candidate_digest", "instruction"}
             if kind == "supplement" else set()
         )
+        if kind == "handoff_select":
+            allowed = {"kind", "option_key"}
+        elif kind == "handoff_custom":
+            allowed = {"kind", "instruction"}
         if not allowed or not set(payload).issubset(allowed):
             return JSONResponse({"ok": False, "code": "decision_invalid", "message": "人工决策请求字段无效", "details": {}}, status_code=400)
         from app.audit_web import handle_needs_human_decision_post

@@ -18,6 +18,7 @@ from pydantic import (
 
 from app.agent_result import AgentError
 from app.decision_quality import require_needs_human_decision_quality
+from app.consumer_purpose import HandoffOption, OPERATOR_HANDOFF_ACTIONS
 
 
 class RiskLevel(StrEnum):
@@ -72,6 +73,7 @@ def _consumer_result_json_schema(schema: dict[str, object]) -> None:
                 "outcome": {"const": "proposal"},
                 "proposal": {"type": "object"},
                 "decision_options": {"type": "array", "maxItems": 0},
+                "handoff_options": {"type": "array", "maxItems": 0},
                 "requested_input": {"type": "null"},
                 "needs_human_reason": {"type": "null"},
                 "decision_basis": {"type": "null"},
@@ -85,6 +87,7 @@ def _consumer_result_json_schema(schema: dict[str, object]) -> None:
                 },
                 "proposal": {"type": "null"},
                 "decision_options": {"type": "array", "maxItems": 0},
+                "handoff_options": {"type": "array", "maxItems": 0},
                 "requested_input": {"type": "null"},
                 "needs_human_reason": {"type": "null"},
                 "decision_basis": {"type": "null"},
@@ -96,6 +99,7 @@ def _consumer_result_json_schema(schema: dict[str, object]) -> None:
                 "outcome": {"const": "needs_human"},
                 "proposal": {"type": "null"},
                 "decision_options": {"type": "array", "minItems": 2, "maxItems": 4},
+                "handoff_options": {"type": "array", "maxItems": 0},
                 "requested_input": {"type": "null"},
                 "needs_human_reason": {"type": "string", "minLength": 1, "maxLength": 100},
                 "decision_basis": {"type": "object"},
@@ -573,6 +577,7 @@ class ConsumerAgentResult(BaseModel):
     summary: str = Field(min_length=1)
     proposal: ConsumerProposal | None
     decision_options: tuple[DecisionOption, ...] = ()
+    handoff_options: tuple[HandoffOption, ...] = ()
     error: AgentError
     risk: RiskLevel
     confidence: float = Field(ge=0.0, le=1.0)
@@ -609,7 +614,7 @@ class ConsumerAgentResult(BaseModel):
     def accept_json_risk(cls, value: object) -> object:
         return RiskLevel(value) if isinstance(value, str) else value
 
-    @field_validator("decision_options", "durable_memories", "source_bindings", mode="before")
+    @field_validator("decision_options", "handoff_options", "durable_memories", "source_bindings", mode="before")
     @classmethod
     def accept_json_decision_options(cls, value: object) -> object:
         return tuple(value) if isinstance(value, list) else value
@@ -673,6 +678,17 @@ class ConsumerAgentResult(BaseModel):
             )
         ):
             raise ValueError("needs_human fields are only valid for needs_human")
+        action = (self.purpose_output or {}).get("action")
+        if action in OPERATOR_HANDOFF_ACTIONS:
+            persisted_evidence = (info.context or {}).get("persisted_evidence", False)
+            if persisted_evidence and not self.handoff_options:
+                return self
+            if not 1 <= len(self.handoff_options) <= 3:
+                raise ValueError("operator handoff requires one to three current-instance options")
+            if len({option.key for option in self.handoff_options}) != len(self.handoff_options):
+                raise ValueError("handoff option keys must be unique")
+        elif self.handoff_options:
+            raise ValueError("handoff options are only valid for operator handoff")
         if self.outcome is ConsumerOutcome.RETRY:
             if not self.purpose_output or self.purpose_output.get("action") != "retry":
                 raise ValueError("retry requires a purpose retry output")

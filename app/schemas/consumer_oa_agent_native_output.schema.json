@@ -117,6 +117,13 @@
               ],
               "type": "object"
             },
+            "handoff_options": {
+              "items": {
+                "$ref": "#/$defs/HandoffOption"
+              },
+              "maxItems": 3,
+              "type": "array"
+            },
             "decision_options": {
               "items": {
                 "$ref": "#/$defs/DecisionOption"
@@ -138,6 +145,7 @@
             "action",
             "target",
             "payload",
+            "handoff_options",
             "decision_options",
             "requested_input",
             "needs_human_reason",
@@ -166,6 +174,13 @@
               "type": "object",
               "required": []
             },
+            "handoff_options": {
+              "items": {
+                "$ref": "#/$defs/HandoffOption"
+              },
+              "maxItems": 3,
+              "type": "array"
+            },
             "decision_options": {
               "items": {
                 "$ref": "#/$defs/DecisionOption"
@@ -187,6 +202,7 @@
             "action",
             "target",
             "payload",
+            "handoff_options",
             "decision_options",
             "requested_input",
             "needs_human_reason",
@@ -215,6 +231,13 @@
               "type": "object",
               "required": []
             },
+            "handoff_options": {
+              "items": {
+                "$ref": "#/$defs/HandoffOption"
+              },
+              "maxItems": 3,
+              "type": "array"
+            },
             "decision_options": {
               "items": {
                 "$ref": "#/$defs/DecisionOption"
@@ -236,6 +259,7 @@
             "action",
             "target",
             "payload",
+            "handoff_options",
             "decision_options",
             "requested_input",
             "needs_human_reason",
@@ -264,6 +288,13 @@
               "type": "object",
               "required": []
             },
+            "handoff_options": {
+              "items": {
+                "$ref": "#/$defs/HandoffOption"
+              },
+              "maxItems": 3,
+              "type": "array"
+            },
             "decision_options": {
               "items": {
                 "$ref": "#/$defs/DecisionOption"
@@ -285,6 +316,7 @@
             "action",
             "target",
             "payload",
+            "handoff_options",
             "decision_options",
             "requested_input",
             "needs_human_reason",
@@ -313,6 +345,13 @@
               "type": "object",
               "required": []
             },
+            "handoff_options": {
+              "items": {
+                "$ref": "#/$defs/HandoffOption"
+              },
+              "maxItems": 3,
+              "type": "array"
+            },
             "decision_options": {
               "items": {
                 "$ref": "#/$defs/DecisionOption"
@@ -337,6 +376,7 @@
             "action",
             "target",
             "payload",
+            "handoff_options",
             "decision_options",
             "requested_input",
             "needs_human_reason",
@@ -384,6 +424,13 @@
               ],
               "type": "object"
             },
+            "handoff_options": {
+              "items": {
+                "$ref": "#/$defs/HandoffOption"
+              },
+              "maxItems": 3,
+              "type": "array"
+            },
             "decision_options": {
               "items": {
                 "$ref": "#/$defs/DecisionOption"
@@ -405,6 +452,7 @@
             "action",
             "target",
             "payload",
+            "handoff_options",
             "decision_options",
             "requested_input",
             "needs_human_reason",
@@ -465,6 +513,13 @@
               ],
               "type": "object"
             },
+            "handoff_options": {
+              "items": {
+                "$ref": "#/$defs/HandoffOption"
+              },
+              "maxItems": 3,
+              "type": "array"
+            },
             "decision_options": {
               "items": {
                 "$ref": "#/$defs/DecisionOption"
@@ -486,6 +541,7 @@
             "action",
             "target",
             "payload",
+            "handoff_options",
             "decision_options",
             "requested_input",
             "needs_human_reason",
@@ -541,6 +597,13 @@
               ],
               "type": "object"
             },
+            "handoff_options": {
+              "items": {
+                "$ref": "#/$defs/HandoffOption"
+              },
+              "maxItems": 3,
+              "type": "array"
+            },
             "decision_options": {
               "items": {
                 "$ref": "#/$defs/DecisionOption"
@@ -562,6 +625,7 @@
             "action",
             "target",
             "payload",
+            "handoff_options",
             "decision_options",
             "requested_input",
             "needs_human_reason",
@@ -604,6 +668,13 @@
               ],
               "type": "object"
             },
+            "handoff_options": {
+              "items": {
+                "$ref": "#/$defs/HandoffOption"
+              },
+              "maxItems": 3,
+              "type": "array"
+            },
             "decision_options": {
               "items": {
                 "$ref": "#/$defs/DecisionOption"
@@ -625,6 +696,7 @@
             "action",
             "target",
             "payload",
+            "handoff_options",
             "decision_options",
             "requested_input",
             "needs_human_reason",
@@ -672,6 +744,13 @@
               ],
               "type": "object"
             },
+            "handoff_options": {
+              "items": {
+                "$ref": "#/$defs/HandoffOption"
+              },
+              "maxItems": 3,
+              "type": "array"
+            },
             "decision_options": {
               "items": {
                 "$ref": "#/$defs/DecisionOption"
@@ -693,6 +772,7 @@
             "action",
             "target",
             "payload",
+            "handoff_options",
             "decision_options",
             "requested_input",
             "needs_human_reason",
@@ -862,6 +942,39 @@
         "plan",
         "terminal_outcome",
         "reason"
+      ],
+      "type": "object"
+    },
+    "HandoffOption": {
+      "additionalProperties": false,
+      "description": "A one-time choice for the current principal handoff.\n\nThis is deliberately separate from ``DecisionOption``.  A handoff choice\nchanges the current run only.  It is evidence for the next revision and\ndoes not silently become a reusable task-class rule.",
+      "properties": {
+        "key": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "instruction": {
+          "maxLength": 500,
+          "minLength": 1,
+          "type": "string"
+        },
+        "consequence": {
+          "maxLength": 500,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "instruction",
+        "consequence"
       ],
       "type": "object"
     },
@@ -1132,6 +1245,13 @@
           },
           "type": "array"
         },
+        "handoff_options": {
+          "items": {
+            "$ref": "#/$defs/HandoffOption"
+          },
+          "maxItems": 3,
+          "type": "array"
+        },
         "summary": {
           "minLength": 1,
           "type": "string"
@@ -1233,6 +1353,7 @@
         "target",
         "payload",
         "evidence_refs",
+        "handoff_options",
         "summary",
         "error_code",
         "error_retryable",
