@@ -296,6 +296,24 @@ describe("console API helpers", () => {
     },
   );
 
+  it("accepts the stable reminder_id on human decision Status rows", async () => {
+    const originalFetch = globalThis.fetch;
+    const payload = statusEnvelope();
+    Object.assign(payload.item, { human_decision_rows: [{
+      category: "待本人处理", id: "424454", status: "pending", context: "财务-行政",
+      summary: "需要本人确认", updated_at: "now", error: "",
+      error_code: null, root_cause: "待本人处理", detail_url: "/attempts/19967",
+      affected_tasks: [], reminder_id: "19967",
+      detail_label: "处理方式", detail: "需要本人确认",
+    }] });
+    globalThis.fetch = async () => new Response(JSON.stringify(payload), { status: 200 });
+    try {
+      await expect(getStatus()).resolves.toEqual(payload);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("accepts the separately typed nonempty human decision Status rows", async () => {
     const originalFetch = globalThis.fetch;
     const payload = statusEnvelope();

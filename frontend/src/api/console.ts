@@ -1314,10 +1314,10 @@ function dispatcherQueueStatus(value: unknown): value is StatusDispatcherQueue {
     && (typeof row.oldest_available_at === "string" || row.oldest_available_at === null);
 }
 
-function attentionRow(value: unknown, detailFields: string[]): boolean {
+function attentionRow(value: unknown, detailFields: string[], optionalDetailFields: string[] = []): boolean {
   const fields = ["category", "id", "status", "context", "summary", "updated_at", "error", ...detailFields];
   const diagnostics = ["error_code", "root_cause", "detail_url"];
-  const row = exactRecord(value, fields, [...diagnostics, "affected_tasks"]);
+  const row = exactRecord(value, fields, [...diagnostics, ...optionalDetailFields, "affected_tasks"]);
   return row !== null && strings(row, fields)
     && diagnostics.every((key) => !(key in row) || row[key] === null || typeof row[key] === "string")
     && (!("affected_tasks" in row) || (Array.isArray(row.affected_tasks) && row.affected_tasks.every((value) => {
@@ -1347,7 +1347,7 @@ function workerStatus(value: unknown): value is WorkerStatus {
     && Array.isArray(row.dispatcher_queues) && row.dispatcher_queues.every(dispatcherQueueStatus)
     && Array.isArray(row.attention_rows) && row.attention_rows.every((item) => attentionRow(item, []))
     && (!("human_decision_rows" in row) || (Array.isArray(row.human_decision_rows)
-      && row.human_decision_rows.every((item) => attentionRow(item, ["detail_label", "detail"]))))
+      && row.human_decision_rows.every((item) => attentionRow(item, ["detail_label", "detail"], ["reminder_id"]))))
     && database !== null && typeof database.path === "string"
     && summary !== null && counts(summary, ["queue_count", "pending", "processing", "failed", "retryable", "attention"]);
 }
