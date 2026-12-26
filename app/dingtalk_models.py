@@ -54,7 +54,7 @@ class DingTalkMessage(BaseModel):
         } or self._raw_payload_state("status") in {
             "recall",
             "recalled",
-        }
+        } or self.content.strip() in {"消息已撤回", "该消息已撤回"}
 
     def _contains_mention_alias(self, aliases: tuple[str, ...]) -> bool:
         content = self.content.casefold()
