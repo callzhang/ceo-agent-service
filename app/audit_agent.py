@@ -70,6 +70,14 @@ def _trusted_agent_instruction_sections():
 
 def validate_audit_candidate_fields(result: AuditAgentResult, candidate: ConsumerAgentResult) -> None:
     validate_audit_candidate_decision_quality(candidate)
+    purpose = candidate.purpose_output or {}
+    if (
+        purpose.get("action") == "handoff_principal"
+        and candidate.risk.value == "low"
+    ):
+        raise ResultParseError(
+            "low-risk purpose handoff must remain Agent-owned; return a normal proposal or no_action"
+        )
     if result.feedback is None:
         return
     document = candidate.model_dump(mode="json")

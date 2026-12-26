@@ -57,6 +57,29 @@ def _candidate() -> ConsumerAgentResult:
     })
 
 
+def test_audit_rejects_low_risk_principal_purpose_handoff():
+    candidate = _candidate().model_copy(update={
+        "purpose_output": {
+            "purpose": "general",
+            "action": "handoff_principal",
+            "reason": "Need principal to add a meeting attendee",
+            "target": {"conversation_id": "c", "message_id": "m"},
+            "payload": {},
+            "evidence_refs": ["message:m"],
+        },
+    })
+    audit_result = AuditAgentResult.model_validate({
+        "outcome": "approve", "summary": "Reviewed candidate",
+        "proposal_revision": 0, "candidate_digest": "a" * 64,
+        "evidence_refs": ["source:1"], "feedback": None,
+        "error": {"code": "", "retryable": False, "authorization_required": False},
+        "risk": "low", "confidence": 0.9, "rule_coverage": 1.0,
+        "information_completeness": 1.0,
+    })
+    with pytest.raises(ResultParseError, match="low-risk purpose handoff"):
+        validate_audit_candidate_fields(audit_result, candidate)
+
+
 def test_audit_rechecks_needs_human_candidate_against_quality_scores():
     candidate = ConsumerAgentResult.model_validate({
         "outcome": "needs_human", "summary": "Choose a policy",
