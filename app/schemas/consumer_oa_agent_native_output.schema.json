@@ -12,13 +12,6 @@
       },
       "type": "array"
     },
-    "handoff_options": {
-      "items": {
-        "$ref": "#/$defs/HandoffOption"
-      },
-      "maxItems": 3,
-      "type": "array"
-    },
     "summary": {
       "minLength": 1,
       "type": "string"

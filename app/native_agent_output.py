@@ -154,10 +154,13 @@ def native_output_schema(role: str = "consumer", *, purpose: str = "general") ->
     root = copy.deepcopy(_resolve(canonical, canonical["$defs"]))
     root["$defs"] = canonical["$defs"]
     projected = _project(root)
+    # Handoff choices travel inside the action decision branch. Keeping a
+    # duplicate root field makes strict providers require it twice.
+    projected["properties"].pop("handoff_options", None)
     for name in CONSUMER_DECISION_FIELDS:
         projected["properties"].pop(name)
     projected["properties"]["decision"] = {"anyOf": _consumer_decision_branches(root)}
-    projected["required"] = [field for field in projected["properties"] if field != "handoff_options"]
+    projected["required"] = list(projected["properties"])
     return projected
 
 
