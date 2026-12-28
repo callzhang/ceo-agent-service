@@ -298,7 +298,7 @@ class ScheduledAgentContextBuilder:
         """Create a new manual-rerun input with the task's current selected Skills.
 
         The occurrence snapshot remains authoritative for its prompt, date,
-        route, workspace and runtime options. Only the selected Skill refs come
+        route, workspace and runtime options. Except for the retired minutes provider, only Skill refs come
         from the current scheduled-task definition; `run` and prior input are
         immutable historical records.
         """
@@ -319,9 +319,20 @@ class ScheduledAgentContextBuilder:
             or run.execution_id != str(prior.context.task_id)
         ):
             raise ValueError("scheduled manual rerun is not bound to this Reply task")
+        from app.agent_cron.seeds import (
+            MINUTES_MEMORY_CONSUMER_PROMPT, MINUTES_MEMORY_MIGRATION_KEY, RETIRED_MINUTES_PROMPTS,
+        )
+
+        prompt = run.snapshot.prompt
+        if (
+            scheduled_task.migration_key == MINUTES_MEMORY_MIGRATION_KEY
+            and prompt in RETIRED_MINUTES_PROMPTS
+            and scheduled_task.prompt == MINUTES_MEMORY_CONSUMER_PROMPT
+        ):
+            prompt = scheduled_task.prompt
         refreshed_run = replace(
             run,
-            snapshot=replace(run.snapshot, skill_refs=scheduled_task.skill_refs),
+            snapshot=replace(run.snapshot, prompt=prompt, skill_refs=scheduled_task.skill_refs),
         )
         return self.build(refreshed_run, reply_task_id=prior.context.task_id)
 

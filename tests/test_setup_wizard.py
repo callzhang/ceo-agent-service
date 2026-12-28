@@ -970,7 +970,7 @@ def test_run_setup_mcp_adds_only_fully_configured_optional_servers(tmp_path: Pat
                 "CEO_XIAOQING_MCP_ARGS_JSON": "[]",
             },
         )
-    ] == ["ai_services", "exa", "memory_connector", "xiaoqing_interview"]
+    ] == ["ai_services", "exa", "xiaoqing_interview"]
 
 
 def test_run_setup_cli_components_runs_bootstrap_script(monkeypatch, tmp_path: Path):
@@ -1314,7 +1314,6 @@ def test_run_setup_mcp_blank_submissions_preserve_persisted_optional_servers(
     assert set(manifest["servers"]) == {
         "ai_services",
         "exa",
-        "memory_connector",
         "xiaoqing_interview",
     }
     env_text = (tmp_path / ".env").read_text(encoding="utf-8")

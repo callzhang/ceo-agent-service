@@ -1452,6 +1452,19 @@ def test_seed_creates_minutes_memory_agent_after_archive(tmp_path: Path) -> None
     ]
     assert task.runtime_id == "codex_oauth"
 
+    from app.agent_cron.seeds import RETIRED_MINUTES_PROMPTS
+    store.set_scheduled_task_enabled(task.id, expected_version=task.version, enabled=True, now=NOW)
+    for old in (*RETIRED_MINUTES_PROMPTS, "custom"):
+        existing = store.get_scheduled_task(task.id)
+        store.update_scheduled_task(task.id, expected_version=existing.version,
+                                    prompt=old, now=NOW)
+        migrated = _task_by_key(seed_scheduled_tasks(
+            store=store, options=options, working_directory=tmp_path, now=NOW
+        ), task.migration_key)
+        assert migrated.id == task.id and migrated.enabled
+        assert migrated.prompt == ("custom" if old == "custom" else task.prompt)
+        assert "memory_connector" not in migrated.prompt
+
 
 def test_proactive_seeds_do_not_include_lark_default(tmp_path: Path) -> None:
     store = AutoReplyStore(tmp_path / "no-lark.sqlite3")

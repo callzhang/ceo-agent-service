@@ -176,12 +176,20 @@ DINGTALK_MESSAGE_CONSUMER_PROMPT = (
     "关注或回复；使用 $dingtalk-chat 读取所需消息上下文；不要新增复盘或摘要任务。"
 )
 
+RETIRED_MINUTES_PROMPTS = (
+    '读取最近由 sync-minutes-once 归档的钉钉 AI 听记，使用 $dingtalk-minutes 核对原始摘要和 taskUuid。只把有长期价值的会议决定、稳定事实、重要风险或后续约定 通过原生 memory_connector.memory_write 写入长期记忆，每条都带原听记 taskUuid、来源链接和原始时间。逐字稿只留在本地 AI听记 归档，不写入长期记忆。先用 memory_recall 检查同一 taskUuid 是否已有相同记忆，避免重复写入。没有长期价值的内容直接跳过，不发送消息，不修改钉钉。',
+    '读取本地 AI听记 目录中全部历史和新增的钉钉 AI 听记，使用 $dingtalk-minutes 核对原始摘要和 taskUuid。只把有长期价值的会议决定、稳定事实、重要风险或后续约定 通过原生 memory_connector.memory_write 写入长期记忆，每条都带原听记 taskUuid、来源链接和原始时间。逐字稿只留在本地 AI听记 归档，不写入长期记忆。先用 memory_recall 按同一 taskUuid、来源链接和会议主题检查是否已有相同记忆，避免重复写入。没有长期价值的内容直接跳过，不发送消息，不修改钉钉。',
+)
 MINUTES_MEMORY_CONSUMER_PROMPT = (
-    "读取本地 AI听记 目录中全部历史和新增的钉钉 AI 听记，使用 $dingtalk-minutes "
-    "核对原始摘要和 taskUuid。只把有长期价值的会议决定、稳定事实、重要风险或后续约定 "
-    "通过原生 codex_apps.cosens.memory_write 写入长期记忆，每条都带原听记 taskUuid、来源链接和原始时间。"
-    "逐字稿只留在本地 AI听记 归档，不写入长期记忆。先用原生 codex_apps.cosens.memory_recall 按同一 taskUuid、来源链接和会议主题检查是否已有相同记忆，"
-    "避免重复写入。没有长期价值的内容直接跳过，不发送消息，不修改钉钉。"
+    "读取 ~/Documents/memory/AI听记 目录中全部历史和新增的钉钉 AI 听记。使用 $dingtalk-minutes 核对缺失摘要。"
+    "逐字稿只留在本地。按同一 taskUuid（row_key）去重，以原始时间和来源链接核对原文。"
+    "在 ~/Documents/memory/.minutes-cosens/ 查看已有进度，若有 baseline.csv 则优先覆盖其中每个 ID，再处理新增。"
+    "用 CoSens 原生 codex_apps.cosens.memory_recall 查原 ID、链接和主题，按返回的 episode ID 用 "
+    "codex_apps.cosens.memory_get 核实来源和内容。只把缺少的长期决定、稳定事实、风险或约定精简后用 "
+    "codex_apps.cosens.memory_write 写入个人记忆，source.id=taskUuid，source.extra.url=原链接，"
+    "created_at 用原始带时区时间。写后逐条回读。分批追加当前任务工作目录 results.jsonl，"
+    "每行记录 taskUuid、status、episode_id、reason。区分已存在、补写已验证、无长期内容、来源缺失、待核实、失败。"
+    "从断点继续，结果不明只核对不重复写，报告覆盖数和剩余数，不发送消息，不修改钉钉。"
 )
 CALENDAR_INVITE_CONSUMER_PROMPT = (
     "使用 $ceo-calendar-invite 处理 Trigger 发现的真实钉钉日历邀请；使用 "
@@ -507,6 +515,7 @@ SCHEDULED_TASK_DEFAULTS = (
         migration_key=MINUTES_MEMORY_MIGRATION_KEY,
         cron_expression="0 10 20 * * *",
         prompt=MINUTES_MEMORY_CONSUMER_PROMPT,
+        previous_agent_prompts=RETIRED_MINUTES_PROMPTS,
         managed=("ceo-minutes-sync",),
         operation=("dingtalk-minutes",),
     ),

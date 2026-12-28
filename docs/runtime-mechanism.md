@@ -1150,6 +1150,8 @@ Derek，2026-09-18：**后台周期性工作必须是定时任务**，在控制�
   最多 30 页，找齐所有活动链接即停），列表里出现的已链接待办直接关闭本地 TODO 或业务 Task，
   完成证据记为 `dingtalk_todo:<taskId>`，不经 Agent。同一步先按已保存回执
   收口结果未知的待办创建（`reconcile_unknown_business_task_todo_creates`），这是投递记账，不是完成检查。
+- At 20:10 Asia/Shanghai, `ceo-minutes-memory-daily-v1` reads archived summaries, prioritizing a supplied baseline.csv in ~/Documents/memory/.minutes-cosens/. CoSens memory_recall finds candidates, memory_write carries source.id and the source URL, and memory_get verifies episode content. The Consumer records per-taskUuid outcomes in its temporary results.jsonl artifact. Preserve that file outside the temporary workspace for a batch report before terminal cleanup. Unknown writes require readback before another submission.
+- Startup upgrades only the two retired built-in minutes prompts. A manual rerun of those snapshots uses the migrated built-in if still selected, preserving the occurrence and prior input. Custom prompts stay unchanged.
 - 任务长期记忆不再由服务写入（Derek 2026-10-24）：Consumer 在回合内自己调用 `memory_write`，服务没有任务记忆队列；
   见 `docs/architecture.md`「任务长期记忆」。
 - 定时 `scan-meetings-once` 只发现符合条件的已结束会议并报告新建会议任务数；会议结论 Memory 写入器已退役，不会由此服务命令触发或计数。

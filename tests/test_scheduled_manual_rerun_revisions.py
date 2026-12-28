@@ -298,3 +298,18 @@ def test_compacted_scheduled_rerun_rejects_unbound_canonical_source(tmp_path, mo
     status, _, _ = handle_rerun_attempt_post(store, attempt_id, skill_options_factory=lambda: options)
     assert status == 409
     assert store.get_reply_task(original.id) == original
+
+
+def test_minutes_rerun_migrates_retired_memory_provider_only(tmp_path):
+    from app.agent_cron.seeds import MINUTES_MEMORY_MIGRATION_KEY, MINUTES_MEMORY_CONSUMER_PROMPT
+    store, run, options = scheduled_fixture(tmp_path)
+    builder = ScheduledAgentContextBuilder(options)
+    current = replace(store.get_scheduled_task(run.scheduled_task_id),
+                      migration_key=MINUTES_MEMORY_MIGRATION_KEY, prompt=MINUTES_MEMORY_CONSUMER_PROMPT)
+    from app.agent_cron.seeds import RETIRED_MINUTES_PROMPTS
+    for old in (*RETIRED_MINUTES_PROMPTS, "custom"):
+        source = replace(run, snapshot=replace(run.snapshot, prompt=old))
+        prior = builder.build(source, reply_task_id=417543)
+        result = builder.refresh_manual_rerun_context(prior, source, current)
+        assert result.context.trigger_text == ("custom" if old == "custom" else current.prompt)
+        assert prior.context.trigger_text == old

@@ -1541,7 +1541,7 @@ Reader 与服务共用源码摘要版本，打包时写入签名 Reader，每条
 
 ### 任务长期记忆
 
-Derek 2026-10-24：任务的长期记忆由执行 Agent A 自己在回合内调用 `memory_connector.memory_write`
+Derek 2026-10-24：任务的长期记忆由执行 Agent A 自己在回合内调用原生记忆工具
 写入，服务不再有任务记忆的队列、重试或写入器。
 
 - 提示（`app/consumer_agent.py` 的 `_CAPABILITY_COMMON_HEAD`）只要求 A 在结束前检查本轮是否确认了
@@ -1549,12 +1549,12 @@ Derek 2026-10-24：任务的长期记忆由执行 Agent A 自己在回合内调�
   敏感原文、密钥，以及 Memory 里已有的内容（含同一任务较早修订已写的）。
 - 结果协议不再包含 `durable_memories`（`ConsumerAgentWireResult` 与三份 schema 已删）；旧结果里的该字段
   读回时被丢弃，不再触发任何写入。
-- Codex 路线的 Consumer 拥有 `memory_connector` 的全部工具（Audit 同样可用，但其写入类工具按 `AUDIT_DISABLED_MCP_TOOLS` 禁用）。
-  Claude 路线的 Consumer 只连接服务的 `agent_cli`，没有 Memory 工具，所以走该路线的任务不会写长期记忆。
+- The 20:10 Asia/Shanghai minutes Consumer uses authenticated CoSens Apps for personal memory after the 20:00 archive job. The default Codex OAuth route enables native Apps. Audit retains its existing restrictions. No service-owned OAuth client or legacy memory server is required. Existing installations with a persisted MCP manifest must remove the retired server in Settings as well.
+- The archive row key is the DingTalk taskUuid. Use original source time and link, keep transcripts local, and check existing episodes before writing durable conclusions. Count distinct meetings only after CoSens readback. Missing sources, unconfirmed writes and summaries without durable content remain separate.
 - `codex exec` 仍固定 `--disable hooks`：插件 Stop hook 会在结果之后再加一轮，曾使结构化结果重复。
 - Actions 里的 `task_memory_write_events` 记录类型及其索引、触发器保留（历史行可读，需要迁移才能删），
   但没有任何代码再写入它；控制台 Attention 和队列不再列它。
-- 会议结论的 Memory 写入同日一并删除（Derek 2026-10-24：不应有两条不同路径）：服务不再有 `meeting_memory_write` 写入器、Worker、`meeting-memory-write` 健康组件、Status 的 `meeting_memory_health` 和自己注册的 OAuth 客户端（`app/memory_connector_client.py`、`authorize-memory-connector`）。已发送的会议结论需要进 Memory 时由人工或 Agent 通过 Memory Connector 补写；历史 `meeting_memory_write_events` 行保留不动。
+- 会议结论的 Memory 写入同日一并删除（Derek 2026-10-24：不应有两条不同路径）：服务不再有 `meeting_memory_write` 写入器、Worker、`meeting-memory-write` 健康组件、Status 的 `meeting_memory_health` 和自己注册的 OAuth 客户端（`app/memory_connector_client.py`、`authorize-memory-connector`）。会议归档由上述定时任务补写；历史 `meeting_memory_write_events` 行保留不动。
 
 ### Audit Agent B
 
@@ -1623,7 +1623,7 @@ OA 表单附件的临时文件路径由下载材料层直接返回；表格抽�
 
 在线钉钉文档（`.adoc`）里嵌入的图片不是 Drive 节点，用其资源 ID 调 `read_dingtalk_drive_info` 会得到“不存在或无权限”，在线文档本身也不能走 Drive 下载。两角色可用 `read_dingtalk_document_image(node_id, resource_id)`：经 `dws doc media download` 取得该文档图片的临时地址，仅接受 `https` 的 `*.aliyuncs.com` 地址，禁止重定向，沿用评论图片的大小、OCR 和临时文件限制。
 
-Codex 后台角色固定 `features.plugins=false`；`codex exec` 固定带 `--disable hooks`（Derek 2026-09-24）。插件 Stop hook 曾使结构化结果重复；长期记忆由执行 Consumer 在回合内通过 Memory Connector 写入，历史 `durable_memories` 字段读取后丢弃，见「任务长期记忆」。Consumer 生成候选并按共享 Audit Rules 自检；Audit 只读独立审核；System Executor 执行已持久化审核通过的受控动作。普通工具工作不因产生材料而自动注册为系统受控动作。个人对话中的小青面试或上传没有对应后台系统任务，不设置服务审核项。
+Codex 后台角色固定 `features.plugins=false`；`codex exec` 固定带 `--disable hooks`（Derek 2026-09-24）。插件 Stop hook 曾使结构化结果重复；会议长期记忆由执行 Consumer 在回合内通过 CoSens 写入，历史 `durable_memories` 字段读取后丢弃，见「任务长期记忆」。Consumer 生成候选并按共享 Audit Rules 自检；Audit 只读独立审核；System Executor 执行已持久化审核通过的受控动作。普通工具工作不因产生材料而自动注册为系统受控动作。个人对话中的小青面试或上传没有对应后台系统任务，不设置服务审核项。
 
 Agent 不执行 `auth login`、`reset` 或 `logout`。MCP 实际返回未授权时，任务保留认证失败，不把它解释为材料缺失。
 
