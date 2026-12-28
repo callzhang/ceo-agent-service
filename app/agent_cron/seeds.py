@@ -12,6 +12,7 @@ from app.store import AutoReplyStore
 
 
 MINUTES_SYNC_MIGRATION_KEY = "ceo-minutes-sync-daily-v1"
+MINUTES_MEMORY_MIGRATION_KEY = "ceo-minutes-memory-daily-v1"
 MINUTES_ACCESS_MIGRATION_KEY = "ceo-minutes-access-daily-v1"
 RETIRED_CHROME_COOKIES_MIGRATION_KEY = "chrome-cookie-copy-daily-v1"
 WEEKLY_REPORT_MIGRATION_KEY = "ceo-weekly-report-saturday-v1"
@@ -128,6 +129,12 @@ SCHEDULED_TASK_DEFAULT_COPY = {
         old_name="每天同步 AI 听记",
         old_description="同步 AI 听记的摘要、逐字稿和归档游标到工作区。",
     ),
+    MINUTES_MEMORY_MIGRATION_KEY: ScheduledTaskDefaultCopy(
+        name="整理会议纪要并写入长期记忆",
+        description="读取最近归档的钉钉 AI 听记摘要，只把有长期价值的会议结论、决定和稳定事实交给 Agent 写入长期记忆；逐字稿留在本地归档。",
+        old_name="",
+        old_description="",
+    ),
 }
 
 
@@ -167,6 +174,14 @@ DINGTALK_MESSAGE_LEGACY_CONSUMER_PROMPT = (
 DINGTALK_MESSAGE_CONSUMER_PROMPT = (
     "使用 $ceo-message-triage 判断 Trigger 发现的真实 DingTalk 消息是否需要 CEO "
     "关注或回复；使用 $dingtalk-chat 读取所需消息上下文；不要新增复盘或摘要任务。"
+)
+
+MINUTES_MEMORY_CONSUMER_PROMPT = (
+    "读取最近由 sync-minutes-once 归档的钉钉 AI 听记，使用 $dingtalk-minutes "
+    "核对原始摘要和 taskUuid。只把有长期价值的会议决定、稳定事实、重要风险或后续约定 "
+    "通过原生 memory_connector.memory_write 写入长期记忆，每条都带原听记 taskUuid、来源链接和原始时间。"
+    "逐字稿只留在本地 AI听记 归档，不写入长期记忆。先用 memory_recall 检查同一 taskUuid 是否已有相同记忆，"
+    "避免重复写入。没有长期价值的内容直接跳过，不发送消息，不修改钉钉。"
 )
 CALENDAR_INVITE_CONSUMER_PROMPT = (
     "使用 $ceo-calendar-invite 处理 Trigger 发现的真实钉钉日历邀请；使用 "
@@ -487,6 +502,13 @@ SCHEDULED_TASK_DEFAULTS = (
         migration_key=MINUTES_SYNC_MIGRATION_KEY,
         cron_expression="0 0 20 * * *",
         command="sync-minutes-once",
+    ),
+    ScheduledTaskDefault(
+        migration_key=MINUTES_MEMORY_MIGRATION_KEY,
+        cron_expression="0 10 20 * * *",
+        prompt=MINUTES_MEMORY_CONSUMER_PROMPT,
+        managed=("ceo-minutes-sync",),
+        operation=("dingtalk-minutes",),
     ),
 )
 

@@ -209,6 +209,10 @@ READABLE_BUILTIN_COPY = {
         "下载新增的钉钉 AI 听记",
         "发现尚未归档且可访问的钉钉 AI 听记后，读取可用的摘要和逐字稿并归档到工作区；权限受限或内容不可读时保留同步状态，待后续检查。",
     ),
+    "ceo-minutes-memory-daily-v1": (
+        "整理会议纪要并写入长期记忆",
+        "读取最近归档的钉钉 AI 听记摘要，只把有长期价值的会议结论、决定和稳定事实交给 Agent 写入长期记忆；逐字稿留在本地归档。",
+    ),
     "dingtalk-message-recovery-v1": (
         "补查遗漏的钉钉消息和日历更新",
         "扩大读取范围，找回常规检查遗漏的单聊、群聊 @ 消息和原地更新的日历邀请；发现后由 Agent 按对应的消息或日程规则处理。",
@@ -980,6 +984,7 @@ def test_every_fixed_discovery_check_is_a_service_command(
             weekly_report.migration_key,
             daily_report.migration_key,
             "weekly-okr-report-sunday-v1",
+            "ceo-minutes-memory-daily-v1",
         }
     )
     assert daily_report.command == "" and daily_report.runtime_id
@@ -1420,6 +1425,31 @@ def test_seed_preserves_custom_report_schedule(
     assert seeded == original
 
 
+def test_seed_creates_minutes_memory_agent_after_archive(tmp_path: Path) -> None:
+    store = AutoReplyStore(tmp_path / "minutes-memory.sqlite3")
+    options = _options(
+        tmp_path, store, healthy_routes={"codex_oauth"},
+        operation_skills=("dingtalk-minutes",),
+    )
+
+    tasks = seed_scheduled_tasks(
+        store=store, options=options, working_directory=tmp_path, now=NOW
+    )
+    task = _task_by_key(tasks, "ceo-minutes-memory-daily-v1")
+    assert (task.name, task.description) == READABLE_BUILTIN_COPY[
+        "ceo-minutes-memory-daily-v1"
+    ]
+    assert task.cron_expression == "0 10 20 * * *"
+    assert task.command == ""
+    assert "$dingtalk-minutes" in task.prompt
+    assert "memory_connector.memory_write" in task.prompt
+    assert "逐字稿只留在本地" in task.prompt
+    assert [ref.skill_name for ref in task.skill_refs] == [
+        "ceo-minutes-sync", "dingtalk-minutes"
+    ]
+    assert task.runtime_id == "codex_oauth"
+
+
 def test_proactive_seeds_do_not_include_lark_default(tmp_path: Path) -> None:
     store = AutoReplyStore(tmp_path / "no-lark.sqlite3")
     options = _options(tmp_path, store, healthy_routes={"codex_oauth"})
@@ -1653,6 +1683,7 @@ def test_proactive_cron_triggers_create_snapshotted_business_inputs(
         _task_by_key(tasks, "ceo-weekly-report-saturday-v1").prompt,
         _task_by_key(tasks, "ceo-daily-report-daily-v1").prompt,
         _task_by_key(tasks, "weekly-okr-report-sunday-v1").prompt,
+        _task_by_key(tasks, "ceo-minutes-memory-daily-v1").prompt,
     }
     scheduled = store.list_reply_tasks(channel="scheduled")
     assert sorted(task.trigger_text for task in scheduled) == sorted(reports)
@@ -1779,11 +1810,12 @@ def test_seeds_no_longer_depend_on_runtime_health(tmp_path: Path) -> None:
         store=store, options=options, working_directory=tmp_path, now=NOW
     )
 
-    assert len(tasks) == 12
+    assert len(tasks) == 13
     agent_tasks = {
         "ceo-weekly-report-saturday-v1",
         "ceo-daily-report-daily-v1",
         "weekly-okr-report-sunday-v1",
+        "ceo-minutes-memory-daily-v1",
     }
     for task in tasks:
         assert task.enabled is False
