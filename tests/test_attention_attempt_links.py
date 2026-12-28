@@ -498,7 +498,6 @@ def test_email_approval_handoffs_count_each_exact_original_message_once(tmp_path
             "payload": {},
             "evidence_refs": [f"message:{task.trigger_message_id}", *mail_refs],
             "risk": "high", "confidence": 1.0, "rule_coverage": 1.0, "information_completeness": 1.0,
-        "handoff_options": [{"key": "continue", "label": "继续", "instruction": "继续处理", "consequence": "继续执行"}],
         }
         result = consumer_wire_model("general").model_validate(wire).to_result()
         result = _prepare_reviewable_candidate(
@@ -544,6 +543,7 @@ def _approved_principal_handoff(tmp_path, message_id, process_id, *, typed_bindi
         + ([f"dingtalk-oa:{process_id}"] if process_id else [])
         + ([f"message:{original_message}"] if original_message else []),
         "risk": "high", "confidence": 1.0, "rule_coverage": 1.0, "information_completeness": 1.0,
+        "handoff_options": [{"key": "continue", "label": "继续", "instruction": "继续处理", "consequence": "继续执行"}],
     }
     result = consumer_wire_model("general").model_validate(wire).to_result()
     result = _prepare_reviewable_candidate(
