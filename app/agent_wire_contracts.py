@@ -71,6 +71,12 @@ class _ConsumerWire(_ConsumerWireBase, ConsumerPurposeOutput):
             raise ValueError("purpose retry is a waiting action; technical error fields must be empty")
         return self
 
+    @model_validator(mode="after")
+    def validate_handoff_options(self):
+        if self.action in OPERATOR_HANDOFF_ACTIONS and not (1 <= len(self.handoff_options) <= 3):
+            raise ValueError("operator handoff requires one to three handoff_options")
+        return self
+
     @property
     def outcome(self):
         if self.action in OPERATOR_HANDOFF_ACTIONS:

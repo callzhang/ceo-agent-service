@@ -33,8 +33,13 @@ def _consumer(action="no_action", *, purpose="general", target=None, payload=Non
         "summary": "Current source checked", "risk": "low", "confidence": 1.0,
         "rule_coverage": 1.0, "information_completeness": 1.0,
         **outcome_fields,
+        **({"handoff_options": [{"key": "continue", "label": "继续", "instruction": "继续处理", "consequence": "继续执行"}]} if action in {"handoff_principal", "handoff_authentication", "handoff_email_approval"} else {}),
     }).model_dump(mode="json")
     wire["decision"] = {name: wire.pop(name) for name in CONSUMER_DECISION_FIELDS}
+    if action in {"handoff_principal", "handoff_authentication", "handoff_email_approval"}:
+        wire["decision"]["handoff_options"] = wire.pop("handoff_options")
+    else:
+        wire.pop("handoff_options", None)
     return wire
 
 

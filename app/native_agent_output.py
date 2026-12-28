@@ -111,7 +111,9 @@ def _consumer_decision_branches(root: dict) -> list[dict]:
                if "handoff_options" in properties else {}),
             **fields_by_action[name],
         }})
-        projected["required"] = [field for field in projected.get("required", []) if field != "handoff_options"]
+        # OpenAI strict JSON Schema requires every declared property to be required.
+        # Handoff options are nullable-by-empty-array at the wire level, so keep
+        # the field present on handoff branches instead of omitting it.
         branches.append(projected)
     return branches
 
@@ -155,7 +157,7 @@ def native_output_schema(role: str = "consumer", *, purpose: str = "general") ->
     for name in CONSUMER_DECISION_FIELDS:
         projected["properties"].pop(name)
     projected["properties"]["decision"] = {"anyOf": _consumer_decision_branches(root)}
-    projected["required"] = list(projected["properties"])
+    projected["required"] = [field for field in projected["properties"] if field != "handoff_options"]
     return projected
 
 

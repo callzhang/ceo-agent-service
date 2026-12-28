@@ -713,7 +713,6 @@
   "required": [
     "reason",
     "evidence_refs",
-    "handoff_options",
     "summary",
     "error_code",
     "error_retryable",
