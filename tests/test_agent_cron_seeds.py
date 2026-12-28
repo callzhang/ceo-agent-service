@@ -211,7 +211,7 @@ READABLE_BUILTIN_COPY = {
     ),
     "ceo-minutes-memory-daily-v1": (
         "整理会议纪要并写入长期记忆",
-        "读取最近归档的钉钉 AI 听记摘要，只把有长期价值的会议结论、决定和稳定事实交给 Agent 写入长期记忆；逐字稿留在本地归档。",
+        "读取本地 AI听记 目录中的全部历史和新增钉钉 AI 听记摘要，逐条按 taskUuid 对账；只把尚未进入长期记忆且有长期价值的会议结论、决定和稳定事实交给 Agent 写入，逐字稿留在本地归档。",
     ),
     "dingtalk-message-recovery-v1": (
         "补查遗漏的钉钉消息和日历更新",
@@ -1444,6 +1444,8 @@ def test_seed_creates_minutes_memory_agent_after_archive(tmp_path: Path) -> None
     assert "$dingtalk-minutes" in task.prompt
     assert "memory_connector.memory_write" in task.prompt
     assert "逐字稿只留在本地" in task.prompt
+    assert "全部历史和新增" in task.prompt
+    assert "按同一 taskUuid" in task.prompt
     assert [ref.skill_name for ref in task.skill_refs] == [
         "ceo-minutes-sync", "dingtalk-minutes"
     ]

@@ -131,7 +131,7 @@ SCHEDULED_TASK_DEFAULT_COPY = {
     ),
     MINUTES_MEMORY_MIGRATION_KEY: ScheduledTaskDefaultCopy(
         name="整理会议纪要并写入长期记忆",
-        description="读取最近归档的钉钉 AI 听记摘要，只把有长期价值的会议结论、决定和稳定事实交给 Agent 写入长期记忆；逐字稿留在本地归档。",
+        description="读取本地 AI听记 目录中的全部历史和新增钉钉 AI 听记摘要，逐条按 taskUuid 对账；只把尚未进入长期记忆且有长期价值的会议结论、决定和稳定事实交给 Agent 写入，逐字稿留在本地归档。",
         old_name="",
         old_description="",
     ),
@@ -177,10 +177,10 @@ DINGTALK_MESSAGE_CONSUMER_PROMPT = (
 )
 
 MINUTES_MEMORY_CONSUMER_PROMPT = (
-    "读取最近由 sync-minutes-once 归档的钉钉 AI 听记，使用 $dingtalk-minutes "
+    "读取本地 AI听记 目录中全部历史和新增的钉钉 AI 听记，使用 $dingtalk-minutes "
     "核对原始摘要和 taskUuid。只把有长期价值的会议决定、稳定事实、重要风险或后续约定 "
     "通过原生 memory_connector.memory_write 写入长期记忆，每条都带原听记 taskUuid、来源链接和原始时间。"
-    "逐字稿只留在本地 AI听记 归档，不写入长期记忆。先用 memory_recall 检查同一 taskUuid 是否已有相同记忆，"
+    "逐字稿只留在本地 AI听记 归档，不写入长期记忆。先用 memory_recall 按同一 taskUuid、来源链接和会议主题检查是否已有相同记忆，"
     "避免重复写入。没有长期价值的内容直接跳过，不发送消息，不修改钉钉。"
 )
 CALENDAR_INVITE_CONSUMER_PROMPT = (
