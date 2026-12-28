@@ -12,6 +12,7 @@ def test_default_runtime_uses_only_codex_oauth():
 
     assert [route.name for route in config.routes] == ["codex_oauth"]
     assert config.routes[0].model == "gpt-6.1-terra"
+    assert config.routes[0].codex_apps is True
     assert config.probe_interval == timedelta(minutes=5)
     assert config.retry_delay == timedelta(minutes=30)
 

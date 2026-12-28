@@ -1442,7 +1442,8 @@ def test_seed_creates_minutes_memory_agent_after_archive(tmp_path: Path) -> None
     assert task.cron_expression == "0 10 20 * * *"
     assert task.command == ""
     assert "$dingtalk-minutes" in task.prompt
-    assert "memory_connector.memory_write" in task.prompt
+    assert "codex_apps.cosens.memory_write" in task.prompt
+    assert "codex_apps.cosens.memory_recall" in task.prompt
     assert "逐字稿只留在本地" in task.prompt
     assert "全部历史和新增" in task.prompt
     assert "按同一 taskUuid" in task.prompt

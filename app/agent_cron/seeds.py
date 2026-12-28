@@ -179,8 +179,8 @@ DINGTALK_MESSAGE_CONSUMER_PROMPT = (
 MINUTES_MEMORY_CONSUMER_PROMPT = (
     "读取本地 AI听记 目录中全部历史和新增的钉钉 AI 听记，使用 $dingtalk-minutes "
     "核对原始摘要和 taskUuid。只把有长期价值的会议决定、稳定事实、重要风险或后续约定 "
-    "通过原生 memory_connector.memory_write 写入长期记忆，每条都带原听记 taskUuid、来源链接和原始时间。"
-    "逐字稿只留在本地 AI听记 归档，不写入长期记忆。先用 memory_recall 按同一 taskUuid、来源链接和会议主题检查是否已有相同记忆，"
+    "通过原生 codex_apps.cosens.memory_write 写入长期记忆，每条都带原听记 taskUuid、来源链接和原始时间。"
+    "逐字稿只留在本地 AI听记 归档，不写入长期记忆。先用原生 codex_apps.cosens.memory_recall 按同一 taskUuid、来源链接和会议主题检查是否已有相同记忆，"
     "避免重复写入。没有长期价值的内容直接跳过，不发送消息，不修改钉钉。"
 )
 CALENDAR_INVITE_CONSUMER_PROMPT = (

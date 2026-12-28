@@ -144,6 +144,9 @@ def load_runtime_config(env: Mapping[str, str]) -> AgentRuntimeConfig:
                     runtime_kind=RuntimeKind.CODEX_CLI,
                     credential_mode=CredentialMode.LOCAL_OAUTH,
                     model=model,
+                    # Native Codex Apps provide the authenticated CoSens surface
+                    # used by scheduled consumers.
+                    codex_apps=True,
                 )
             )
         elif name in added:

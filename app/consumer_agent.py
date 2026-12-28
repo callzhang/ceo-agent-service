@@ -526,7 +526,7 @@ def consumer_wire_contract_hash(
         "prompt_configuration": configuration.fingerprints(),
         "wire_schema": ConsumerAgentWireResult.model_json_schema(),
         "codex_multi_agent": False,
-        "codex_apps": False,
+        "codex_apps": True,
         "runtime_skill_snapshot": (
             runtime_skill_snapshot.protocol() if runtime_skill_snapshot is not None else ""
         ),

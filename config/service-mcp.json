@@ -8,14 +8,6 @@
     "exa": {
       "url": "https://mcp.exa.ai/mcp"
     },
-    "memory_connector": {
-      "url_env": "MEMORY_CONNECTOR_URL",
-      "bearer_token_env_var": "CONNECTOR_API_KEY",
-      "env_http_headers": {
-        "X-Friday-Memory-Auth-Type": "MEMORY_CONNECTOR_AUTH_TYPE",
-        "Content-Type": "MEMORY_CONNECTOR_CONTENT_TYPE"
-      }
-    },
     "xiaoqing_interview": {
       "url": "https://interview.hr.startask.net/api/mcp",
       "startup_timeout_sec": 120,
