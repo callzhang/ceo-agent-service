@@ -7,6 +7,8 @@ from pathlib import Path
 import re
 import time
 
+from app.minutes_sync import MINUTES_ARCHIVE_DIRECTORY, MINUTES_SOURCE_URL_PREFIX
+
 VERIFIED = {"已存在", "补写已验证"}
 COMPLETE = VERIFIED | {"无长期内容"}
 OUTCOMES = COMPLETE | {"来源缺失", "待核实", "失败"}
@@ -21,7 +23,7 @@ def _save(path: Path, rows: list[dict]) -> None:
 
 
 def _inventory(workspace: Path) -> dict[str, str]:
-    archive = workspace / "AI听记"
+    archive = workspace / MINUTES_ARCHIVE_DIRECTORY
     if not archive.is_dir():
         raise FileNotFoundError(archive)
     records = {}
@@ -97,9 +99,17 @@ class MinutesBatch:
                 eligible = [fresh[-1], *fresh[:-1], *retries]
             if retries and len(fresh) >= limit:
                 eligible.insert(limit - 1, retries[0])
-        rows = [dict(taskUuid=k, archive=str(self.workspace / records[k]),
-                     episode_id=episodes.get(k, ""), retry=k in attempts, read_only=k in uncertain or bool(episodes.get(k)))
-                for k in eligible[:limit]]
+        rows = []
+        for key in eligible[:limit]:
+            path = self.workspace / records[key]
+            rows.append({
+                "taskUuid": key,
+                "archive": str(path) if path.is_file() else "",
+                "source_url": MINUTES_SOURCE_URL_PREFIX + key,
+                "episode_id": episodes.get(key, ""),
+                "retry": key in attempts,
+                "read_only": key in uncertain or bool(episodes.get(key)),
+            })
         if rows:
             _save(self.manifest, rows)
         return rows

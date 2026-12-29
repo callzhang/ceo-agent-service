@@ -62,3 +62,16 @@ def test_coexisting_backfill_ledgers(tmp_path):
     assert [r["taskUuid"] for r in rows] == ["a", "c"]
     assert rows[0]["read_only"]
     assert rows[1]["episode_id"] == "episode"
+
+
+def test_missing_archive_retains_dingtalk_link_without_exposing_workspace(tmp_path):
+    (tmp_path / "AI听记").mkdir()
+    root = tmp_path / ".minutes-cosens"
+    root.mkdir()
+    (root / "baseline.csv").write_text("taskUuid,archive\na,\nb,AI听记/gone.md\n")
+    rows = MinutesBatch(tmp_path, "one").prepare()
+    assert [row["archive"] for row in rows] == ["", ""]
+    assert [row["source_url"] for row in rows] == [
+        "https://shanji.dingtalk.com/app/transcribes/a",
+        "https://shanji.dingtalk.com/app/transcribes/b",
+    ]

@@ -38,7 +38,7 @@ RESTRICTED_MINUTE_MINIMUM_DURATION = timedelta(minutes=5)
 MINUTES_SERVER_KEY = "minutes"
 RESTRICTED_MINUTE_MESSAGES = frozenset({"no permission", "b_permission_nopermission"})
 
-_SOURCE_URL_PREFIX = "https://shanji.dingtalk.com/app/transcribes/"
+MINUTES_SOURCE_URL_PREFIX = "https://shanji.dingtalk.com/app/transcribes/"
 # A full walk of one scope, not a bound on how far back the pass looks: `all`
 # alone was 112 pages on 2026-09-18. Reaching it means the listing did not end,
 # which is reported rather than silently treated as the end.
@@ -320,7 +320,7 @@ def _render_archive(
 ) -> str:
     lines = [
         f"<!-- row_key: {task_uuid} -->",
-        f"<!-- source_url: {_SOURCE_URL_PREFIX}{task_uuid} -->",
+        f"<!-- source_url: {MINUTES_SOURCE_URL_PREFIX}{task_uuid} -->",
         "",
         "# AI Summary",
         "",
