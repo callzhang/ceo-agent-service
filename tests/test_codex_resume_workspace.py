@@ -36,3 +36,24 @@ def test_workbench_resume_overlays_do_not_split_global_workspace(tmp_path):
     assert combined[combined.index("-m") + 1] == "gpt-example"
     timeout = "mcp_servers.fixture.startup_timeout_sec=120"
     assert combined.index(timeout) > combined.index("resume")
+
+
+@pytest.mark.parametrize("session_id", [None, "existing-native-session"])
+@pytest.mark.parametrize("role", ["consumer", "audit"])
+def test_service_turn_requires_configured_task_tools(tmp_path, session_id, role):
+    from app.codex_role_commands import ControlledCliConfig, make_role_agent_command
+
+    command = CodexRunner(workspace=tmp_path).build_command(
+        prompt="Use the saved task artifacts.", session_id=session_id
+    )
+    make_role_agent_command(
+        command, role=role, task_workspace=str(tmp_path),
+        controlled_cli=ControlledCliConfig(
+            command="python", args=("-m", "app.agent_cli", "--role", role), cwd=str(tmp_path)
+        ),
+    )
+    assert "mcp_servers.agent_cli.required=true" in command
+    assert "mcp_servers.agent_cli.startup_timeout_sec=120" in command
+    assert command[-1] == "-"
+    if session_id:
+        assert command[-2] == session_id

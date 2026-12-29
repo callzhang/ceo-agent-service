@@ -349,6 +349,10 @@ def make_role_agent_command(
         options.extend(
             [
                 "-c",
+                "mcp_servers.agent_cli.required=true",
+                "-c",
+                "mcp_servers.agent_cli.startup_timeout_sec=120",
+                "-c",
                 f"mcp_servers.agent_cli.command={json.dumps(controlled_cli.command)}",
                 "-c",
                 "mcp_servers.agent_cli.args=" + json.dumps(list(controlled_cli.args)),

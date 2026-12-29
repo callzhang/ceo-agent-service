@@ -286,7 +286,7 @@ def test_added_codex_route_disables_desktop_apps_through_role_command(
     assert command.count("features.apps=false") == 1
     assert 'features.code_mode.direct_only_tool_namespaces=["mcp__agent_cli", "mcp__ai_services"]' in command
     other = adapter.build_command(route(config, "codex_oauth"), **options)
-    assert not any(option.startswith("features.apps=") for option in other)
+    assert [option for option in other if option.startswith("features.apps=")] == ["features.apps=true"]
 
 
 @pytest.mark.parametrize("session_id", [None, "session-1"])
@@ -388,7 +388,7 @@ def test_role_command_keeps_native_apps_and_existing_approval_boundary(
 
     assert "--dangerously-bypass-approvals-and-sandbox" not in command
     if role_name == "consumer":
-        assert not any(option.startswith("features.apps=") for option in command)
+        assert [option for option in command if option.startswith("features.apps=")] == ["features.apps=true"]
         assert 'approvals_reviewer="auto_review"' in command
         assert 'approval_policy="on-failure"' in command
         assert 'sandbox_mode="workspace-write"' in command
