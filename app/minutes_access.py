@@ -64,6 +64,7 @@ class MinutesAccessResult:
     unresolved: int = 0
     failed: int = 0
     recheck_deferred: int = 0
+    deleted: int = 0
 
     def __post_init__(self) -> None:
         accounted = (
@@ -72,6 +73,7 @@ class MinutesAccessResult:
             + self.readable
             + self.unresolved
             + self.failed
+            + self.deleted
             + self.recheck_deferred
         )
         if accounted != self.discovered:
@@ -92,6 +94,8 @@ class MinutesAccessResult:
             summary += f" waiting_for_owner={self.waiting_for_owner}"
         if self.recheck_deferred:
             summary += f" recheck_deferred={self.recheck_deferred}"
+        if self.deleted:
+            summary += f" deleted={self.deleted}"
         return summary
 
 
@@ -124,17 +128,17 @@ def _is_cleaned(row: dict[str, Any]) -> bool:
     return str(row.get("size") or "").strip() == "-"
 
 
-def _readable(dws, task_uuid: str) -> bool | None:
-    """True when the provider serves this minute, False when it refuses it.
-
-    None is any other failure: the pass must not read a transport error as a
-    permission decision.
-    """
+def _access_state(dws, task_uuid: str) -> str:
     try:
         dws.get_minutes_info(task_uuid)
     except DwsError as exc:
-        return False if _is_restricted_minute_error(exc) else None
-    return True
+        if _is_restricted_minute_error(exc):
+            return "restricted"
+        if (exc.server_key == "minutes" and not exc.needs_login and not exc.needs_authorization
+                and exc.business_message.casefold() == "minutes has been deleted"):
+            return "deleted"
+        return "failed"
+    return "readable"
 
 
 def request_minutes_access(
@@ -177,18 +181,34 @@ def request_minutes_access(
         last_rechecked_id = rechecks[-1]
 
     counts = {"requested": 0, "already_requested": 0, "readable": 0,
-              "unresolved": 0, "failed": 0, "recheck_deferred": 0}
+              "unresolved": 0, "failed": 0, "recheck_deferred": 0, "deleted": 0}
     last_error = ""
+
+    def checkpoint(*, finished: bool = False) -> None:
+        store.set_daily_scan_state(
+            MINUTES_ACCESS_SCANNER,
+            last_success_at=moment.isoformat() if finished else state.get("last_success_at", ""),
+            cursor_json=json.dumps(
+                {
+                    "requested_ids": sorted(requested_ids),
+                    "readable_ids": sorted(readable_ids),
+                    "last_rechecked_id": last_rechecked_id,
+                },
+                sort_keys=True,
+            ),
+            last_error=last_error,
+        )
+
     for row in candidates:
         task_uuid = _task_uuid(row)
         if task_uuid in requested_ids and task_uuid not in recheck_ids:
             counts["recheck_deferred"] += 1
             continue
-        readable = _readable(dws, task_uuid)
-        if readable is None:
-            counts["failed"] += 1
+        access = _access_state(dws, task_uuid)
+        if access in ("deleted", "failed"):
+            counts[access] += 1
             continue
-        if readable:
+        if access == "readable":
             counts["readable"] += 1
             readable_ids.add(task_uuid)
             requested_ids.discard(task_uuid)
@@ -209,6 +229,7 @@ def request_minutes_access(
         if result.outcome in ("requested", "already_requested"):
             counts[result.outcome] += 1
             requested_ids.add(task_uuid)
+            checkpoint()
         elif result.outcome == "readable":
             counts["readable"] += 1
             readable_ids.add(task_uuid)
@@ -220,17 +241,5 @@ def request_minutes_access(
             counts["failed"] += 1
             last_error = result.detail[:200] or result.outcome
 
-    store.set_daily_scan_state(
-        MINUTES_ACCESS_SCANNER,
-        last_success_at=moment.isoformat(),
-        cursor_json=json.dumps(
-            {
-                "requested_ids": sorted(requested_ids),
-                "readable_ids": sorted(readable_ids),
-                "last_rechecked_id": last_rechecked_id,
-            },
-            sort_keys=True,
-        ),
-        last_error=last_error,
-    )
+    checkpoint(finished=True)
     return MinutesAccessResult(discovered=len(candidates), **counts)

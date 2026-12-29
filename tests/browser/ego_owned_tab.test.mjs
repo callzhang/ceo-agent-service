@@ -52,3 +52,20 @@ test("the new space's first page starts blank", async () => {
   const owned = await openOwnedTab({taskSpace: async () => space([])});
   assert.equal(await owned.page.url(), "about:blank");
 });
+
+test("transient cleanup retries only the owned space and persistent errors surface", async () => {
+  for (const persistent of [false, true]) {
+    let calls = 0;
+    const owned = await openOwnedTab({taskSpace: async () => ({
+      ...space([]),
+      finish: async options => {
+        assert.deepEqual(options.keep, []);
+        calls++;
+        if (calls === 1 || persistent) throw Error("connection lost");
+      },
+    })});
+    if (persistent) await assert.rejects(owned.close(), /connection lost/);
+    else await owned.close();
+    assert.equal(calls, 2);
+  }
+});

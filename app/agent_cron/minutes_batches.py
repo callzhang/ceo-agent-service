@@ -1,0 +1,123 @@
+"""Select bounded minutes work and retain independent, audited checkpoints."""
+from __future__ import annotations
+
+import csv
+import json
+from pathlib import Path
+import re
+import time
+
+VERIFIED = {"已存在", "补写已验证"}
+COMPLETE = VERIFIED | {"无长期内容"}
+OUTCOMES = COMPLETE | {"来源缺失", "待核实", "失败"}
+ROW_KEY = re.compile(rb"<!--\s*row_key:\s*([^\s>]+)\s*-->")
+
+
+def _save(path: Path, rows: list[dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_suffix(".tmp")
+    temp.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    temp.replace(path)
+
+
+def _inventory(workspace: Path) -> dict[str, str]:
+    archive = workspace / "AI听记"
+    if not archive.is_dir():
+        raise FileNotFoundError(archive)
+    records = {}
+    baseline = workspace / ".minutes-cosens" / "baseline.csv"
+    if baseline.exists():
+        with baseline.open(encoding="utf-8-sig", newline="") as stream:
+            for row in csv.DictReader(stream):
+                records[row["taskUuid"]] = row["archive"]
+    for path in sorted(archive.rglob("*.md")):
+        with path.open("rb") as stream:
+            match = ROW_KEY.search(stream.read(512))
+        if match:
+            records[match[1].decode()] = str(path.relative_to(workspace))
+    return records
+
+
+class MinutesBatch:
+    def __init__(self, workspace: Path, generation: str):
+        self.workspace = workspace
+        self.root = workspace / ".minutes-cosens"
+        self.directory = self.root / "batches" / generation
+        self.manifest = self.directory / "manifest.json"
+
+    def prepare(self, *, limit: int = 8, retry_delay: int = 3600) -> list[dict]:
+        if self.manifest.exists():
+            return json.loads(self.manifest.read_text())
+        records = _inventory(self.workspace)
+        completed = set()
+        attempts = {}
+        episodes = {}
+        verified = self.root / "verified-meetings.jsonl"
+        if verified.exists():
+            for line in verified.read_text().splitlines():
+                row = json.loads(line)
+                if row["status"] in VERIFIED and row.get("episode_id"):
+                    completed.add(row["taskUuid"])
+        pending = self.root / "pending-writes.jsonl"
+        uncertain = set()
+        if pending.exists():
+            uncertain = {json.loads(line)[0] for line in pending.read_text().splitlines()}
+        excluded = self.root / "excluded.jsonl"
+        if excluded.exists():
+            for line in excluded.read_text().splitlines():
+                key, reason = json.loads(line)
+                if reason:
+                    completed.add(key)
+        writes = self.root / "writes.jsonl"
+        if writes.exists():
+            for line in writes.read_text().splitlines():
+                key, episode, *_ = json.loads(line)
+                episodes[key] = episode
+        for manifest in sorted(self.directory.parent.glob("*/manifest.json"),
+                               key=lambda path: path.stat().st_mtime):
+            stamp = manifest.stat().st_mtime
+            for item in json.loads(manifest.read_text()):
+                attempts[item["taskUuid"]] = stamp
+            accepted = manifest.with_name("accepted.json")
+            if accepted.exists():
+                for row in json.loads(accepted.read_text()):
+                    key = row["taskUuid"]
+                    if row["status"] in COMPLETE:
+                        completed.add(key)
+                    if row["episode_id"]:
+                        episodes[key] = row["episode_id"]
+        cutoff = time.time() - retry_delay
+        eligible = [k for k in records if k not in completed and attempts.get(k, 0) <= cutoff]
+        # Reserve one slot for recent additions and keep FIFO progress on old work.
+        eligible.sort(key=lambda k: attempts.get(k, 0))
+        if limit > 1 and len(eligible) > limit:
+            fresh = [k for k in eligible if k not in attempts]
+            retries = [k for k in eligible if k in attempts]
+            if fresh:
+                eligible = [fresh[-1], *fresh[:-1], *retries]
+            if retries and len(fresh) >= limit:
+                eligible.insert(limit - 1, retries[0])
+        rows = [dict(taskUuid=k, archive=str(self.workspace / records[k]),
+                     episode_id=episodes.get(k, ""), retry=k in attempts, read_only=k in uncertain)
+                for k in eligible[:limit]]
+        if rows:
+            _save(self.manifest, rows)
+        return rows
+
+    def accept(self, results: Path) -> None:
+        expected = {r["taskUuid"] for r in json.loads(self.manifest.read_text())}
+        rows = []
+        for line in results.read_text(encoding="utf-8-sig").splitlines():
+            row = json.loads(line)
+            if (not isinstance(row, dict)
+                    or not all(isinstance(row.get(k), str) for k in
+                               ("taskUuid", "status", "episode_id", "reason"))
+                    or row["taskUuid"] not in expected or row["status"] not in OUTCOMES
+                    or not row["reason"].strip()
+                    or (row["status"] in VERIFIED and not row["episode_id"].strip())):
+                raise ValueError("Invalid minutes result")
+            expected.remove(row["taskUuid"])
+            rows.append(row)
+        if expected or not rows:
+            raise ValueError("Incomplete minutes batch")
+        _save(self.directory / "accepted.json", rows)

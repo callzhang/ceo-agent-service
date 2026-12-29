@@ -191,11 +191,24 @@ _FIRST_COSENS_PROMPT = (
     "每行记录 taskUuid、status、episode_id、reason。区分已存在、补写已验证、无长期内容、来源缺失、待核实、失败。"
     "从断点继续，结果不明只核对不重复写，报告覆盖数和剩余数，不发送消息，不修改钉钉。"
 )
-MINUTES_MEMORY_CONSUMER_PROMPT = _FIRST_COSENS_PROMPT + (
+_FULL_COSENS_PROMPT = _FIRST_COSENS_PROMPT + (
     "分批推进。单项检索证据不足，记为待核实后继续下一项。待核实不算完成。"
     "先逐条判断摘要的长期价值，再针对有价值的内容按会议时间、主题和结论做语义查重。"
 )
-RETIRED_MINUTES_PROMPTS += (_FIRST_COSENS_PROMPT,)
+RETIRED_MINUTES_PROMPTS += (_FIRST_COSENS_PROMPT, _FULL_COSENS_PROMPT)
+MINUTES_MEMORY_CONSUMER_PROMPT = (
+    "调度器分批覆盖全部历史和新增听记。本任务仅处理 read_scheduled_context 返回的 artifact_directory "
+    "中 minutes-batch.json 的清单，按清单独立验收。只读各 archive 的摘要，逐字稿只留在本地。"
+    "缺摘要用 $dingtalk-minutes 按同一 taskUuid 核实。无长期价值的记录说明原因。"
+    "对决定、稳定事实、约定或风险，用 codex_apps.cosens.memory_recall 按编号、时间、主题和结论查重，"
+    "用 codex_apps.cosens.memory_get 回读 episode_id 核实来源和内容。写入结果不明或 read_only 为真时只核对。"
+    "确认缺失才用 codex_apps.cosens.memory_write 写入个人记忆，source.id=taskUuid，source.extra.url=原链接，"
+    "created_at 用原始带时区时间。写后逐条回读。不要发消息或修改钉钉。"
+    "将每项结果及时写入同目录 results.jsonl，每个 ID 最终恰好一行 JSON，四个字段均为字符串："
+    "taskUuid、status、episode_id（没有则空串）、reason（具体依据）。"
+    "status 限已存在、补写已验证（前两种需回读凭据）、无长期内容、来源缺失、待核实、失败。"
+    "逐项给出有依据的判断，引用 artifact:results.jsonl。后面三类由调度器另批重试，不计为记忆完成。"
+)
 CALENDAR_INVITE_CONSUMER_PROMPT = (
     "使用 $ceo-calendar-invite 处理 Trigger 发现的真实钉钉日历邀请；使用 "
     "$dingtalk-calendar 读取最新邀请和冲突日程，并在需要向邀请人澄清时使用 "
@@ -519,7 +532,9 @@ SCHEDULED_TASK_DEFAULTS = (
     ),
     ScheduledTaskDefault(
         migration_key=MINUTES_MEMORY_MIGRATION_KEY,
-        cron_expression="0 10 20 * * *",
+        cron_expression="0 */10 * * * *",
+        previous_cron_expression="0 10 20 * * *",
+        previous_timezone_name="Asia/Shanghai",
         prompt=MINUTES_MEMORY_CONSUMER_PROMPT,
         previous_agent_prompts=RETIRED_MINUTES_PROMPTS,
         required_capabilities=("cosens_memory",),
@@ -683,7 +698,8 @@ def _upgrade_default_schedule(
     if (
         task.deleted_at is not None
         or
-        not default.previous_cron_expression
+        (default.migration_key == MINUTES_MEMORY_MIGRATION_KEY and task.prompt != default.prompt)
+        or not default.previous_cron_expression
         or not default.previous_timezone_name
         or task.cron_expression != default.previous_cron_expression
         or task.timezone_name != default.previous_timezone_name

@@ -1154,7 +1154,7 @@ Derek，2026-09-18：**后台周期性工作必须是定时任务**，在控制�
   最多 30 页，找齐所有活动链接即停），列表里出现的已链接待办直接关闭本地 TODO 或业务 Task，
   完成证据记为 `dingtalk_todo:<taskId>`，不经 Agent。同一步先按已保存回执
   收口结果未知的待办创建（`reconcile_unknown_business_task_todo_creates`），这是投递记账，不是完成检查。
-- At 20:10 Asia/Shanghai, `ceo-minutes-memory-daily-v1` reads archived summaries, prioritizing a supplied baseline.csv in ~/Documents/memory/.minutes-cosens/. CoSens memory_recall finds candidates, memory_write carries source.id and the source URL, and memory_get verifies episode content. The Consumer records per-taskUuid outcomes in its temporary results.jsonl artifact. Preserve that file outside the temporary workspace for a batch report before terminal cleanup. Unknown writes require readback before another submission.
+- Every ten minutes, ceo-minutes-memory-daily-v1 merges baseline.csv and current AI听记 archives by taskUuid. The scheduler avoids overlapping executions. Each generation freezes up to eight IDs in .minutes-cosens/batches/ and supplies minutes-batch.json in the task workspace. After normal execution and audit, results.jsonl must cover the exact batch once before the service atomically saves accepted.json. Only verified episodes and justified exclusions leave the queue. Existing verified-meetings.jsonl and excluded.jsonl are honored. Pending writes are read-only. Inconclusive items and interrupted batches rotate after one hour, with an empty queue skipping the Agent.
 - Startup upgrades retired built-in minutes prompts and adds the cosens_memory requirement. A migrated rerun carries that requirement into its new input. Scheduled Consumers forward the saved requirements to AgentTurnProcess. Its infrastructure filter retains declared native app capabilities for initial and subsequent routing, excluding business actions and Skill names. Continue past unresolved items without counting them as covered. A manual rerun of those snapshots uses the migrated built-in if still selected, preserving the occurrence and prior input. Custom prompts stay unchanged.
 - 任务长期记忆不再由服务写入（Derek 2026-10-24）：Consumer 在回合内自己调用 `memory_write`，服务没有任务记忆队列；
   见 `docs/architecture.md`「任务长期记忆」。
@@ -1333,6 +1333,7 @@ Reader 会把 WeChat 共享文章的标题、摘要和 URL 解码为文本，因
 听记发现为 `all`、`mine`、`shared` 各页传入同一明确时间范围，从 Unix 时间起点到本轮开始，使用钉钉有界时间查询。按听记 ID 合并三种范围，继续检查迟获权限的历史听记。只有三种范围都到达各自末页才记录发现完整；既有 600 页上限、真实错误和权限处理规则继续适用。
 成功运行的归档命令单行结果摘要会持久化到 scheduled run，并显示在定时任务运行记录中，包含
 `discovered`、`synced`、`skipped`、`permission_requested`、`permission_pending`、`failed` 计数及可操作的跳过明细。
+听记详情明确返回已删除时，权限任务单独统计 deleted，不申请权限。听记权限每取得一条申请回执即保存，扫描中断后沿用回执。Ego Lite 关闭自有空间失败时仅重试关闭一次。
 钉钉听记返回单条业务拒绝（包括结构化的 `0002 / permission not true`）时，归档保留该听记为 `permission_pending`，等待权限开放，即使详情暂时无法提供时长。归档读详情返回结构化的 `1086 / none` 时同样保留待权限状态，仅用于此次读取，不作为申请权限的依据。原生 `dws` 若在 JSON 前输出插件或其他诊断行，服务从末尾 JSON 保留同一 provider 错误身份，不能把这类单条拒绝误记成整轮失败。时长取详情的毫秒值或列表中的微秒值 `durationMicros`，已核实不足五分钟的条目仍按规则跳过。仅有待权限项时，同步命令报告待权限数量并完成本次读取；文件和已归档游标只在实际读取内容后更新。访问请求仍由独立的听记权限任务按原听记页面、可用申请对象和申请回执去重执行。登录、凭据、传输和分页故障照常报错。
 DingTalk 对无有效转写文本的摘要返回终态 `textGenerationInfo=SKIPPED/NO_VALID_TEXT` 与上游跳过的视觉摘要；同步器将其识别为空摘要，继续归档已有逐字稿。未知或不完整响应仍保留为单项失败。
 History 也显示定时触发（Derek 2026-09-25，类型「定时命令」/「定时任务」，规则见 `docs/architecture.md` 的

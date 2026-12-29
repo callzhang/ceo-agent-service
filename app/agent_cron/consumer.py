@@ -18,6 +18,10 @@ from app.agent_cron.context import (
     ScheduledAgentContextBuilder,
     validate_scheduled_execution_availability,
 )
+from app.agent_cron.minutes_batches import MinutesBatch
+from app.agent_cron.seeds import MINUTES_MEMORY_CONSUMER_PROMPT
+from app.config import workspace_path
+from app.task_artifacts import task_artifact_directory
 from app.agent_cron.models import ScheduledTaskRun
 from app.agent_cron.options import ScheduledRuntimeTemporarilyUnavailable, scheduled_route_order
 from app.agent_cron.scheduler import EXECUTION_UNAVAILABLE
@@ -277,6 +281,7 @@ class ScheduledAgentConsumer:
             )
             guard.accept_atomic_source_completion()
             return
+        batch = None
         try:
             validate_scheduled_execution_availability(self._option_service, built)
         except ScheduledRuntimeTemporarilyUnavailable as exc:
@@ -307,6 +312,23 @@ class ScheduledAgentConsumer:
                 built.context,
                 manual_rerun=build_manual_rerun_instruction(self._store, task),
             ))
+            if built.context.trigger_text == MINUTES_MEMORY_CONSUMER_PROMPT:
+                batch = MinutesBatch(workspace_path(), task.execution_generation)
+                rows = batch.prepare()
+                if not rows:
+                    self._store.skip_scheduled_reply_task(
+                        task.id, "minutes_no_batch_due",
+                        expected_execution_generation=task.execution_generation,
+                        dispatcher_owner=guard.token.owner,
+                        dispatcher_generation=guard.token.generation,
+                        now=self._now().astimezone(UTC),
+                    )
+                    guard.accept_atomic_source_completion()
+                    return
+                directory = task_artifact_directory(task.id, task.execution_generation, create=True)
+                (directory / "minutes-batch.json").write_text(
+                    json.dumps(rows, ensure_ascii=False), encoding="utf-8"
+                )
             result = self._orchestrator_factory(built).process(
                 task, built.context, refresh_context=lambda: built.context,
             )
@@ -353,6 +375,12 @@ class ScheduledAgentConsumer:
         if result.status not in mapping:
             raise ValueError("invalid scheduled orchestration status")
         task_status, send_status, error = mapping[result.status]
+        if batch is not None and result.status in ("executed", "no_action"):
+            try:
+                batch.accept(directory / "results.jsonl")
+            except (OSError, ValueError) as exc:
+                task_status, send_status, error = "failed", "failed", "minutes_batch_invalid"
+                result = replace(result, summary=f"{error}: {exc}")
         if result.final_run_id == 0 and task_status == "failed":
             self._store.finalize_reply_task_without_run(
                 task_id=task.id, expected_execution_generation=task.execution_generation,

@@ -322,3 +322,26 @@ def test_a_cookie_copy_without_a_dingtalk_login_fails_the_pass() -> None:
 
     with pytest.raises(MinutesBrowserSessionExpired):
         browser._pick_organisation(page)
+
+
+def test_receipt_survives_session_expiry(tmp_path):
+    store = AutoReplyStore(tmp_path / "access.sqlite3")
+    rows = [{"taskUuid": key} for key in ("first", "second")]
+    console = FakeConsole(rows, {"second": MinutesBrowserSessionExpired("expired")})
+    with pytest.raises(MinutesBrowserSessionExpired):
+        request_minutes_access(store, FakeDws(), console)
+    retry = FakeConsole(rows)
+    request_minutes_access(store, FakeDws(), retry)
+    assert [key for key, _ in retry.requested] == ["second"]
+
+
+def test_deleted_minute_is_neither_failure_nor_request(tmp_path):
+    errors = {"gone": _restricted("minutes has been deleted"),
+              "auth": DwsError("not authenticated", "2", business_message="minutes has been deleted",
+                               server_key="minutes")}
+    console = FakeConsole(_rows("gone", "auth"))
+    result = request_minutes_access(_store(tmp_path), FakeDws(errors=errors), console)
+    assert result.failed == 1
+    assert result.deleted == 1
+    assert "deleted=1" in result.summary()
+    assert not console.requested

@@ -1,0 +1,63 @@
+import json
+
+import pytest
+
+from app.agent_cron.minutes_batches import MinutesBatch
+
+
+def test_batch_resume_and_rotate(tmp_path):
+    archive = tmp_path / "AI听记"
+    archive.mkdir()
+    for key in "abcdef":
+        (archive / f"{key}.md").write_text(f"<!-- row_key: {key} -->")
+    root = tmp_path / ".minutes-cosens"
+    root.mkdir()
+    (root / "baseline.csv").write_text("taskUuid,archive\na,a.md\nb,b.md\nc,c.md\nd,d.md\ne,e.md\n")
+    (root / "verified-meetings.jsonl").write_text(
+        '{"taskUuid":"a","episode_id":"1","status":"已存在"}\n'
+    )
+    batch = MinutesBatch(tmp_path, "one")
+    rows = batch.prepare(limit=3)
+    assert [r["taskUuid"] for r in rows] == ["f", "b", "c"]
+    assert MinutesBatch(tmp_path, "one").prepare() == rows
+    results = tmp_path / "results.jsonl"
+    good = [
+        dict(taskUuid=k, status=s, episode_id=e, reason="evidence")
+        for k, s, e in (("f", "已存在", "123"), ("b", "无长期内容", ""), ("c", "待核实", "456"))
+    ]
+    for bad in (good[:2], good + good[:1], [dict(good[0], episode_id=""), *good[1:]],
+                [dict(good[0], taskUuid="other"), *good[1:]]):
+        results.write_text("\n".join(map(json.dumps, bad)))
+        with pytest.raises(ValueError):
+            batch.accept(results)
+    results.write_text("\n".join(map(json.dumps, good)))
+    batch.accept(results)
+    more = MinutesBatch(tmp_path, "two").prepare(retry_delay=0)
+    assert [r["taskUuid"] for r in more] == ["d", "e", "c"]
+    assert more[-1]["episode_id"] == "456"
+    assert MinutesBatch(tmp_path, "three").prepare() == []
+
+
+def test_failed_batch_does_not_hide_backlog(tmp_path):
+    (tmp_path / "AI听记").mkdir()
+    root = tmp_path / ".minutes-cosens"
+    root.mkdir()
+    (root / "baseline.csv").write_text("taskUuid,archive\na,a.md\nb,b.md\n")
+    first = MinutesBatch(tmp_path, "one").prepare(limit=1)
+    assert first[0]["taskUuid"] == "a"
+    assert MinutesBatch(tmp_path, "two").prepare()[0]["taskUuid"] == "b"
+    assert MinutesBatch(tmp_path, "three").prepare(retry_delay=0)[0]["taskUuid"] == "a"
+
+
+def test_coexisting_backfill_ledgers(tmp_path):
+    (tmp_path / "AI听记").mkdir()
+    root = tmp_path / ".minutes-cosens"
+    root.mkdir()
+    (root / "baseline.csv").write_text("taskUuid,archive\na,a.md\nb,b.md\nc,c.md\n")
+    (root / "pending-writes.jsonl").write_text('["a","interrupted"]\n')
+    (root / "excluded.jsonl").write_text('["b","one-time"]\n')
+    (root / "writes.jsonl").write_text('["c","episode","date",true]\n')
+    rows = MinutesBatch(tmp_path, "one").prepare()
+    assert [r["taskUuid"] for r in rows] == ["a", "c"]
+    assert rows[0]["read_only"]
+    assert rows[1]["episode_id"] == "episode"
