@@ -98,7 +98,7 @@ class MinutesBatch:
             if retries and len(fresh) >= limit:
                 eligible.insert(limit - 1, retries[0])
         rows = [dict(taskUuid=k, archive=str(self.workspace / records[k]),
-                     episode_id=episodes.get(k, ""), retry=k in attempts, read_only=k in uncertain)
+                     episode_id=episodes.get(k, ""), retry=k in attempts, read_only=k in uncertain or bool(episodes.get(k)))
                 for k in eligible[:limit]]
         if rows:
             _save(self.manifest, rows)

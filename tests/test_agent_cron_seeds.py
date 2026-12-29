@@ -1441,6 +1441,7 @@ def test_seed_creates_minutes_memory_agent_after_archive(tmp_path: Path) -> None
     ]
     assert task.cron_expression == "0 */10 * * * *"
     assert "minutes-batch.json" in task.prompt
+    assert "正文末尾" in task.prompt
     assert task.command == ""
     assert "$dingtalk-minutes" in task.prompt
     assert "codex_apps.cosens.memory_write" in task.prompt

@@ -196,7 +196,7 @@ _FULL_COSENS_PROMPT = _FIRST_COSENS_PROMPT + (
     "先逐条判断摘要的长期价值，再针对有价值的内容按会议时间、主题和结论做语义查重。"
 )
 RETIRED_MINUTES_PROMPTS += (_FIRST_COSENS_PROMPT, _FULL_COSENS_PROMPT)
-MINUTES_MEMORY_CONSUMER_PROMPT = (
+_FIRST_BATCH_PROMPT = (
     "调度器分批覆盖全部历史和新增听记。本任务仅处理 read_scheduled_context 返回的 artifact_directory "
     "中 minutes-batch.json 的清单，按清单独立验收。只读各 archive 的摘要，逐字稿只留在本地。"
     "缺摘要用 $dingtalk-minutes 按同一 taskUuid 核实。无长期价值的记录说明原因。"
@@ -208,6 +208,11 @@ MINUTES_MEMORY_CONSUMER_PROMPT = (
     "taskUuid、status、episode_id（没有则空串）、reason（具体依据）。"
     "status 限已存在、补写已验证（前两种需回读凭据）、无长期内容、来源缺失、待核实、失败。"
     "逐项给出有依据的判断，引用 artifact:results.jsonl。后面三类由调度器另批重试，不计为记忆完成。"
+)
+RETIRED_MINUTES_PROMPTS += (_FIRST_BATCH_PROMPT,)
+MINUTES_MEMORY_CONSUMER_PROMPT = _FIRST_BATCH_PROMPT + (
+    "CoSens 回读可能只显示正文。新写入时在正文末尾保留原始听记链接（内含 taskUuid）和原始带时区时间，"
+    "用返回的 episode_id 回读，核对正文结论和来源。对旧回执沿用已有编号，只核对不重写。"
 )
 CALENDAR_INVITE_CONSUMER_PROMPT = (
     "使用 $ceo-calendar-invite 处理 Trigger 发现的真实钉钉日历邀请；使用 "

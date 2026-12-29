@@ -35,6 +35,7 @@ def test_batch_resume_and_rotate(tmp_path):
     more = MinutesBatch(tmp_path, "two").prepare(retry_delay=0)
     assert [r["taskUuid"] for r in more] == ["d", "e", "c"]
     assert more[-1]["episode_id"] == "456"
+    assert more[-1]["read_only"]
     assert MinutesBatch(tmp_path, "three").prepare() == []
 
 
