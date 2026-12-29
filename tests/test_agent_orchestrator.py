@@ -841,7 +841,11 @@ def test_scheduled_cosens_receipts_link_write_and_native_readback():
     assert saved["source_id"] == "key" and saved["source_url"] == url
     assert saved["created_at"] == when
     assert saved["content_sha256"] == fetched["content_sha256"] == hashlib.sha256(body.encode()).hexdigest()
-    assert "private" not in json.dumps([saved, fetched])
+    assert "private" not in json.dumps(saved)
+    assert fetched["readback_content"] == body
+    run.tool_events = [read]
+    assert "readback_content" not in _scheduled_consumer_work_receipts(task, run)[0]
+    run.tool_events = [write, read]
     read["item"]["result"] = {"structuredContent": {
         "ok": True, "object_type": "episode", "episode": {"uuid": "ep", "content": "changed"},
     }}

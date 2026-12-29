@@ -97,6 +97,7 @@ def _scheduled_consumer_work_receipts(
     ):
         return ()
     receipts: list[dict[str, object]] = []
+    written_episodes = set()
     for event in run.tool_events:
         if not isinstance(event, dict):
             continue
@@ -143,6 +144,10 @@ def _scheduled_consumer_work_receipts(
         if cosens:
             projected = _cosens_receipt(item, result)
             if projected is not None:
+                if projected["operation"] == "cosens.memory_write":
+                    written_episodes.add(projected["episode_id"])
+                elif projected["episode_id"] in written_episodes:
+                    projected["readback_content"] = result["episode"]["content"]
                 projected["consumer_run_id"] = run.id
                 projected["tool_call_id"] = str(item.get("call_id") or item.get("id") or "")
                 if projected not in receipts:
