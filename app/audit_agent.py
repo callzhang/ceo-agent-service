@@ -11,6 +11,7 @@ from uuid import uuid4
 from app.agent_context import AuditTurnContext
 from app.agent_contracts import (
     AuditAgentResult,
+    AuditOutcome,
     ConsumerAgentResult,
     ConsumerOutcome,
     json_value_type,
@@ -72,7 +73,8 @@ def validate_audit_candidate_fields(result: AuditAgentResult, candidate: Consume
     validate_audit_candidate_decision_quality(candidate)
     purpose = candidate.purpose_output or {}
     from app.consumer_purpose import OPERATOR_HANDOFF_ACTIONS
-    if purpose.get("action") in OPERATOR_HANDOFF_ACTIONS:
+    # A defect in the handoff must not invalidate feedback about that defect.
+    if result.outcome is AuditOutcome.APPROVE and purpose.get("action") in OPERATOR_HANDOFF_ACTIONS:
         if candidate.risk.value == "low":
             raise ResultParseError(
                 "low-risk purpose handoff must remain Agent-owned; return a normal proposal or no_action"

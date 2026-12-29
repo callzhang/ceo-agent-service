@@ -1087,3 +1087,23 @@ def test_non_oauth_audit_repeated_invalid_result_keeps_existing_fresh_session_ru
     result = runner.run(task, context, turn_attempt=2, parent_agent_run_id=parent.id)
     assert "resume" not in output.commands[0]
     assert store.list_agent_runtime_attempts(result.run_id)[-1].session_mode == "fresh"
+
+
+@pytest.mark.parametrize("outcome", ["return", "reject"])
+@pytest.mark.parametrize("risk", ["low", "high"])
+def test_handoff_defect_can_be_returned_without_approving_it(outcome, risk):
+    from app.agent_contracts import RiskLevel
+    from app.agent_wire_contracts import parse_audit_agent_wire_result
+
+    candidate = _candidate().model_copy(update={
+        "risk": RiskLevel(risk),
+        "purpose_output": {"action": "handoff_authentication"},
+    })
+    def review(decision):
+        return parse_audit_agent_wire_result(
+            _wire(outcome=decision), proposal_revision=0, candidate_digest="a" * 64,
+        )
+
+    validate_audit_candidate_fields(review(outcome), candidate)
+    with pytest.raises(ResultParseError, match="low-risk purpose handoff|operator handoff requires"):
+        validate_audit_candidate_fields(review("approve"), candidate)
