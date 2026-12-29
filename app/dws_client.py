@@ -5128,8 +5128,8 @@ class DwsClient:
     @staticmethod
     def _error_code(stderr: str) -> str | None:
         try:
-            payload = json.loads(stderr)
-        except json.JSONDecodeError:
+            payload = DwsClient._json_from_mixed_stdout(stderr)
+        except DwsError:
             return None
         if not isinstance(payload, dict):
             return None

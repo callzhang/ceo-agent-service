@@ -7485,6 +7485,8 @@ def test_a_business_error_after_cli_diagnostics_keeps_provider_identity(
     with pytest.raises(DwsError) as raised:
         client.run_json(["dws", "minutes", "get", "info", "--id", "u1"])
 
+    assert raised.value.code == "1"
+    assert not raised.value.retryable_external_dependency
     assert raised.value.business_message == '{"errorCode":"1086","errorMsg":"none"}'
     assert raised.value.server_key == "minutes"
 
