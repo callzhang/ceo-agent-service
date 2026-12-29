@@ -335,8 +335,9 @@ def test_receipt_survives_session_expiry(tmp_path):
     assert [key for key, _ in retry.requested] == ["second"]
 
 
-def test_deleted_minute_is_neither_failure_nor_request(tmp_path):
-    errors = {"gone": _restricted("minutes has been deleted"),
+@pytest.mark.parametrize("message", ["minutes has been deleted", "B_MINUTES_DELETED"])
+def test_deleted_minute_is_neither_failure_nor_request(tmp_path, message):
+    errors = {"gone": _restricted(message),
               "auth": DwsError("not authenticated", "2", business_message="minutes has been deleted",
                                server_key="minutes")}
     console = FakeConsole(_rows("gone", "auth"))

@@ -135,7 +135,7 @@ def _access_state(dws, task_uuid: str) -> str:
         if _is_restricted_minute_error(exc):
             return "restricted"
         if (exc.server_key == "minutes" and not exc.needs_login and not exc.needs_authorization
-                and exc.business_message.casefold() == "minutes has been deleted"):
+                and exc.business_message.casefold() in {"minutes has been deleted", "b_minutes_deleted"}):
             return "deleted"
         return "failed"
     return "readable"
