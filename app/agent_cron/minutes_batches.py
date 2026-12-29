@@ -40,6 +40,35 @@ def _inventory(workspace: Path) -> dict[str, str]:
     return records
 
 
+def minutes_sources(workspace: Path, rows: list[dict]) -> dict[str, str]:
+    """Return the batch's original summary sections without transcript material."""
+    archive = (workspace / MINUTES_ARCHIVE_DIRECTORY).resolve()
+    sources = {}
+    for row in rows:
+        if not row.get("archive"):
+            continue
+        path = Path(row["archive"]).resolve()
+        if not path.is_relative_to(archive) or not path.is_file():
+            continue
+        with path.open("rb") as stream:
+            header = stream.read(512)
+            match = ROW_KEY.search(header)
+            if not match or match[1].decode() != row["taskUuid"]:
+                continue
+            stream.seek(0)
+            summary = []
+            for line in stream:
+                if line.rstrip() == b"# AI Summary":
+                    break
+            for line in stream:
+                if line.rstrip() == b"# Transcript":
+                    if text := b"".join(summary).decode().strip():
+                        sources[row["taskUuid"]] = text
+                    break
+                summary.append(line)
+    return sources
+
+
 class MinutesBatch:
     def __init__(self, workspace: Path, generation: str):
         self.workspace = workspace

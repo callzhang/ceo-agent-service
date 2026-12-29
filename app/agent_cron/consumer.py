@@ -18,7 +18,7 @@ from app.agent_cron.context import (
     ScheduledAgentContextBuilder,
     validate_scheduled_execution_availability,
 )
-from app.agent_cron.minutes_batches import MinutesBatch
+from app.agent_cron.minutes_batches import MinutesBatch, minutes_sources
 from app.agent_cron.seeds import MINUTES_BATCH_PROMPTS
 from app.config import workspace_path
 from app.task_artifacts import task_artifact_directory
@@ -329,6 +329,12 @@ class ScheduledAgentConsumer:
                 (directory / "minutes-batch.json").write_text(
                     json.dumps(rows, ensure_ascii=False), encoding="utf-8"
                 )
+                sources = directory / "minutes-sources.json"
+                if not sources.exists():
+                    sources.write_text(
+                        json.dumps(minutes_sources(batch.workspace, rows), ensure_ascii=False),
+                        encoding="utf-8",
+                    )
             result = self._orchestrator_factory(built).process(
                 task, built.context, refresh_context=lambda: built.context,
             )

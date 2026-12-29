@@ -210,11 +210,16 @@ _FIRST_BATCH_PROMPT = (
     "逐项给出有依据的判断，引用 artifact:results.jsonl。后面三类由调度器另批重试，不计为记忆完成。"
 )
 RETIRED_MINUTES_PROMPTS += (_FIRST_BATCH_PROMPT,)
-MINUTES_MEMORY_CONSUMER_PROMPT = _FIRST_BATCH_PROMPT + (
+_PROVENANCE_BATCH_PROMPT = _FIRST_BATCH_PROMPT + (
     "CoSens 回读可能只显示正文。新写入时在正文末尾保留原始听记链接（内含 taskUuid）和原始带时区时间，"
     "用返回的 episode_id 回读，核对正文结论和来源。对旧回执沿用已有编号，只核对不重写。"
 )
-MINUTES_BATCH_PROMPTS = (_FIRST_BATCH_PROMPT, MINUTES_MEMORY_CONSUMER_PROMPT)
+RETIRED_MINUTES_PROMPTS += (_PROVENANCE_BATCH_PROMPT,)
+MINUTES_MEMORY_CONSUMER_PROMPT = _PROVENANCE_BATCH_PROMPT + (
+    "原始摘要见同目录 minutes-sources.json，按 taskUuid 读取并引用该文件。"
+    "按 taskUuid 将实际用到的原始时间、查重回执（检索条件、recall_id、相关命中编号和依据片段或空结果）、补查错误码保存到同目录 minutes-lookups.jsonl，引用 artifact:minutes-lookups.jsonl。不要收录无关记忆。"
+)
+MINUTES_BATCH_PROMPTS = (_FIRST_BATCH_PROMPT, _PROVENANCE_BATCH_PROMPT, MINUTES_MEMORY_CONSUMER_PROMPT)
 CALENDAR_INVITE_CONSUMER_PROMPT = (
     "使用 $ceo-calendar-invite 处理 Trigger 发现的真实钉钉日历邀请；使用 "
     "$dingtalk-calendar 读取最新邀请和冲突日程，并在需要向邀请人澄清时使用 "

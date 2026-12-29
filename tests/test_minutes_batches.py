@@ -75,3 +75,24 @@ def test_missing_archive_retains_dingtalk_link_without_exposing_workspace(tmp_pa
         "https://shanji.dingtalk.com/app/transcribes/a",
         "https://shanji.dingtalk.com/app/transcribes/b",
     ]
+
+
+def test_batch_input_includes_only_matching_summary(tmp_path):
+    from app.agent_cron.minutes_batches import minutes_sources
+
+    p = tmp_path / "AI听记" / "meeting.md"
+    p.parent.mkdir()
+    p.write_text("<!-- row_key: a -->\n# AI Summary\ndecision\n# Transcript\nprivate transcript")
+    rows = [{"taskUuid": "a", "archive": str(p)}, {"taskUuid": "b", "archive": str(p)},
+            {"taskUuid": "c", "archive": ""}]
+    assert minutes_sources(tmp_path, rows) == {"a": "decision"}
+    p.write_text("<!-- row_key: a -->\n# AI Summary\nno transcript boundary")
+    assert minutes_sources(tmp_path, rows) == {}
+
+
+def test_minutes_batch_preserves_lookup_evidence():
+    from app.agent_cron.seeds import MINUTES_MEMORY_CONSUMER_PROMPT as prompt
+
+    assert "minutes-sources.json" in prompt
+    assert "minutes-lookups.jsonl" in prompt
+    assert "recall_id" in prompt
