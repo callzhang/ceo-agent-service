@@ -29,7 +29,7 @@ from app.agent_runtime_router import (
 )
 from app.codex_runtime_adapter import CodexRuntimeAdapter
 from app.agent_result import parse_agent_text_result, parse_typed_agent_result
-from app.claude_runtime_adapter import CLAUDE_MAX_TURNS_PER_INVOCATION, ClaudeRuntimeAdapter
+from app.claude_runtime_adapter import ClaudeRuntimeAdapter
 from app.friday_runtime_adapter import FridayExecutionResult, FridayRuntimeError
 from app.process_runner import ProcessRunResult
 from tests.support.native_task_fields import set_native_task_fields
@@ -2587,7 +2587,7 @@ def test_a_workload_runs_on_claude_through_the_same_path(tmp_path, monkeypatch):
     assert attempt.transcript_reference == "claude_session:claude-session"
     # One turn cannot finish work that calls a tool: the run ends on
     # `stop_reason: tool_use` and no result ever arrives.
-    assert claude.max_turns == CLAUDE_MAX_TURNS_PER_INVOCATION
+    assert claude.max_turns is None
 
 
 def test_a_claude_route_without_its_adapter_is_reported_not_run(tmp_path, monkeypatch):

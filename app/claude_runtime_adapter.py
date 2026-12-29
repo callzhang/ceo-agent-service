@@ -155,11 +155,7 @@ def _consumer_shell_sandbox() -> dict[str, object]:
             "allowedDomains": ["*.dingtalk.com", "*.aliyuncs.com"],
         },
     }
-# Claude requires an explicit turn budget; Codex has none, and the shared
-# total/idle timeouts are what actually bound a turn. One turn cannot finish
-# any work that calls a tool: the run ends on `stop_reason: tool_use` and the
-# result never arrives, which is how every Claude turn failed before this.
-CLAUDE_MAX_TURNS_PER_INVOCATION = 64
+
 
 
 class ClaudeInputTooLargeError(ValueError):
@@ -261,7 +257,7 @@ class ClaudeRuntimeAdapter:
         *,
         route: RuntimeRoute,
         session_id: str | None,
-        max_turns: int,
+        max_turns: int | None,
         policy: ClaudeCommandPolicy | None = None,
         reasoning_effort: str | None = None,
         json_schema: dict[str, object] | None = None,
@@ -273,7 +269,7 @@ class ClaudeRuntimeAdapter:
         selected_policy = policy or ClaudeCommandPolicy.normal()
         if not isinstance(selected_policy, ClaudeCommandPolicy):
             raise ValueError("Claude command policy is invalid")  # noqa: TRY004
-        if (
+        if max_turns is not None and (
             isinstance(max_turns, bool)
             or not isinstance(max_turns, int)
             or max_turns <= 0
@@ -306,8 +302,7 @@ class ClaudeRuntimeAdapter:
                 configured.model,
                 "--effort",
                 effort,
-                "--max-turns",
-                str(max_turns),
+                *(["--max-turns", str(max_turns)] if max_turns is not None else []),
                 "--verbose",
                 "--permission-mode",
                 # Derek 2026-09-17: run tools without approval prompts, as the
@@ -370,7 +365,7 @@ class ClaudeRuntimeAdapter:
         """Prepare a CLI invocation and decoder with the same native schema."""
         return (
             self.build_command(
-                route=route, session_id=session_id, max_turns=CLAUDE_MAX_TURNS_PER_INVOCATION,
+                route=route, session_id=session_id, max_turns=None,
                 policy=policy, json_schema=json_schema, reasoning_effort=reasoning_effort,
             ),
             self.build_env(route),

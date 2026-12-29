@@ -1611,6 +1611,8 @@ transport，还用 `disabled_servers` 列出后台 Agent 不得使用的个人�
 整表 `enabled = false` 覆盖（Codex 不接受单字段覆盖，占位 transport 不会被启动）。Settings → MCP
 读取 `codex mcp list --json` 展示全局服务器与清单服务器，保存即写回清单，从下一个 Agent turn 生效。
 
+服务调用 Claude CLI 时沿用共享的总时限、空闲时限和重试预算，新会话和续跑均不额外设置 `--max-turns`。长任务可以在时限内继续取证并返回最终结果。
+
 Codex 执行和审核进程在配置任务工具时，将 `agent_cli` 声明为原生必需 MCP 服务。新会话和续跑均允许服务启动等待 120 秒，初始化失败时由 CLI 报告启动错误。
 
 后台 Agent 使用安装用户的原生 CLI home 和已安装 skills，MCP 直接连接；不复制 OAuth header、token，也不添加本地 credential proxy。Codex 每轮按角色发出显式工具 allowlist：Consumer 的 agent_cli 普通材料读写与原生工作区代码执行可用；Audit 仅保留只读审核能力。两角色可用具名只读工具 `read_dingtalk_drive_file` 下载单个已授权钉盘节点并提取支持的图片、PDF、文本、表格或演示文稿内容；`read_dingtalk_oa_process_attachment` 按当前审批实例和表单附件 ID 经 DWS 的 OA 附件下载地址读取正文，不要求通用钉盘节点权限；`read_dingtalk_oa_comment_attachment` 使用原生流水的流程实例 ID、评论附件 ID 和文件名，通过当前 DWS 账号的 OA 评论附件只读入口取得下载地址，并在读取时应用文件大小限制；`read_dingtalk_oa_comment_image` 则读取 OA 记录 `images[]` 返回的钉钉图片 URL，供没有 file ID 的评论截图进入相同 OCR 流程。图片 URL 读取仅允许 HTTPS `static.dingtalk.com/media/`，不跟随重定向、限制响应体大小和读取时长；所有下载文件仅保留在该 Agent CLI 进程的 `oa-review-*` 临时目录中。扫描图片、无文本层 PDF 和 OA 表单中含图片的 PPTX 返回精确来源的 base64、MIME、页码及 SHA-256；PPTX 图片按阅读顺序逐页读取并保留源幻灯片号。Consumer/Audit 使用原生 MCP `ai_services.ocr_document` 识别并保留页码、置信度和警告；不使用本地 OCR 脚本。超过 700 KiB OCR 输入上限的支持型栅格图片先转为有界 JPEG 输入，读取结果仍保留原始图片 SHA-256 和源尺寸；未超限图片保持原始字节。后台 Codex Consumer/Audit 命令只对 `ai_services` 的 `health`、`ocr_document`、`transcribe_audio`、`synthesize_speech` 设置逐工具自动授权，以便角色在既有工具范围内直接调用已配置服务；全局审批策略不变，其他 MCP 工具不增加自动授权。`ai_services` 通过后台服务 MCP 清单按名称和 URL 连接，OAuth 沿用对应 CLI 的原生登录状态。下载权限/权益失败、输入超过工具响应上限、MCP 失败或 OCR 为空时返回技术阻塞，不能解释为申请人未提供材料。进程退出时清理临时文件。Claude 通过原生内联 MCP 配置连接任务绑定的 agent_cli 和服务清单中的 ai_services；Consumer/Audit 的原生工具清单仅开放 `ai_services.ocr_document`，认证沿用 Claude CLI 原生 home。

@@ -1498,3 +1498,11 @@ def test_native_structured_output_does_not_require_a_text_result(adapter):
     normalizer.normalize_event(terminal)
     assert adapter.parse_final_result(normalizer=normalizer,
         proof=normalizer.terminal_proof(),parser=json.loads) == {'ok':True}
+
+
+@pytest.mark.parametrize("session_id", [None, "continued-session"])
+def test_service_invocation_uses_shared_deadlines_without_native_turn_cutoff(adapter, route, session_id):
+    command, _, _ = adapter.build_invocation(
+        route=route, session_id=session_id, policy=ClaudeCommandPolicy.normal(),
+    )
+    assert "--max-turns" not in command
