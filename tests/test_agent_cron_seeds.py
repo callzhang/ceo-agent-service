@@ -2184,3 +2184,12 @@ def test_scheduled_terminal_run_uses_current_finalizer_signature(monkeypatch):
     consumer(SimpleNamespace(source_id='1'), guard)
     assert store.finalize_orchestrated_reply_task.call_args.kwargs['audit_summary'] == 'done'
     assert store.finalize_orchestrated_reply_task.call_args.kwargs['channel'] == 'scheduled'
+
+
+def test_queued_minutes_batch_keeps_manifest_after_prompt_upgrade():
+    from app.agent_cron.seeds import (
+        MINUTES_BATCH_PROMPTS, MINUTES_MEMORY_CONSUMER_PROMPT, RETIRED_MINUTES_PROMPTS,
+    )
+    assert MINUTES_MEMORY_CONSUMER_PROMPT in MINUTES_BATCH_PROMPTS
+    assert all((prompt in MINUTES_BATCH_PROMPTS) == ("minutes-batch.json" in prompt)
+               for prompt in RETIRED_MINUTES_PROMPTS)

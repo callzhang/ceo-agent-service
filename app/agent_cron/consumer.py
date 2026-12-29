@@ -19,7 +19,7 @@ from app.agent_cron.context import (
     validate_scheduled_execution_availability,
 )
 from app.agent_cron.minutes_batches import MinutesBatch
-from app.agent_cron.seeds import MINUTES_MEMORY_CONSUMER_PROMPT
+from app.agent_cron.seeds import MINUTES_BATCH_PROMPTS
 from app.config import workspace_path
 from app.task_artifacts import task_artifact_directory
 from app.agent_cron.models import ScheduledTaskRun
@@ -312,7 +312,7 @@ class ScheduledAgentConsumer:
                 built.context,
                 manual_rerun=build_manual_rerun_instruction(self._store, task),
             ))
-            if built.context.trigger_text == MINUTES_MEMORY_CONSUMER_PROMPT:
+            if built.context.trigger_text in MINUTES_BATCH_PROMPTS:
                 batch = MinutesBatch(workspace_path(), task.execution_generation)
                 rows = batch.prepare()
                 if not rows:

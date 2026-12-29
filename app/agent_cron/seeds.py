@@ -214,6 +214,7 @@ MINUTES_MEMORY_CONSUMER_PROMPT = _FIRST_BATCH_PROMPT + (
     "CoSens 回读可能只显示正文。新写入时在正文末尾保留原始听记链接（内含 taskUuid）和原始带时区时间，"
     "用返回的 episode_id 回读，核对正文结论和来源。对旧回执沿用已有编号，只核对不重写。"
 )
+MINUTES_BATCH_PROMPTS = (_FIRST_BATCH_PROMPT, MINUTES_MEMORY_CONSUMER_PROMPT)
 CALENDAR_INVITE_CONSUMER_PROMPT = (
     "使用 $ceo-calendar-invite 处理 Trigger 发现的真实钉钉日历邀请；使用 "
     "$dingtalk-calendar 读取最新邀请和冲突日程，并在需要向邀请人澄清时使用 "
