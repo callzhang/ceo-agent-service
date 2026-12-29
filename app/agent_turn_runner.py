@@ -34,6 +34,7 @@ from app.task_artifacts import task_artifact_directory
 from app.agent_runtime_config import AgentRuntimeConfig, load_runtime_config
 from app.agent_runtime_contracts import (
     ROLE_BOUND_AGENT_TOOLS,
+    NATIVE_APP_CAPABILITIES,
     RuntimeFailureClass,
     RuntimeKind,
     RuntimeRoute,
@@ -478,11 +479,10 @@ def _required_runtime_capabilities(
     expected_actions: tuple[dict[str, object], ...],
     explicit_capabilities: frozenset[str] = frozenset(),
 ) -> frozenset[str]:
-    del run, expected_actions, explicit_capabilities
-    # Route selection is infrastructure-only. Business capabilities, command
-    # names, tools, and Skill availability are resolved inside the selected
-    # Agent runtime and must not become application routing gates.
-    return _COMMON_RUNTIME_CAPABILITIES
+    del run, expected_actions
+    # Carry declared native app transports across turns. Skill names and
+    # proposed business actions do not describe runtime infrastructure.
+    return _COMMON_RUNTIME_CAPABILITIES | (explicit_capabilities & NATIVE_APP_CAPABILITIES)
 
 
 @dataclass(frozen=True)

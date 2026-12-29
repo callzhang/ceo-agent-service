@@ -2457,3 +2457,19 @@ def test_typed_consumer_failure_keeps_field_feedback_for_existing_retry(tmp_path
     assert attempt.failure_class == "result"
     assert attempt.failure_code == "codex_result_invalid"
     assert attempt.session_id == sid and attempt.transcript_end > 0
+
+
+def test_turn_retains_required_native_app_surface_when_selecting_fallback(tmp_path):
+    from app.agent_runtime_contracts import runtime_route_surface_capabilities
+    from app.agent_runtime_config import load_runtime_config
+
+    store = AutoReplyStore(tmp_path / "turns.sqlite3")
+    run = _claim_consumer(store, _task(store)).run
+    required = _required_runtime_capabilities(
+        run=run, expected_actions=(),
+        explicit_capabilities=frozenset({"cosens_memory", "reviewed_skill:unrelated"}),
+    )
+    primary, alternate = load_runtime_config({"CEO_AGENT_RUNTIME_ROUTES": "codex_oauth,claude_oauth"}).routes
+    common = {"structured_output", "local_schema_validation"}
+    assert required <= common | runtime_route_surface_capabilities(primary)
+    assert not required <= common | runtime_route_surface_capabilities(alternate)
