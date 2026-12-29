@@ -1149,7 +1149,7 @@ def test_sync_minutes_once_command_distinguishes_permission_wait_from_processing
         assert sync_minutes_once_command(settings, return_result=True) == result
 
 def test_metadata_denial_only_defers_archive_not_access_requests(tmp_path):
-    from app.minutes_access import _readable
+    from app.minutes_access import _access_state
 
     denied = _restricted('{"errorCode":"1086","errorMsg":"none"}')
     dws = FakeDws(
@@ -1159,4 +1159,4 @@ def test_metadata_denial_only_defers_archive_not_access_requests(tmp_path):
     result = sync_minutes_once(_store(tmp_path), dws, archive_dir=tmp_path / "archive")
     assert result.permission_pending == result.failed == 1
     assert result.failures[0][0] == "unknown"
-    assert _readable(dws, "long") is None
+    assert _access_state(dws, "long") == "failed"
