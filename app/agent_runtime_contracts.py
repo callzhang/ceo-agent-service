@@ -147,7 +147,10 @@ def runtime_route_surface_capabilities(
     route: RuntimeRoute,
 ) -> frozenset[str]:
     if route.runtime_kind in {RuntimeKind.CODEX_CLI, RuntimeKind.CLAUDE_CLI}:
-        return LOCAL_SERVICE_RUNTIME_CAPABILITIES | {ROLE_BOUND_AGENT_TOOLS}
+        capabilities = LOCAL_SERVICE_RUNTIME_CAPABILITIES | {ROLE_BOUND_AGENT_TOOLS}
+        if route.codex_apps and route.credential_mode == CredentialMode.LOCAL_OAUTH:
+            capabilities |= {"cosens_memory"}
+        return capabilities
     return frozenset()
 
 

@@ -313,3 +313,17 @@ def test_minutes_rerun_migrates_retired_memory_provider_only(tmp_path):
         result = builder.refresh_manual_rerun_context(prior, source, current)
         assert result.context.trigger_text == ("custom" if old == "custom" else current.prompt)
         assert prior.context.trigger_text == old
+
+
+def test_scheduled_consumer_keeps_required_tools_on_failover(tmp_path):
+    from app.consumer_agent import ConsumerAgentRunner
+    from app.agent_runtime_contracts import runtime_route_surface_capabilities
+    from app.agent_runtime_config import load_runtime_config
+
+    _, run, options = scheduled_fixture(tmp_path)
+    snapshot = replace(run.snapshot, required_runtime_capabilities_json='["cosens_memory"]')
+    ctx = ScheduledAgentContextBuilder(options).build(replace(run, snapshot=snapshot), reply_task_id=1)
+    assert "cosens_memory" in ConsumerAgentRunner._required_capabilities(ctx.context)
+    native, other = load_runtime_config({"CEO_AGENT_RUNTIME_ROUTES": "codex_oauth,claude_oauth"}).routes
+    assert "cosens_memory" in runtime_route_surface_capabilities(native)
+    assert "cosens_memory" not in runtime_route_surface_capabilities(other)

@@ -180,7 +180,7 @@ RETIRED_MINUTES_PROMPTS = (
     '读取最近由 sync-minutes-once 归档的钉钉 AI 听记，使用 $dingtalk-minutes 核对原始摘要和 taskUuid。只把有长期价值的会议决定、稳定事实、重要风险或后续约定 通过原生 memory_connector.memory_write 写入长期记忆，每条都带原听记 taskUuid、来源链接和原始时间。逐字稿只留在本地 AI听记 归档，不写入长期记忆。先用 memory_recall 检查同一 taskUuid 是否已有相同记忆，避免重复写入。没有长期价值的内容直接跳过，不发送消息，不修改钉钉。',
     '读取本地 AI听记 目录中全部历史和新增的钉钉 AI 听记，使用 $dingtalk-minutes 核对原始摘要和 taskUuid。只把有长期价值的会议决定、稳定事实、重要风险或后续约定 通过原生 memory_connector.memory_write 写入长期记忆，每条都带原听记 taskUuid、来源链接和原始时间。逐字稿只留在本地 AI听记 归档，不写入长期记忆。先用 memory_recall 按同一 taskUuid、来源链接和会议主题检查是否已有相同记忆，避免重复写入。没有长期价值的内容直接跳过，不发送消息，不修改钉钉。',
 )
-MINUTES_MEMORY_CONSUMER_PROMPT = (
+_FIRST_COSENS_PROMPT = (
     "读取 ~/Documents/memory/AI听记 目录中全部历史和新增的钉钉 AI 听记。使用 $dingtalk-minutes 核对缺失摘要。"
     "逐字稿只留在本地。按同一 taskUuid（row_key）去重，以原始时间和来源链接核对原文。"
     "在 ~/Documents/memory/.minutes-cosens/ 查看已有进度，若有 baseline.csv 则优先覆盖其中每个 ID，再处理新增。"
@@ -191,6 +191,11 @@ MINUTES_MEMORY_CONSUMER_PROMPT = (
     "每行记录 taskUuid、status、episode_id、reason。区分已存在、补写已验证、无长期内容、来源缺失、待核实、失败。"
     "从断点继续，结果不明只核对不重复写，报告覆盖数和剩余数，不发送消息，不修改钉钉。"
 )
+MINUTES_MEMORY_CONSUMER_PROMPT = _FIRST_COSENS_PROMPT + (
+    "分批推进。单项检索证据不足，记为待核实后继续下一项。待核实不算完成。"
+    "先逐条判断摘要的长期价值，再针对有价值的内容按会议时间、主题和结论做语义查重。"
+)
+RETIRED_MINUTES_PROMPTS += (_FIRST_COSENS_PROMPT,)
 CALENDAR_INVITE_CONSUMER_PROMPT = (
     "使用 $ceo-calendar-invite 处理 Trigger 发现的真实钉钉日历邀请；使用 "
     "$dingtalk-calendar 读取最新邀请和冲突日程，并在需要向邀请人澄清时使用 "
@@ -373,6 +378,7 @@ class ScheduledTaskDefault:
     previous_operation: tuple[str, ...] = ()
     previous_refs_match_current: bool = False
     previous_agent_prompts: tuple[str, ...] = ()
+    required_capabilities: tuple[str, ...] = ()
     previous_cron_expression: str = ""
     previous_timezone_name: str = ""
     # The task's job is to deliver a report. A planned run that ends without
@@ -516,6 +522,7 @@ SCHEDULED_TASK_DEFAULTS = (
         cron_expression="0 10 20 * * *",
         prompt=MINUTES_MEMORY_CONSUMER_PROMPT,
         previous_agent_prompts=RETIRED_MINUTES_PROMPTS,
+        required_capabilities=("cosens_memory",),
         managed=("ceo-minutes-sync",),
         operation=("dingtalk-minutes",),
     ),
@@ -527,8 +534,8 @@ REPORT_SCHEDULE_MIGRATION_KEYS = frozenset(
 )
 
 
-def _agent_runtime(options: ScheduledTaskOptionService) -> str:
-    runtime_options = options.list_runtime_options()
+def _agent_runtime(options: ScheduledTaskOptionService, required: tuple[str, ...] = ()) -> str:
+    runtime_options = options.list_runtime_options(required_capabilities=frozenset(required))
     if not runtime_options:
         raise ValueError("no runtime is configured for scheduled Agent tasks")
     return next(
@@ -611,6 +618,9 @@ def _seed_task(
                     existing.id,
                     expected_version=existing.version,
                     prompt=default.prompt,
+                    required_runtime_capabilities=sorted(
+                        set(existing.required_runtime_capabilities) | set(default.required_capabilities)
+                    ),
                     now=now,
                 )
             return existing
@@ -619,7 +629,7 @@ def _seed_task(
             managed=default.managed,
             operation=default.operation,
         )
-        runtime_id = _agent_runtime(options)
+        runtime_id = _agent_runtime(options, default.required_capabilities)
     return store.create_scheduled_task(
         migration_key=default.migration_key,
         name=copy.name,
@@ -629,6 +639,7 @@ def _seed_task(
         cron_expression=default.cron_expression,
         timezone_name=default.timezone_name,
         runtime_id=runtime_id,
+        required_runtime_capabilities=default.required_capabilities,
         skill_refs=refs,
         enabled=False,
         now=now,

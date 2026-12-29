@@ -767,6 +767,8 @@ class ConsumerAgentRunner:
     @staticmethod
     def _required_capabilities(context: AgentTaskContext) -> frozenset[str]:
         required = set(CONSUMER_BASE_RUNTIME_CAPABILITIES)
+        if context.channel == "scheduled":
+            required.update(context.trigger_raw_payload.get("required_runtime_capabilities", []))
         if context.image_paths:
             required.add("image_input")
         # Skill loading is part of the Agent execution environment.  The
