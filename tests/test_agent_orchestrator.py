@@ -809,3 +809,47 @@ def test_unsettled_readback_of_an_earlier_send_goes_to_a_person(tmp_path):
 
     assert result.status == "needs_human"
     assert result.error.code == "external_action_reconciliation_incomplete"
+
+
+def test_scheduled_cosens_receipts_link_write_and_native_readback():
+    from types import SimpleNamespace
+
+    task = SimpleNamespace(id=42, channel="scheduled", execution_generation="batch")
+    url = "https://shanji.dingtalk.com/app/transcribes/key"
+    when = "2026-12-29T10:00:00+08:00"
+    body = f"private meeting decision {url} {when}"
+
+    def event(tool, args, result):
+        return {"type": "item.completed", "item": {
+            "type": "mcp_tool_call", "server": "codex_apps", "status": "completed",
+            "tool": tool, "id": tool + "-call", "arguments": args,
+            "result": {"content": [{"type": "text", "text": json.dumps(result)}]},
+        }}
+
+    write = event("cosens.memory_write", {
+        "source": {"id": "key", "extra": {"url": url}}, "created_at": when, "data": body,
+    }, {"ok": True, "episode_uuid": "ep", "user_id": "private-user"})
+    read = event("cosens.memory_get", {"uuid": "ep"}, {
+        "ok": True, "object_type": "episode", "episode": {"uuid": "ep", "content": body},
+    })
+    run = SimpleNamespace(id=77, reply_task_id=42, execution_generation="batch",
+                          role=AgentRole.CONSUMER, status="completed", tool_events=[write, read])
+    saved, fetched = _scheduled_consumer_work_receipts(task, run)
+    assert saved["operation"] == "cosens.memory_write"
+    assert fetched["operation"] == "cosens.memory_get"
+    assert saved["episode_id"] == fetched["episode_id"] == "ep"
+    assert saved["source_id"] == "key" and saved["source_url"] == url
+    assert saved["created_at"] == when
+    assert saved["content_sha256"] == fetched["content_sha256"] == hashlib.sha256(body.encode()).hexdigest()
+    assert "private" not in json.dumps([saved, fetched])
+    read["item"]["result"] = {"structuredContent": {
+        "ok": True, "object_type": "episode", "episode": {"uuid": "ep", "content": "changed"},
+    }}
+    assert _scheduled_consumer_work_receipts(task, run)[1]["content_sha256"] != saved["content_sha256"]
+    for changes in ({"server": "other"}, {"status": "failed"}, {"arguments": {"uuid": "wrong"}},
+                    {"result": {"isError": True}}, {"result": {"structuredContent": {"ok": False}}}):
+        run.tool_events = [{"type": "item.completed", "item": {**read["item"], **changes}}]
+        assert not _scheduled_consumer_work_receipts(task, run)
+    run.tool_events = [write, read]
+    run.execution_generation = "old"
+    assert not _scheduled_consumer_work_receipts(task, run)

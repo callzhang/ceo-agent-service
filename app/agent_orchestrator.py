@@ -49,6 +49,41 @@ EXTERNAL_DEPENDENCY_WAIT_ERRORS = frozenset(
 MAX_EXECUTION_STAGES = 16
 
 
+def _cosens_receipt(item: dict, result: dict) -> dict[str, object] | None:
+    """Fingerprint the actual write input or returned episode, never the Agent's report."""
+    args = item.get("arguments")
+    if item.get("status") != "completed" or result.get("ok") is not True or not isinstance(args, dict):
+        return None
+    receipt: dict[str, object] = {"operation": item["tool"]}
+    if item["tool"] == "cosens.memory_write":
+        episode_id = result.get("episode_uuid")
+        content = args.get("data")
+        source = args.get("source")
+        if not isinstance(source, dict):
+            return None
+        extra = source.get("extra")
+        for field, value in (
+            ("source_id", source.get("id")),
+            ("source_url", extra.get("url") if isinstance(extra, dict) else None),
+            ("created_at", args.get("created_at")),
+        ):
+            if isinstance(value, str) and value:
+                receipt[field] = value
+    else:
+        episode = result.get("episode")
+        if result.get("object_type") != "episode" or not isinstance(episode, dict):
+            return None
+        episode_id = episode.get("uuid")
+        if episode_id != args.get("uuid"):
+            return None
+        content = episode.get("content")
+    if not isinstance(episode_id, str) or not episode_id or not isinstance(content, str) or not content:
+        return None
+    receipt["episode_id"] = episode_id
+    receipt["content_sha256"] = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    return receipt
+
+
 def _scheduled_consumer_work_receipts(
     task: ReplyTask, run: AgentRun,
 ) -> tuple[dict[str, object], ...]:
@@ -70,11 +105,14 @@ def _scheduled_consumer_work_receipts(
             event.get("type") != "item.completed"
             or not isinstance(item, dict)
             or item.get("type") != "mcp_tool_call"
-            or item.get("server") != "agent_cli"
-            or item.get("tool") != "consumer_document_write"
             or item.get("error")
             or item.get("status") == "failed"
         ):
+            continue
+        cosens = item.get("server") == "codex_apps" and item.get("tool") in (
+            "cosens.memory_write", "cosens.memory_get",
+        )
+        if not cosens and (item.get("server"), item.get("tool")) != ("agent_cli", "consumer_document_write"):
             continue
         envelope = item.get("result")
         if isinstance(envelope, str):
@@ -101,6 +139,14 @@ def _scheduled_consumer_work_receipts(
         else:
             continue
         if not isinstance(result, dict):
+            continue
+        if cosens:
+            projected = _cosens_receipt(item, result)
+            if projected is not None:
+                projected["consumer_run_id"] = run.id
+                projected["tool_call_id"] = str(item.get("call_id") or item.get("id") or "")
+                if projected not in receipts:
+                    receipts.append(projected)
             continue
         operation = result.get("operation")
         node_id = result.get("node_id")
