@@ -139,13 +139,14 @@ def test_meeting_links_latest_meeting_attempt_not_job_id(tmp_path, status):
         native_job_id, status="failed", error="meeting target missing"
     )
     store.update_meeting_alignment_job(
-        job, status=status, error="meeting target missing"
+        job, status=status, error="meeting target missing", target_title="Project group"
     )
     [row] = [r for r in _queue_attention_rows(store) if r["category"] == "Meeting"]
     assert row.get("detail_url") == f"/meeting-attempts/{latest_id}"
     assert str(latest_id) != str(job)
     [group] = group_attention_rows([row])
     assert group.records[0].status == status
+    assert group.summary == "Meeting · Project group"
     store.update_meeting_alignment_job(job, status="sent")
     assert not [r for r in _queue_attention_rows(store) if r["category"] == "Meeting"]
 

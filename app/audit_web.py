@@ -3393,7 +3393,8 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
             "meeting_alignment_jobs",
             "status",
             "coalesce(nullif(title, ''), meeting_id)",
-            "coalesce(nullif(target_title, ''), nullif(final_message, ''), title, meeting_id)",
+            "coalesce(nullif(title, ''), meeting_id) || "
+            "case when coalesce(target_title, '') not in ('', title) then ' · ' || target_title else '' end",
             "updated_at",
             "error",
             ("failed", "needs_human"),

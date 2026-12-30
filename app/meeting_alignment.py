@@ -1376,6 +1376,23 @@ def _top_meeting_group_candidates(
     ]
 
 
+def _revision_context(current: dict[str, Any], prior_runs: list[MeetingAlignmentRun]) -> dict[str, Any]:
+    """Restore planner context after replay clears the live delivery fields."""
+    candidate = {key: value for key, value in current.items() if key != "_service_audit"}
+    leads: list[str] = []
+    for run in prior_runs:  # newest first, only this job's parsed native decisions
+        if not candidate and run.decision_json:
+            candidate = json.loads(run.decision_json)
+        summary = run.audit_summary
+        if summary and summary != candidate.get("audit_summary") and summary not in leads:
+            leads.append(summary)
+            if len(leads) == 3:
+                break
+    if leads:
+        candidate["research_leads_to_recheck"] = leads
+    return candidate
+
+
 def _carry_forward_same_task_group_candidate(
     current_candidates: list[dict[str, Any]],
     prior_runs: list[MeetingAlignmentRun],
@@ -1558,10 +1575,8 @@ def _analyze_meeting_job(
         )
         return
 
-    group_candidates = _carry_forward_same_task_group_candidate(
-        group_candidates,
-        store.list_meeting_alignment_runs(job.id),
-    )
+    prior_runs = store.list_meeting_alignment_runs(job.id)
+    group_candidates = _carry_forward_same_task_group_candidate(group_candidates, prior_runs)
     similar_sessions = _search_similar_meeting_sessions(
         store,
         source,
@@ -1588,9 +1603,13 @@ def _analyze_meeting_job(
     )
     previous_candidate: dict[str, Any] | None = None
     if audit_feedback is not None:
-        previous_candidate = json.loads(job.decision_json)
-        previous_candidate.pop("_service_audit", None)
+        previous_candidate = _revision_context(json.loads(job.decision_json), prior_runs)
     consumer_prompt = scheduled_consumer.prompt if scheduled_consumer is not None else ""
+    if previous_candidate:
+        consumer_prompt += (
+            "\n前版候选及 research_leads_to_recheck 仅供查证。沿原消息、@ 对象等线索回查，"
+            "避免只查近期消息漏掉早期记录。结合当前时间核实旧安排是否已办或过期。"
+        )
     if isinstance(previous_error, dict) and previous_error.get("kind") == "meeting_target_revision":
         consumer_prompt += (
             "\n\n上一次投递前校验失败，请在本次候选修正以下具体问题。"

@@ -4982,3 +4982,19 @@ def test_native_mention_uses_account_in_chat_and_name_in_calendar(tmp_path):
     assert dws.send_calls[0]["at_open_dingtalk_ids"] == ["open-b"]
     assert "请 <@open-b> 演示上线流程。" in dws.send_calls[0]["text"]
     assert "请 @B 演示上线流程。" in dws.calendar_update_calls[0]["description"]
+
+
+def test_replay_revision_restores_candidate_and_earlier_research_as_leads():
+    recent = {"action": "send", "final_message": "correct this", "audit_summary": "lookup inconclusive"}
+    runs = [
+        SimpleNamespace(decision_json="{}", audit_summary=""),
+        SimpleNamespace(decision_json=json.dumps(recent), audit_summary=recent["audit_summary"]),
+        SimpleNamespace(decision_json="{}", audit_summary="original discussion @ account"),
+    ]
+    context = meeting_alignment._revision_context({"_service_audit": {"feedback_cycles": 12}}, runs)
+    assert context["final_message"] == "correct this"
+    assert "_service_audit" not in context
+    assert context["research_leads_to_recheck"] == ["original discussion @ account"]
+    current = {"action": "send", "final_message": "new", "_service_audit": {}}
+    assert meeting_alignment._revision_context(current, runs)["final_message"] == "new"
+    assert meeting_alignment._revision_context({"_service_audit": {}}, []) == {}
