@@ -11,7 +11,8 @@ from app.minutes_sync import MINUTES_ARCHIVE_DIRECTORY, MINUTES_SOURCE_URL_PREFI
 
 VERIFIED = {"已存在", "补写已验证"}
 COMPLETE = VERIFIED | {"无长期内容"}
-OUTCOMES = COMPLETE | {"来源缺失", "待核实", "失败"}
+UNAVAILABLE = "原始材料不可用"
+OUTCOMES = COMPLETE | {UNAVAILABLE, "来源缺失", "待核实", "失败"}
 ROW_KEY = re.compile(rb"<!--\s*row_key:\s*([^\s>]+)\s*-->")
 
 
@@ -40,8 +41,20 @@ def _inventory(workspace: Path) -> dict[str, str]:
     return records
 
 
+def _supplementary_summary(supplement: str) -> str:
+    for marker, heading in (
+        ("dingtalk-transcript-recovery", "# Internal supplementary summary (DingTalk official transcript)"),
+        ("ai-services-asr-recovery", "# Derived internal summary (based on ai-services ASR)"),
+    ):
+        _, found, body = supplement.partition(f"<!-- {marker} -->\n{heading}\n")
+        content = body.partition("\n# Supplemental transcript (ai-services ASR)")[0].strip()
+        if found and content:
+            return f"{heading}\n\n{content}"
+    return ""
+
+
 def minutes_sources(workspace: Path, rows: list[dict]) -> dict[str, str]:
-    """Return the batch's original summary sections without transcript material."""
+    """Return the batch's official or recovered summary sections without transcript material."""
     archive = (workspace / MINUTES_ARCHIVE_DIRECTORY).resolve()
     sources = {}
     for row in rows:
@@ -62,7 +75,12 @@ def minutes_sources(workspace: Path, rows: list[dict]) -> dict[str, str]:
                     break
             for line in stream:
                 if line.rstrip() == b"# Transcript":
-                    if text := b"".join(summary).decode().strip():
+                    text = b"".join(summary).decode().strip()
+                    if not text or text.startswith((
+                        "> Summary unavailable:", "Recording content too short, no smart summary generated",
+                    )):
+                        text = _supplementary_summary(stream.read().decode())
+                    if text:
                         sources[row["taskUuid"]] = text
                     break
                 summary.append(line)
@@ -82,6 +100,7 @@ class MinutesBatch:
         records = _inventory(self.workspace)
         completed = set()
         attempts = {}
+        unavailable = {}
         episodes = {}
         verified = self.root / "verified-meetings.jsonl"
         if verified.exists():
@@ -109,16 +128,28 @@ class MinutesBatch:
             stamp = manifest.stat().st_mtime
             for item in json.loads(manifest.read_text()):
                 attempts[item["taskUuid"]] = stamp
+                unavailable.pop(item["taskUuid"], None)
             accepted = manifest.with_name("accepted.json")
             if accepted.exists():
                 for row in json.loads(accepted.read_text()):
                     key = row["taskUuid"]
+                    if row["status"] == UNAVAILABLE:
+                        unavailable[key] = stamp
                     if row["status"] in COMPLETE:
                         completed.add(key)
                     if row["episode_id"]:
                         episodes[key] = row["episode_id"]
-        cutoff = time.time() - retry_delay
-        eligible = [k for k in records if k not in completed and attempts.get(k, 0) <= cutoff]
+        now = time.time()
+        deferred = set()
+        for key, stamp in unavailable.items():
+            if key not in records or now - stamp >= 30 * 86400:
+                continue
+            path = self.workspace / records[key]
+            if not path.is_file() or path.stat().st_mtime <= stamp:
+                deferred.add(key)
+        cutoff = now - retry_delay
+        eligible = [k for k in records if k not in completed and k not in deferred
+                    and attempts.get(k, 0) <= cutoff]
         # Reserve one slot for recent additions and keep FIFO progress on old work.
         eligible.sort(key=lambda k: attempts.get(k, 0))
         if limit > 1 and len(eligible) > limit:

@@ -215,11 +215,25 @@ _PROVENANCE_BATCH_PROMPT = _FIRST_BATCH_PROMPT + (
     "用返回的 episode_id 回读，核对正文结论和来源。对旧回执沿用已有编号，只核对不重写。"
 )
 RETIRED_MINUTES_PROMPTS += (_PROVENANCE_BATCH_PROMPT,)
-MINUTES_MEMORY_CONSUMER_PROMPT = _PROVENANCE_BATCH_PROMPT + (
+_LOOKUP_BATCH_PROMPT = _PROVENANCE_BATCH_PROMPT + (
     "原始摘要见同目录 minutes-sources.json，按 taskUuid 读取并引用该文件。"
     "按 taskUuid 将实际用到的原始时间、查重回执（检索条件、recall_id、相关命中编号和依据片段或空结果）、补查错误码保存到同目录 minutes-lookups.jsonl，引用 artifact:minutes-lookups.jsonl。不要收录无关记忆。"
 )
-MINUTES_BATCH_PROMPTS = (_FIRST_BATCH_PROMPT, _PROVENANCE_BATCH_PROMPT, MINUTES_MEMORY_CONSUMER_PROMPT)
+RETIRED_MINUTES_PROMPTS += (_LOOKUP_BATCH_PROMPT,)
+MINUTES_MEMORY_CONSUMER_PROMPT = _LOOKUP_BATCH_PROMPT.replace(
+    "只读各 archive 的摘要，逐字稿只留在本地。",
+    "优先使用官方或内部补充摘要。缺摘要时用同编号归档或钉钉完整逐字稿自行摘要，"
+    "将标明来源的自拟摘要保存在 reason，逐字稿只留在本地。"
+).replace(
+    "来源缺失、待核实、失败。", "原始材料不可用、来源缺失、待核实、失败。"
+).replace("后面三类", "后面四类").replace("原始摘要见", "可用摘要见") + (
+    "缺 fullSummary 时用 minutes get summary 查 textGenerationInfo，并核对 transcription 和 audio 的 filterReason。"
+    "只有生成已终止、无可用正文且录音过期或不支持时才记原始材料不可用，保留各项原因，不记录音频链接。"
+    "权限或临时读取错误仍待核实。片段仅可说明所见，不推断完整结论。"
+)
+MINUTES_BATCH_PROMPTS = (
+    _FIRST_BATCH_PROMPT, _PROVENANCE_BATCH_PROMPT, _LOOKUP_BATCH_PROMPT, MINUTES_MEMORY_CONSUMER_PROMPT,
+)
 CALENDAR_INVITE_CONSUMER_PROMPT = (
     "使用 $ceo-calendar-invite 处理 Trigger 发现的真实钉钉日历邀请；使用 "
     "$dingtalk-calendar 读取最新邀请和冲突日程，并在需要向邀请人澄清时使用 "

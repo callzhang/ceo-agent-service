@@ -96,3 +96,38 @@ def test_minutes_batch_preserves_lookup_evidence():
     assert "minutes-sources.json" in prompt
     assert "minutes-lookups.jsonl" in prompt
     assert "recall_id" in prompt
+
+
+@pytest.mark.parametrize(("marker", "heading"), [
+    ("dingtalk-transcript-recovery", "Internal supplementary summary (DingTalk official transcript)"),
+    ("ai-services-asr-recovery", "Derived internal summary (based on ai-services ASR)"),
+])
+def test_internal_summary_without_transcript(tmp_path, marker, heading):
+    from app.agent_cron.minutes_batches import minutes_sources
+
+    path = tmp_path / "AI听记" / "sample.md"
+    path.parent.mkdir()
+    path.write_text("<!-- row_key: a -->\n# AI Summary\n> Summary unavailable: error\n"
+                    "# Transcript\nsecret\n\n"
+                    f"<!-- {marker} -->\n# {heading}\n\nconfirmed\n"
+                    "# Supplemental transcript (ai-services ASR)\nsecret")
+    assert minutes_sources(tmp_path, [{"taskUuid": "a", "archive": str(path)}]) == {
+        "a": f"# {heading}\n\nconfirmed"
+    }
+
+
+def test_exhausted_source_waits_until_archive_changes(tmp_path):
+    path = tmp_path / "AI听记" / "meeting.md"
+    path.parent.mkdir()
+    path.write_text("<!-- row_key: a -->")
+    batch = MinutesBatch(tmp_path, "first")
+    batch.prepare()
+    results = tmp_path / "results"
+    results.write_text(json.dumps(dict(taskUuid="a", status="原始材料不可用",
+                                       episode_id="", reason="expired")))
+    batch.accept(results)
+    assert not MinutesBatch(tmp_path, "next").prepare(retry_delay=0)
+    import os
+    stamp = batch.manifest.stat().st_mtime + 1
+    os.utime(path, (stamp, stamp))
+    assert MinutesBatch(tmp_path, "updated").prepare(retry_delay=0)
