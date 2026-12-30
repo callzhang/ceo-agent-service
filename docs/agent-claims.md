@@ -633,5 +633,3 @@ reverts committed work they did not author.
 | codex-force-rerun-generation-check-20261211 | `app/worker.py`; `tests/test_worker.py`; docs/architecture.md; docs/runtime-mechanism.md | Verify forced historical re-evaluation actually rotates the reply task generation before reporting success. | Active |
 | codex-compacted-rerun-trigger-20261211 | `app/worker.py`; `tests/test_worker.py`; docs/architecture.md; docs/runtime-mechanism.md | Restore complete Attempt text when a historical task input is compacted so forced re-evaluation can create a new generation. | Active |
 | codex-rerun-readback-source-20261211 | `app/worker.py`; `tests/test_worker.py`; docs/architecture.md; docs/runtime-mechanism.md | Read a compacted historical trigger by its stable message ID before forced re-evaluation, without replaying any external action. | Active |
-
-| codex-att-1230 | app/audit_web.py, app/web_api/attention.py, app/meeting_alignment_agent.py; tests/test_{attention_attempt_links,attention_query_plan,audit_web,meeting_alignment_agent}.py; docs/architecture.md, docs/runtime-mechanism.md | Project unresolved tasks and pass existing meeting directory facts | 2026-12-30 |
