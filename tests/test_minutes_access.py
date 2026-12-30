@@ -346,3 +346,14 @@ def test_deleted_minute_is_neither_failure_nor_request(tmp_path, message):
     assert result.deleted == 1
     assert "deleted=1" in result.summary()
     assert not console.requested
+
+
+def test_access_omits_short_recordings_from_sync(tmp_path):
+    from app.minutes_sync import MINUTES_SYNC_SCANNER
+
+    store = _store(tmp_path)
+    store.set_daily_scan_state(MINUTES_SYNC_SCANNER, last_success_at=NOW.isoformat(),
+                               cursor_json=json.dumps({"short_ids": ["short"]}), last_error="")
+    console = FakeConsole(_rows("short", "unknown"))
+    request_minutes_access(store, FakeDws(), console, now=NOW)
+    assert [key for key, _ in console.requested] == ["unknown"]

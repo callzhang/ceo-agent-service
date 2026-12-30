@@ -131,3 +131,12 @@ def test_exhausted_source_waits_until_archive_changes(tmp_path):
     stamp = batch.manifest.stat().st_mtime + 1
     os.utime(path, (stamp, stamp))
     assert MinutesBatch(tmp_path, "updated").prepare(retry_delay=0)
+
+
+def test_short_minutes_never_enter_memory_batch(tmp_path):
+    archive = tmp_path / "AI听记"
+    archive.mkdir()
+    (archive / "short.md").write_text("<!-- row_key: short -->")
+    (archive / "eligible.md").write_text("<!-- row_key: eligible -->")
+    rows = MinutesBatch(tmp_path, "one").prepare(short_ids={"short"})
+    assert [row["taskUuid"] for row in rows] == ["eligible"]

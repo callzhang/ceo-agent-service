@@ -94,11 +94,12 @@ class MinutesBatch:
         self.directory = self.root / "batches" / generation
         self.manifest = self.directory / "manifest.json"
 
-    def prepare(self, *, limit: int = 8, retry_delay: int = 3600) -> list[dict]:
+    def prepare(self, *, limit: int = 8, retry_delay: int = 3600,
+                short_ids: set[str] | None = None) -> list[dict]:
         if self.manifest.exists():
             return json.loads(self.manifest.read_text())
         records = _inventory(self.workspace)
-        completed = set()
+        completed = set(short_ids or ())
         attempts = {}
         unavailable = {}
         episodes = {}

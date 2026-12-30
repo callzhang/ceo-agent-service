@@ -381,6 +381,15 @@ def _duration(basic: dict[str, Any]) -> timedelta | None:
         return None
 
 
+def short_minutes_ids(store) -> set[str]:
+    state = store.get_daily_scan_state(MINUTES_SYNC_SCANNER) or {}
+    try:
+        cursor = json.loads(state.get("cursor_json") or "{}")
+    except json.JSONDecodeError:
+        return set()
+    return set(cursor.get("short_ids") or [])
+
+
 def should_request_access(duration: timedelta | None) -> bool:
     """Request access only for a restricted minute known to be long enough.
 
@@ -577,6 +586,8 @@ def _sync_minutes_once(
     archived = {str(value) for value in (cursor.get("archived_ids") or [])}
     pending = {str(value) for value in (cursor.get("permission_pending_ids") or [])}
 
+    short_ids = set(cursor.get("short_ids") or [])
+    pending.difference_update(short_ids)
     listed, pagination_error = _list_all_minutes(
         dws, through=now or datetime.now(timezone.utc),
     )
@@ -584,7 +595,7 @@ def _sync_minutes_once(
     candidates: dict[str, dict[str, Any]] = {}
     for item in listed:
         task_uuid = _task_uuid(item)
-        if task_uuid and task_uuid not in archived and task_uuid not in candidates:
+        if task_uuid and task_uuid not in archived and task_uuid not in short_ids and task_uuid not in candidates:
             candidates[task_uuid] = item
     # A minute whose access was requested earlier is retried even once it has
     # dropped off the recent list.
@@ -597,6 +608,13 @@ def _sync_minutes_once(
     skips: list[tuple[str, str]] = []
     summary_recovery_ids: list[str] = []
     official_recovery_transcripts: list[OfficialMinutesTranscript] = []
+    def skip_short(key: str) -> None:
+        nonlocal skipped
+        skipped += 1
+        short_ids.add(key)
+        pending.discard(key)
+        skips.append((key, "too_short_to_archive"))
+
     for task_uuid, listed_item in candidates.items():
         basic: dict[str, Any] = {}
         transcript_error = ""
@@ -606,6 +624,12 @@ def _sync_minutes_once(
             basic_payload = dws.get_minutes_info(task_uuid)
             reading_info = False
             basic = (basic_payload or {}).get("result") or {}
+            duration = _duration(basic)
+            if duration is None:
+                duration = _duration(listed_item)
+            if duration is not None and duration < RESTRICTED_MINUTE_MINIMUM_DURATION:
+                skip_short(task_uuid)
+                continue
             summary, summary_error = _read_summary_with_retry(dws, task_uuid)
             try:
                 paragraphs = (
@@ -642,9 +666,7 @@ def _sync_minutes_once(
             if duration is None:
                 duration = _duration(listed_item)
             if duration is not None and not should_request_access(duration):
-                skipped += 1
-                pending.discard(task_uuid)
-                skips.append((task_uuid, "too_short_to_archive"))
+                skip_short(task_uuid)
                 continue
             # The separate access task owns browser requests and their readback.
             # Keep even a minute with no readable duration eligible for future
@@ -683,29 +705,7 @@ def _sync_minutes_once(
                     )
         if not paragraphs and not rendered_summary.strip():
             skipped += 1
-            duration = _duration(basic)
-            if (
-                duration is not None
-                and duration < RESTRICTED_MINUTE_MINIMUM_DURATION
-            ):
-                # Too short to be worth chasing, ever. Derek, 2026-09-19: use
-                # the same five minutes that already decides whether a
-                # restricted minute is worth asking its owner about. Without a
-                # floor these came back on every pass -- a 0.6-minute
-                # "Meeting Recording" and a 1.7-minute "Voice call" among
-                # them -- and never became anything. Recorded as seen so the
-                # pass stops offering them; a longer one with nothing yet is
-                # still retried, because it is usually a recording in
-                # progress.
-                archived.add(task_uuid)
-                skips.append((task_uuid, "too_short_to_archive"))
-            else:
-                skips.append(
-                    (
-                        task_uuid,
-                        transcript_error or "no_summary_and_no_transcript_yet",
-                    )
-                )
+            skips.append((task_uuid, transcript_error or "no_summary_and_no_transcript_yet"))
             continue
         path = archive_path_for(archive_dir, basic, task_uuid=task_uuid)
         if path.exists() and (summary_error or transcript_error):
@@ -740,7 +740,8 @@ def _sync_minutes_once(
         pending.discard(task_uuid)
         synced += 1
 
-    cursor.update({"archived_ids": sorted(archived), "permission_pending_ids": sorted(pending)})
+    cursor.update({"archived_ids": sorted(archived), "permission_pending_ids": sorted(pending),
+                   "short_ids": sorted(short_ids)})
     if pagination_error:
         cursor.update(pagination_deferred=True, pagination_error=pagination_error)
     else:

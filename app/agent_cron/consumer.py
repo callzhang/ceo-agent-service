@@ -21,6 +21,7 @@ from app.agent_cron.context import (
 from app.agent_cron.minutes_batches import MinutesBatch, minutes_sources
 from app.agent_cron.seeds import MINUTES_BATCH_PROMPTS
 from app.config import workspace_path
+from app.minutes_sync import short_minutes_ids
 from app.task_artifacts import task_artifact_directory
 from app.agent_cron.models import ScheduledTaskRun
 from app.agent_cron.options import ScheduledRuntimeTemporarilyUnavailable, scheduled_route_order
@@ -314,7 +315,7 @@ class ScheduledAgentConsumer:
             ))
             if built.context.trigger_text in MINUTES_BATCH_PROMPTS:
                 batch = MinutesBatch(workspace_path(), task.execution_generation)
-                rows = batch.prepare()
+                rows = batch.prepare(short_ids=short_minutes_ids(self._store))
                 if not rows:
                     self._store.skip_scheduled_reply_task(
                         task.id, "minutes_no_batch_due",

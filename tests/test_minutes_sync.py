@@ -1121,7 +1121,7 @@ def test_a_recording_too_short_to_matter_is_not_chased_forever(tmp_path: Path) -
     reasons = dict(result.skips)
     assert reasons["short"] == "too_short_to_archive"
     assert reasons["long"] == "no_summary_and_no_transcript_yet"
-    seen = set(_cursor(store).get("archived_ids") or [])
+    seen = set(_cursor(store)["short_ids"])
     # The short one is not offered again; the long one still is.
     assert "short" in seen and "long" not in seen
 
@@ -1160,3 +1160,22 @@ def test_metadata_denial_only_defers_archive_not_access_requests(tmp_path):
     assert result.permission_pending == result.failed == 1
     assert result.failures[0][0] == "unknown"
     assert _access_state(dws, "long") == "failed"
+
+
+def test_skip_short_before_content_even_when_summary_exists(tmp_path):
+    store = _store(tmp_path)
+    dws = FakeDws(
+        [{"taskUuid": "short"}, {"taskUuid": "micro", "durationMicros": 299999999},
+         {"taskUuid": "exact"}],
+        basic={"short": {"duration": 299999}, "exact": {"duration": 300000}},
+        summary={"exact": {"fullSummary": "eligible"}},
+    )
+    from unittest.mock import patch
+    with patch.object(dws, "get_minutes_summary", wraps=dws.get_minutes_summary) as summary, \
+            patch.object(dws, "get_all_minutes_transcription", wraps=dws.get_all_minutes_transcription) as transcript:
+        result = sync_minutes_once(store, dws, archive_dir=tmp_path / "AI听记")
+        assert [c.args[0] for c in summary.call_args_list] == ["exact"]
+        assert [c.args[0] for c in transcript.call_args_list] == ["exact"]
+    assert (result.skipped, result.synced) == (2, 1)
+    assert _cursor(store)["short_ids"] == ["micro", "short"]
+    assert sync_minutes_once(store, dws, archive_dir=tmp_path / "AI听记").discovered == 0

@@ -24,7 +24,7 @@ import json
 from typing import Any, Protocol
 
 from app.dws_client import DwsError
-from app.minutes_sync import _is_restricted_minute_error
+from app.minutes_sync import _is_restricted_minute_error, short_minutes_ids
 
 
 MINUTES_ACCESS_SCANNER = "ai_minutes_access"
@@ -158,6 +158,7 @@ def request_minutes_access(
     requested_ids = {str(value) for value in (cursor.get("requested_ids") or [])}
     readable_ids = {str(value) for value in (cursor.get("readable_ids") or [])}
 
+    short_ids = short_minutes_ids(store)
     rows = console.list_backend_minutes()
     candidates: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -166,7 +167,7 @@ def request_minutes_access(
         if not task_uuid or task_uuid in seen:
             continue
         seen.add(task_uuid)
-        if task_uuid in readable_ids or _is_cleaned(row):
+        if task_uuid in short_ids or task_uuid in readable_ids or _is_cleaned(row):
             continue
         candidates.append(row)
 
