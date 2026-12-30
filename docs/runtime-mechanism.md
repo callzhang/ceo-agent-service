@@ -1123,9 +1123,9 @@ URL 查询参数。外部反馈页可以收集评分，但不能通过链接、�
 
 邮件退订由独立系统服务执行，不进入 Consumer/Audit。其原有 ActionPlan、浏览器步骤、回执和退避保留，历史 Audit 退订 run 只作历史事实，不是新的执行路径。
 退订动作读取邮件来源时，按精确 RFC Message-ID 在当前所有可选邮箱文件夹中只读定位；仅全邮箱唯一匹配时，才以返回的当前文件夹和 UID 读取邮件并校验稳定身份。已确认当前位置的 UID 无结果属于外部来源暂缺，会在创建执行标记前按共享次数和指数退避重读；没有新鲜文件夹事实时不根据旧 UID 搜索其他文件夹，也不用相邻 UID、主题或时间猜测。重复匹配、身份不匹配、格式错误及策略拒绝仍停止且不重试。规则适用于所有邮箱账号和退订任务；读取来源不会触发退订，也不清理未知结果围栏。
-来源读取或身份确认阶段若发生瞬时 provider 传输故障（例如超时、连接重置或 IMAP 传输异常），任务在创建执行标记之前按共享次数和指数退避延后；预算用尽后作为外部退订失败保留在 History，不进入 Attention。执行标记之后仍由现有回执与效果围栏约束，不能把未决结果当成可安全重试。
+来源读取或身份确认阶段若发生瞬时 provider 传输故障（例如超时、连接重置或 IMAP 传输异常），任务在创建执行标记之前按共享次数和指数退避延后；预算用尽后作为外部退订失败保留在 History，当前失败也显示在 Attention。执行标记之后仍由现有回执与效果围栏约束，不能把未决结果当成可安全重试。
 退订入口导航遇到 Playwright 超时、Chromium `net::ERR_TIMED_OUT`，或 `net::ERR_CONNECTION_CLOSED` 时，若同一次导航已离开空白页，执行器直接读取当前页面并检查真实页面回执，不再请求退订 URL；若仍停留在空白页，则保留对应的外部失败处理。其他未识别的导航错误继续失败，不获得重试资格。该读回只恢复已经到达的页面证据，不清除未知执行围栏，也不把页面未读成成功。
-退订浏览器仅把固定的内部失败类别投影到错误码；已识别的导航超时和页面状态缺失必须与兜底 `email_unsubscribe_browser_failed` 区分，错误码、步骤日志和页面原文里不得写入 URL 或凭证。结果的 `error_detail` 记下失败是什么：已识别的 `UnsubscribeBrowserError` 写固定枚举 `category=<名称>`（没有专属错误码的类别共用兜底码 `email_unsubscribe_browser_failed`，这里是唯一说明具体类别的地方）；未预期异常（兜底）会留下异常类名和截断到 240 字符的消息：URL、cookie/token/session 一类字段和 32 位以上的长串都先替换掉，再写入回执 evidence、这次尝试的 `audit_summary` 和任务的错误文本（`<码>: <类名: 消息>`，重试判断只看第一个冒号前的码）。所有结构化 `action_type=unsubscribe` 的失败都保持真实 `failed` 状态并留在 History，不进入管理者 Attention；Attempt 详情同样保留失败状态和原因，但不提供 Attention 处理动作。外部原因的失败（第三方页面拒绝表单或一键请求、页面操作失败或超时、导航目标无效、控件不可用，清单在 `app/external_failures.py`）继续按既有有界指数退避重试。Attention 分类通过任务错误中的固定 `category=` 校验分类，允许其后出现已脱敏 `detail` 和 `operation` 阶段后缀；浏览器/会话自身类别仍作为内部错误显示。兼容旧 Attempt 的 `failed_browser: category=<名称>` 格式。若已有执行标记不满足明确 retryable 状态及身份校验，或 retryable 次数已耗尽，服务以 `email_unsubscribe_outcome_unresolved` 记录未决结果；任务仍失败且不进入管理者 Attention，不把围栏误报为内部 `ValueError`，不自动重放，也不清除标记。只有终态 receipt 可收口该动作。
+退订浏览器仅把固定的内部失败类别投影到错误码；已识别的导航超时和页面状态缺失必须与兜底 `email_unsubscribe_browser_failed` 区分，错误码、步骤日志和页面原文里不得写入 URL 或凭证。结果的 `error_detail` 记下失败是什么：已识别的 `UnsubscribeBrowserError` 写固定枚举 `category=<名称>`（没有专属错误码的类别共用兜底码 `email_unsubscribe_browser_failed`，这里是唯一说明具体类别的地方）；未预期异常（兜底）会留下异常类名和截断到 240 字符的消息：URL、cookie/token/session 一类字段和 32 位以上的长串都先替换掉，再写入回执 evidence、这次尝试的 `audit_summary` 和任务的错误文本（`<码>: <类名: 消息>`，重试判断只看第一个冒号前的码）。所有结构化 `action_type=unsubscribe` 的失败都保持真实 `failed` 状态并留在 History，作为当前故障进入 Dashboard Attention；Attempt 详情同样保留失败状态和原因，但不提供 Attention 处理动作。外部原因的失败（第三方页面拒绝表单或一键请求、页面操作失败或超时、导航目标无效、控件不可用，清单在 `app/external_failures.py`）继续按既有有界指数退避重试。Attention 分类通过任务错误中的固定 `category=` 校验分类，允许其后出现已脱敏 `detail` 和 `operation` 阶段后缀；浏览器/会话自身类别仍作为内部错误显示。兼容旧 Attempt 的 `failed_browser: category=<名称>` 格式。若已有执行标记不满足明确 retryable 状态及身份校验，或 retryable 次数已耗尽，服务以 `email_unsubscribe_outcome_unresolved` 记录未决结果；任务仍失败且作为当前故障进入 Dashboard Attention，不把围栏误报为内部 `ValueError`，不自动重放，也不清除标记。只有终态 receipt 可收口该动作。
 旧失败任务的 effect-free 自动重入队要求没有 claim、receipt、effect、浏览器 step 或 Agent run。已有执行标记仍默认阻止重放；旧格式只有在标记绑定当前任务、稳定动作身份和完整输入摘要，Task 错误属于共享外部瞬时失败分类，且历史失败 Attempt 的操作阶段是当前支持的退订操作时，才升级为现有 `retryable` 状态。此规则适用于所有支持的入口来源和操作，不按站点、任务 ID、入口类型或某一个操作阶段区分，并继续使用同一重试预算。来源不支持、阶段不明、错误属于内部/未知类别、身份不匹配或预算耗尽时保留围栏。
 执行标记在退订请求前落库。浏览器返回属于瞬时外部失败清单的明确错误时，服务把当前标记原子更新为 `retryable`，只保留错误码、次数和原任务身份；下一次领取仍按本段的固定次数与指数退避执行同一授权动作。`retry_count` 记录已授予的重试次数；共享上限为首次操作之后最多 3 次重试，所以 count 为 3 时仍可执行第 4 次浏览器操作；之后的下一次本地领取在浏览器运行前以 `email_unsubscribe_outcome_unresolved` 拒绝。没有明确失败结果（例如进程中断）、非瞬时错误或无回执异常仍保留原 pending 标记，阻止自动重放；这与已归类的外部浏览器错误分开处理，不能把未知结果当成可重试失败。
 
@@ -1135,7 +1135,7 @@ Task error 中的浏览器失败计数表示已经发生的失败次数。计数
 
 通过正式 Reply Task 重试后，Task 的 generation 或 input version 可能前进。若原标记是已识别的 `retryable` 外部浏览器失败，只有 task ID、稳定 Action identity 和完整 TaskInput 摘要仍与当前任务相同，才允许将标记接续到新 generation/input version；每次重试继续使用原计数和预算。pending、unknown、非瞬时错误或输入摘要变化的标记不接续，仍需只读核对，不清除围栏或重放来推定成功。
 
-`email_unsubscribe_browser_timeout`、`email_unsubscribe_browser_session_unavailable`、兜底码 `email_unsubscribe_browser_failed` 这三个瞬时失败会先退避重试；用完固定次数后写终态 `failed` 错误文本时，只有兜底码把 `task_error` 里已经带的 `: category=<名称>`（或未预期异常的类名与消息）一并写入，其余两个专属码保持裸码——`app/external_failures.py` 只登记了这个精确格式。控制台看到的失败原因同样有这道口子：一个还没读到任何页面、因而没有回执的退订任务（浏览器在读页面前就报错），观测时间线过去只给状态不给原因，2026-09-28 起把任务自己的错误文本一并投影进 `kind=unsubscribe` 的记录（`list_email_classification_observability` 和 `list_unsubscribe_states` 的 `error` 字段），控制台把已知的码译成人话，未知的码原样显示而不是不显示。钉钉 OKR 登录失效（`okr_headless_session_expired…`、`okr_authorization_required…`）同样是外部原因：只有人能重新登录，也保持 `failed`、不进 Attention；只有标准错误码 `authorization_required` 才能承载「需要人工」的授权决定，OKR 自己的错误码不行，所以它记为失败而不是人工决定。唯一例外是 `email_unsubscribe_receipts.entry_url`：该列按 Derek 的明确要求保存这次实际打开的完整私密 URL（含 query 与 token），用于人工复现同一个退订入口。写入前校验它的 sha256 等于 `entry_reference` 的摘要，因此不能与生命周期认定的身份漂移；它不经过 `assert_no_credentials`，因为被保存的正是那类 token。打开该 URL 会真实执行退订，任何能读这张表或这个页面的人都能替当事人退订。退订浏览器不再对页面发出的网络请求做 origin 白名单、跳转或资源家族限制。
+`email_unsubscribe_browser_timeout`、`email_unsubscribe_browser_session_unavailable`、兜底码 `email_unsubscribe_browser_failed` 这三个瞬时失败会先退避重试；用完固定次数后写终态 `failed` 错误文本时，只有兜底码把 `task_error` 里已经带的 `: category=<名称>`（或未预期异常的类名与消息）一并写入，其余两个专属码保持裸码——`app/external_failures.py` 只登记了这个精确格式。控制台看到的失败原因同样有这道口子：一个还没读到任何页面、因而没有回执的退订任务（浏览器在读页面前就报错），观测时间线过去只给状态不给原因，2026-09-28 起把任务自己的错误文本一并投影进 `kind=unsubscribe` 的记录（`list_email_classification_observability` 和 `list_unsubscribe_states` 的 `error` 字段），控制台把已知的码译成人话，未知的码原样显示而不是不显示。钉钉 OKR 登录失效（`okr_headless_session_expired…`、`okr_authorization_required…`）同样是外部原因：只有人能重新登录，也保持 `failed` 并进入 Attention；只有标准错误码 `authorization_required` 才能承载「需要人工」的授权决定，OKR 自己的错误码不行，所以它记为失败而不是人工决定。唯一例外是 `email_unsubscribe_receipts.entry_url`：该列按 Derek 的明确要求保存这次实际打开的完整私密 URL（含 query 与 token），用于人工复现同一个退订入口。写入前校验它的 sha256 等于 `entry_reference` 的摘要，因此不能与生命周期认定的身份漂移；它不经过 `assert_no_credentials`，因为被保存的正是那类 token。打开该 URL 会真实执行退订，任何能读这张表或这个页面的人都能替当事人退订。退订浏览器不再对页面发出的网络请求做 origin 白名单、跳转或资源家族限制。
 失败 turn 的下一次 turn 先换线路（Derek 2026-12-10）：选线时排除同一任务、同一 generation、同一角色、同一 proposal revision 之前失败 turn 用过的线路；排除后没有可用线路时，才回到原线路，不因此判为无线路可用。同一个模型拿到同一份提示词往往以同样方式失败：2026-12-09/10 Codex OAuth 超时暂停期间，一条产不出有效 Consumer 结果的线路接走了同一任务的全部重试，26 个任务失败，而另一条健康线路一直空闲。
 
 同一 generation、同一 proposal revision 内，Consumer 或 Audit 每个 worker pass 最多跑 2 次 turn（`MAX_ROLE_ATTEMPTS_PER_PROCESS`）；仍是可重试的通用失败时该 pass 以 `failed_retryable` 结束，并给出 `retry_after_seconds`（共享指数退避，封顶 15 分钟，`external_retry.retry_delay_seconds`）。Consumer 与 Audit 的失败次数分别按持久化同角色 run 计算，首次失败后最多重试 3 次；同一角色 4 次连续失败后，在下一次 provider 调用之前结果为 `failed_terminal`。容量、连接、来源刷新和其他可重试技术失败都计数，另一角色的失败不占用本角色预算，同角色成功 turn 会重置连续失败计数。错误码与 Agent 原文 `source_code` 保留在诊断和结果摘要里，任务结束为 `failed`，不再重新入队。尚未实际执行的活动租约等待不产生失败 turn；授权缺失沿用不可重试终态。该角色预算独立于 worker/task attempt；各自最多 3 次 retry（初始调用之外），不会退款或跨角色共用。定时执行与 Email 延期不再把已失败的 Consumer/Audit turn 退款后无限重跑。内容反馈预算是业务修订循环，不属于技术 retry 预算。
@@ -2636,10 +2636,10 @@ Stalled recovery also refuses live dispatcher owners, unexpired or unparseable R
 钉钉待办搜索遇到分页上限但当前页没有匹配事项时按可重试的空结果继续。已有听记归档的临时摘要读取失败只记录跳过并等待下次刷新，不把定时任务标成失败或转给本人。
 
 
-Attention 重评会把已完成投影和可重试的历史读取失败留在 History，并从实时本人决策队列移除。只有当前仍需业务决定或存在无法自动恢复的业务阻塞才保留。
+Attention 重评会把已完成投影和可重试的历史读取失败留在 History，并从实时本人决策队列移除。当前失败和待决定事项均保留。
 
 
-会议、回复、邮件、听记和定时任务的运行失败属于 Agent 恢复队列，不进入本人决策 Attention。实时 Attention 只保留当前明确需要本人判断或仍在本人名下的 OA。
+运行故障由 Agent 恢复，和本人决定分开显示。
 
 ### 撤回消息的提醒收口
 
@@ -2647,3 +2647,5 @@ Attention 重评会把已完成投影和可重试的历史读取失败留在 His
 ### 历史重评的运行时探针行为
 
 历史消息重评命令使用当前有效的运行时能力快照，先完成原消息读取和任务入队。它不强制运行新的合成探针，避免探针超时阻塞重评入口。服务启动和定时能力刷新仍会执行正常探测，探测失败只影响对应路线的可选性，不改变原任务的业务状态。
+
+Dashboard 顶部 Attention 与 Status 共用当前业务队列。当前失败（含退订和外部依赖）、会议审核耗尽修订后留下的 `needs_human` 和有效本人交接都展示，分组不再按类别或错误措辞隐藏记录。会议按任务只显示一条，链接最新执行。已恢复或已被后续执行取代的旧尝试留在 History。显示故障不改变审核、重试资格、投递或本人授权。

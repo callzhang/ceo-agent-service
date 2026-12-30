@@ -117,7 +117,9 @@ def test_completed_oa_task_waiting_for_external_process_is_not_attention(tmp_pat
     )
 
 
-def test_meeting_links_latest_meeting_attempt_not_job_id(tmp_path):
+@pytest.mark.parametrize("status", ["failed", "needs_human"])
+def test_meeting_links_latest_meeting_attempt_not_job_id(tmp_path, status):
+    from app.web_api.attention import group_attention_rows
     store = AutoReplyStore(tmp_path / "links.db")
     job = store.upsert_meeting_alignment_job(
         meeting_id="meeting",
@@ -137,11 +139,15 @@ def test_meeting_links_latest_meeting_attempt_not_job_id(tmp_path):
         native_job_id, status="failed", error="meeting target missing"
     )
     store.update_meeting_alignment_job(
-        job, status="failed", error="meeting target missing"
+        job, status=status, error="meeting target missing"
     )
     [row] = [r for r in _queue_attention_rows(store) if r["category"] == "Meeting"]
     assert row.get("detail_url") == f"/meeting-attempts/{latest_id}"
     assert str(latest_id) != str(job)
+    [group] = group_attention_rows([row])
+    assert group.records[0].status == status
+    store.update_meeting_alignment_job(job, status="sent")
+    assert not [r for r in _queue_attention_rows(store) if r["category"] == "Meeting"]
 
 
 def test_standalone_reply_failure_remains_in_history_only(tmp_path):
@@ -265,6 +271,8 @@ def test_operator_handoff_only_leaves_current_unsent_request_in_attention(tmp_pa
         'risk': 'high' if handoff else 'low', 'confidence': 1.0,
         'rule_coverage': 1.0, 'information_completeness': 1.0,
     }
+    if handoff:
+        wire["handoff_options"] = [{"key": "review", "label": "本人处理", "instruction": "由本人处理原请求", "consequence": "保留原请求"}]
     source_text = {
         'authentication': 'Can you get the login code from the account holder’s phone?',
         'already_sent': 'Can you get the login code from the account holder’s phone?',
@@ -349,7 +357,7 @@ def test_operator_handoff_only_leaves_current_unsent_request_in_attention(tmp_pa
             assert detail['operator_reminder']['open']
             assert not detail['actions']['terminal']
             assert detail['actions']['action_label'] == '需要处理'
-            assert not detail['actions']['can_rerun']
+            assert detail['actions']['can_rerun']
             assert detail['delivery'] is None
         return
     attempt = store.finalize_orchestrated_reply_task(
@@ -492,6 +500,7 @@ def test_email_approval_handoffs_count_each_exact_original_message_once(tmp_path
         store, task, context = task_and_context(tmp_path, message_id=f"reminder-{number}")
         wire = {
             "action": "handoff_email_approval",
+            "handoff_options": [{"key": "review", "label": "本人处理", "instruction": "由本人处理原请求", "consequence": "保留原请求"}],
             "reason": "Please review and reply to the original email.",
             "summary": "Original email awaiting review.",
             "target": {"conversation_id": task.conversation_id, "message_id": task.trigger_message_id},

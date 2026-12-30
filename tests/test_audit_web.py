@@ -11358,9 +11358,7 @@ def test_status_keeps_historical_todo_link_out_of_queue_summary(tmp_path: Path):
     assert sorted(store.list_work_todo_dingtalk_links_for_todos([1]).get(1, []), key=lambda link: link.id)[0].last_error == "historical failure"
 
 
-def test_attention_skips_all_typed_unsubscribe_failures(tmp_path: Path):
-    # Preserve deployed upstream 53c72dc2e: failed unsubscribe operations remain
-    # in History and their own recovery surface, outside manager Attention.
+def test_attention_lists_all_typed_unsubscribe_failures(tmp_path: Path):
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     errors = {
         "external-form": "email_unsubscribe_browser_failed: category=form_response_rejected",
@@ -11406,9 +11404,7 @@ def test_attention_skips_all_typed_unsubscribe_failures(tmp_path: Path):
     listed = {row["id"] for row in rows if row["category"] == "Reply task"}
     attempt_titles = [row for row in rows if row["category"] == "Reply"]
 
-    assert listed == set()
-    # Task records and Attempts remain intact; all typed unsubscribe failures
-    # stay outside manager Attention, including service/runtime failures.
+    assert len(listed) == len(errors)
     assert attempt_titles == []
     assert store.count_current_unresolved_problem_attempts() == 2
     with store._connect() as db:
@@ -11666,7 +11662,7 @@ def test_attention_typed_unsubscribe_without_attempt_preserves_failed_record(tmp
                              {"status":"failed", "error":"unsubscribe_operation_rejected:ValueError"})
         tasks.append(task)
     rows = audit_web_module._queue_attention_rows(store)
-    assert {row["id"] for row in rows if row["category"] == "Reply task"} == {str(tasks[1].id)}
+    assert {row["id"] for row in rows if row["category"] == "Reply task"} == {str(task.id) for task in tasks}
     for task in tasks:
         retained = store.get_reply_task(task.id)
         assert retained.status == "failed"

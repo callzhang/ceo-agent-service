@@ -43,7 +43,7 @@ from fastapi.staticfiles import StaticFiles
 if TYPE_CHECKING:
     from app.agent_cron.context import ScheduledAgentContext
 
-from app.external_failures import external_task_error_without_operator_sql, source_operator_action
+from app.external_failures import source_operator_action
 from app.attempt_rerun_presentation import RerunPresentation, attempt_rerun_presentation
 from app.agent_contracts import (
     DecisionOption,
@@ -3376,7 +3376,7 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
             "nullif(json_extract(decode_work_summary_payload(payload_json), '$.project_name'), ''), source_ref)",
             "updated_at",
             "error",
-            ("failed",),
+            ("failed", "needs_human"),
         ),
         (
             "Follow-up",
@@ -3386,7 +3386,7 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
             "coalesce(nullif(question_text, ''), nullif(title, ''), nullif(description, ''), target_conversation_id, owner_name)",
             "updated_at",
             "suppressed_reason",
-            ("failed",),
+            ("failed", "needs_human"),
         ),
         (
             "Meeting",
@@ -3396,7 +3396,7 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
             "coalesce(nullif(target_title, ''), nullif(final_message, ''), title, meeting_id)",
             "updated_at",
             "error",
-            ("failed",),
+            ("failed", "needs_human"),
         ),
         (
             "OKR",
@@ -3406,7 +3406,7 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
             "coalesce(nullif(trigger_text, ''), nullif(period_label, ''), conversation_title, trigger_message_id)",
             "updated_at",
             "error",
-            ("failed",),
+            ("failed", "needs_human"),
         ),
     ]
     dispatcher_failure = dispatcher_failure_attention_row(store)
@@ -3531,16 +3531,6 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                     current_business_object.reply_task_id is null
                     or current_business_object.reply_task_id=reply_tasks.id
                   )
-                  -- External reasons only qualify if an operator can help.
-                  and not """ + external_task_error_without_operator_sql() + """
-                  -- Email unsubscribe failures stay visible in History and
-                  -- follow their own retry/reconciliation path, never manager
-                  -- Attention, including unresolved execution-fence errors.
-                  and not (
-                    reply_tasks.channel='email'
-                    and json_valid(reply_tasks.trigger_message_json)
-                    and json_extract(reply_tasks.trigger_message_json, '$.action_type')='unsubscribe'
-                  )
                   -- Only the latest dispatched run of a scheduled task is current.
                   -- Older failed Reply tasks remain in History, regardless of outcome.
                   and not exists (
@@ -3602,10 +3592,6 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                 if table == "wechat_deliveries"
                 else ""
             )
-            if table == "okr_review_requests":
-                current_generation_filter = (
-                    f"and not {external_task_error_without_operator_sql(error_column)}"
-                )
             candidate_sql = (
                 f"select id from ({WORK_SUMMARY_INPUT_SQL}) where lower({status_column}) in ({status_placeholders})"
                 if table == "work_summary_inputs"
@@ -3665,7 +3651,7 @@ def _queue_attention_rows(store: AutoReplyStore, *, limit: int | None = None) ->
                        t.updated_at, t.error
                 from tasks t
                 join email_classification_inputs i on i.task_id=t.id
-                where t.kind='email_classification' and t.status='failed'
+                where t.kind='email_classification' and t.status in ('failed','needs_human')
                 order by t.updated_at desc, t.id desc
             """
             email_task_params: tuple[object, ...] = ()

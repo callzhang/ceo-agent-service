@@ -1124,7 +1124,7 @@ Workbench 的本地内部最终文本使用通用 `internal_text` 结果格式�
 非重试错误直接终止，任何外部效果不确定时先对账原对象，不因次数预算自动重放。
 这些是彼此独立的预算，不合并相加；等待时间、Agent 内部模型轮数和只读轮询不是自动重试次数。OA 新的来源记录或已入队的明确复审请求可以提前使用一次现有权限重读机会，沿用原预算及已验证请求。
 
-邮件退订在执行标记建立前读取并确认原邮件身份；该阶段经共享外部依赖判定器识别的 provider/source 读取故障统一记录为 `email_unsubscribe_external_dependency_unavailable`，并使用同一有界指数退避预算，不建立执行标记或触发退订。读取/身份/策略错误不重试。执行标记建立后的动作继续使用原回执与效果围栏规则；退订失败仍留在 History，不进入管理者 Attention。
+邮件退订在执行标记建立前读取并确认原邮件身份；该阶段经共享外部依赖判定器识别的 provider/source 读取故障统一记录为 `email_unsubscribe_external_dependency_unavailable`，并使用同一有界指数退避预算，不建立执行标记或触发退订。读取/身份/策略错误不重试。执行标记建立后的动作继续使用原回执与效果围栏规则；退订失败仍留在 History，作为当前故障进入 Dashboard Attention。
 
 OA 权限预算耗尽或权限申请明确失败后，Consumer 进入一次收口审阅。该轮只对被阻塞文件实读一次，权限恢复则继续按正常规则审阅。仍不可读时依照适用 OA Skill 处理，已提交材料导致的审核侧读取阻塞走待审及人工接手流程。单纯读不到已提交文件不构成补件退回。候选动作仍经 Audit、System Execution 和节点读回。该轮不再申请权限或安排重试，外部权限阻塞不记为 `failed`。非 OA purpose 仍可投影为 `permission_blocked` / `blocked`，在 `needs_human` 队列外等待。History 的一次人工访问检查入口保留原预算且只用于确认权限已开通。
 
@@ -1910,7 +1910,7 @@ History 再启动原生 CLI 去发现命令元数据。运行时发现失败属�
 
 叮当 OKR 来源先等待应用完成挂载或进入原生钉钉登录页。首次打开和一键登录返回后的空页面仍在初始化，不能据此启动业务读取。原生登录重新出现时保留该页供继续登录。
 
-Attention 保留确认需要本人采取行动的来源故障。Dingteam 登录失效或 OKR 来源权限失效时，显示具体恢复方法。无需本人操作的已登记外部失败保留在 History。
+Attention 保留确认需要本人采取行动的来源故障。Dingteam 登录失效或 OKR 来源权限失效时，显示具体恢复方法。当前外部失败也在 Attention 显示。
 
 会后对齐在 History 和详情分别显示消息投递证据与日历更新进度。已发送消息而日历仍在等待重试时，按待更新显示。
 
@@ -2028,7 +2028,7 @@ Attempt History 的外部效果摘要进一步区分本执行代首次产生的 
 
 `needs_human` 的质量门禁只检查拥有该 attempt 的当前 Reply Task 仍处于 `needs_human` 时的投影。Task 到达终态后，旧 attempt 继续保留在 History，但不再作为当前 Attention 或健康违规计数。
 
-独立 Email 退订仍使用原有 direct executor、浏览器步骤和回执；所有结构化 `action_type=unsubscribe` 失败都保留真实 `failed` 状态和 History 记录，但不进入管理者 Attention；Attempt 详情同样保留失败状态和原因，但不提供 Attention 处理动作。已识别的可重试外部页面/网络失败按有界指数退避重试；共享上限是初次操作加 3 次重试，因此执行标记记录的 `retry_count=3` 仍允许第 4 次浏览器操作，之后的调用在浏览器运行前以未决结果拒绝。当前 `email_unsubscribe_browser_failed: category=<名称>` 和旧 `failed_browser: category=<名称>` 在附带脱敏 `detail`／`operation` 后缀时仍依据固定外部类别匹配，不会误归入内部错误。服务自身的执行围栏错误（如 `unsubscribe_operation_rejected:ValueError`）仍归类为内部技术错误，但结果不确定时只保留失败并等回读，不重放操作或清除标记；不确定性不改变 Attention 投影规则。效果零副作用的旧失败任务也只有在 ActionPlan 完整且没有执行中标记、claim、receipt、effect、浏览器 step 或 Agent run 时才会自动重新入队。退订动作读取邮件来源时，按精确 RFC Message-ID 在当前可选文件夹中只读定位；只有全邮箱恰有一个匹配项时才读取并校验稳定身份。零匹配和预存 UID 在当前位置无结果都属于外部来源读缺失，浏览器尚未启动，按同一有界指数退避重读；不根据旧 UID 搜索其他文件夹。多个匹配、身份不符、验证逻辑错误及未知结果仍停止且不可重试。不用相邻 UID、主题或时间猜测；外部读取重试不会执行退订动作。默认 developer prompt 和 OA 规则种子统一为新角色合同；既有自定义规则、managed Skill 配置与 runtime-only Skill 必须在安静的正式发布窗口中逐项发布并记录版本，部署代码本身不会覆盖它们。
+独立 Email 退订仍使用原有 direct executor、浏览器步骤和回执；所有结构化 `action_type=unsubscribe` 失败都保留真实 `failed` 状态和 History 记录，当前失败同时进入 Dashboard Attention；Attempt 详情同样保留失败状态和原因，但不提供 Attention 处理动作。已识别的可重试外部页面/网络失败按有界指数退避重试；共享上限是初次操作加 3 次重试，因此执行标记记录的 `retry_count=3` 仍允许第 4 次浏览器操作，之后的调用在浏览器运行前以未决结果拒绝。当前 `email_unsubscribe_browser_failed: category=<名称>` 和旧 `failed_browser: category=<名称>` 在附带脱敏 `detail`／`operation` 后缀时仍依据固定外部类别匹配，不会误归入内部错误。服务自身的执行围栏错误（如 `unsubscribe_operation_rejected:ValueError`）仍归类为内部技术错误，但结果不确定时只保留失败并等回读，不重放操作或清除标记；不确定性不改变 Attention 投影规则。效果零副作用的旧失败任务也只有在 ActionPlan 完整且没有执行中标记、claim、receipt、effect、浏览器 step 或 Agent run 时才会自动重新入队。退订动作读取邮件来源时，按精确 RFC Message-ID 在当前可选文件夹中只读定位；只有全邮箱恰有一个匹配项时才读取并校验稳定身份。零匹配和预存 UID 在当前位置无结果都属于外部来源读缺失，浏览器尚未启动，按同一有界指数退避重读；不根据旧 UID 搜索其他文件夹。多个匹配、身份不符、验证逻辑错误及未知结果仍停止且不可重试。不用相邻 UID、主题或时间猜测；外部读取重试不会执行退订动作。默认 developer prompt 和 OA 规则种子统一为新角色合同；既有自定义规则、managed Skill 配置与 runtime-only Skill 必须在安静的正式发布窗口中逐项发布并记录版本，部署代码本身不会覆盖它们。
 
 一键退订 POST 的结果由现有退订 Agent 结合实际 HTTP 状态和脱敏响应正文判断。状态码和正文作为证据存档，程序按 Agent 的结构化结论记录完成、已退订或待核实。响应无法证实完成、请求失败或判断不可用时，保留原执行标记，History 显示「结果未确认」。工作循环不会对这些旧记录再次提交。
 
@@ -2744,3 +2744,5 @@ Operator reminders are periodically checked against the exact DingTalk trigger m
 ### Historical re-evaluation and runtime probes
 
 历史消息重评先复用已有的运行时能力快照并读取原始来源。它不会在排队前强制启动耗时的合成模型探针。服务启动仍执行完整探针，定期刷新仍按过期策略更新快照。这样，备用模型暂时不可用只会影响可选路线，不会把一个可重评的业务事项卡在入口，更不会产生外部动作。
+
+Dashboard 顶部 Attention 与 Status 共用当前业务队列。当前失败（含退订和外部依赖）、会议审核耗尽修订后留下的 `needs_human` 和有效本人交接都展示，分组不再按类别或错误措辞隐藏记录。会议按任务只显示一条，链接最新执行。已恢复或已被后续执行取代的旧尝试留在 History。显示故障不改变审核、重试资格、投递或本人授权。

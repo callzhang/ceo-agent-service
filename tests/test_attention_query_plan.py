@@ -207,7 +207,7 @@ def test_indexed_attention_applies_order_and_limit_after_failed_selection(tmp_pa
         assert [row["id"] for row in rows] == [str(task.id) for task in expected]
 
 
-def test_attention_excludes_typed_unsubscribe_failures_but_keeps_failed_history(tmp_path: Path):
+def test_attention_includes_typed_unsubscribe_failures_but_keeps_failed_history(tmp_path: Path):
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     unsubscribe = _failed_task(store, "failed")
     ordinary_email = _failed_task(store, "FAILED")
@@ -223,7 +223,7 @@ def test_attention_excludes_typed_unsubscribe_failures_but_keeps_failed_history(
     rows = _queue_attention_rows(store)
 
     assert {row["id"] for row in rows if row["category"] == "Reply task"} == {
-        str(ordinary_email.id)
+        str(ordinary_email.id), str(unsubscribe.id)
     }
     with store._connect() as db:
         row = db.execute(
