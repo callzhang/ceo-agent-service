@@ -630,7 +630,7 @@ Workers 的当前 attempt 队列统计会排除 `agent_run_id` 指向旧 executi
 
 `needs_human` 的有效绑定选项对应已审核的 task-class 规则分支，由 System Executor 执行；停止选项按原方案写入 skipped 和原因。历史 `requested_input` 或新增事实作为新输入进入 Consumer/Audit 生成并审核新 revision，不能改写已经批准的方案，也不能将历史输入问题重新激活成当前 `needs_human`。旧无绑定选项不可执行，未收到规则反馈时不猜测决定。
 
-Console Attention 同时投影当前队列故障和当前有效、已通过 Audit、尚未选择且仍未解决的 `needs_human` 决策。普通 `pending`、`processing` 或仅因状态为 `needs_human` 的记录不因此进入 Attention；人工决策行必须仍绑定当前 task/generation 与最新有效候选。Status 的 Attention 总数与 `/api/console/attention` 使用相同口径，避免把需要用户选择的已审核事项留在单独列表而漏出 Attention。
+Console Attention 同时投影当前队列故障和当前有效、已通过 Audit、尚未选择且仍未解决的 `needs_human` 决策。普通 `pending`、`processing` 不进入 Attention。会议等业务队列当前的 `needs_human` 也进入顶部列表。本人决策行必须仍绑定当前 task/generation 与最新有效候选。Status 的 Attention 总数与 `/api/console/attention` 使用相同口径，避免把需要用户选择的已审核事项留在单独列表而漏出 Attention。
 
 Dashboard 的 Attention 标签复用 `/api/console/attention` 的分组记录数，与 Status 的 Attention 总数同口径。每张卡保留单条记录的状态，当前队列的 Failed 计数由 Status 独立展示。 Status 响应中的故障行和人工决定行共用受影响任务列表 `affected_tasks`，客户端接受空列表并校验每条任务的整数 ID、标题和详情链接。
 
