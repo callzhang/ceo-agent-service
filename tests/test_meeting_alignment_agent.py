@@ -2326,7 +2326,8 @@ def test_direct_summary_gives_model_a_correction_when_assignee_identity_is_unver
     assert "通讯录唯一匹配" in correction.split("上一次输出：", 1)[0]
 
 
-def test_native_todo_for_assigned_non_attendee_uses_directory_and_original_paragraph():
+@pytest.mark.parametrize("member", [True, False, None])
+def test_native_todo_for_assigned_non_attendee_uses_directory_and_original_paragraph(member):
     from app.dws_client import DwsUserProfile
     from app.meeting_alignment_models import TranscriptLine
 
@@ -2334,6 +2335,12 @@ def test_native_todo_for_assigned_non_attendee_uses_directory_and_original_parag
         def get_user_profile(self, user_id):
             assert user_id == "casey"
             return DwsUserProfile(name="Casey", user_id="casey", open_dingtalk_id="open-casey")
+
+        def list_group_member_open_dingtalk_ids(self, group):
+            assert group == payload["target"]["conversation_id"]
+            if member is None:
+                return set()
+            return {"open-casey"} if member else {"open-alex"}
 
     paragraph = "Casey will check the device by Monday."
     meeting = source().model_copy(update={
@@ -2343,9 +2350,11 @@ def test_native_todo_for_assigned_non_attendee_uses_directory_and_original_parag
         "kind": "delivery", "executor_user_id": "casey", "title": "Check the device by Monday",
         "assignment_paragraphs": [1], "source_excerpt": "A planner-provided paraphrase",
     }]}
-    decision = MeetingAlignmentAgent(FakeMeetingCodex(payload)).decide(meeting, assignee_directory=Directory())
+    agent = MeetingAlignmentAgent(FakeMeetingCodex(payload))
+    decision = agent.decide(meeting, assignee_directory=Directory())
     routed = FakeRoutedMeetingExecution(_audit_result_json())
-    MeetingAlignmentAgent(MeetingAlignmentCodexRunner(routed_execution=routed)).audit(meeting, decision, run_id=9)
+    agent.codex = MeetingAlignmentCodexRunner(routed_execution=routed)
+    agent.audit(meeting, decision, run_id=9)
 
     todo, = decision.follow_up_todos
     assert todo.executor_user_id == "casey"
@@ -2355,6 +2364,16 @@ def test_native_todo_for_assigned_non_attendee_uses_directory_and_original_parag
     assert decision.ordinary_follow_up_messages == []
     audit_input = json.loads(routed.calls[0]["prompt"].split("## Read-only source and candidate\n", 1)[1])
     assert audit_input["candidate"]["follow_up_todos"] == [todo.model_dump()]
+
+    [person] = audit_input["verified_ordinary_assignees"]
+    assert person["user_id"] == "casey"
+    assert person["directory_name"] == "Casey"
+    assert person["open_dingtalk_id"] == "open-casey"
+    assert person["group_roster_complete"] is (member is not None)
+    assert person.get("group_member") is member
+    agent.audit(meeting, decision.model_copy(update={"final_message": "Changed"}), run_id=10)
+    changed = json.loads(routed.calls[-1]["prompt"].split("## Read-only source and candidate\n", 1)[1])
+    assert "verified_ordinary_assignees" not in changed
 
 
 def test_principal_followup_validation_names_the_action_and_overrides_conflicting_audit():
