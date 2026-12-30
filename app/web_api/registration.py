@@ -15,7 +15,7 @@ from typing import Any
 from urllib.parse import quote, urlencode
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -1288,8 +1288,9 @@ def register_console_routes(
         })
 
     @app.post("/api/console/meeting-attempts/{run_id}/rerun")
-    async def console_meeting_history_rerun(run_id: int, request: Request):
-        del request
+    async def console_meeting_history_rerun(
+        run_id: int, source_message_id: str | None = Body(None, embed=True),
+    ):
         store = store_factory()
         run = store.get_meeting_alignment_run(run_id)
         if run is None or run.task_id is None:
@@ -1329,6 +1330,7 @@ def register_console_routes(
                 now=datetime.now().astimezone(),
                 limit=1,
                 meeting_id=job.meeting_id,
+                source_message_id=source_message_id,
                 feature_registry=feature_registry_factory(),
             )
         except DwsError as exc:

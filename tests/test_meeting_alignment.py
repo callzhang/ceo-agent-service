@@ -3159,6 +3159,7 @@ def test_source_replay_keeps_return_feedback_after_failed_revision(tmp_path):
     assert failed.status == "failed"
     source = json.loads(failed.source_json)
     source["refreshed"] = True
+    source["source_message_id"] = "msgLookup=="
     reopened = store.reopen_meeting_alignment_job_for_replay(
         job_id, title=failed.title, source_json=json.dumps(source),
         participants_json=failed.participants_json, ended_at=failed.ended_at,
@@ -3170,6 +3171,7 @@ def test_source_replay_keeps_return_feedback_after_failed_revision(tmp_path):
     assert json.loads(reopened.decision_json)["_service_audit"]["feedback_cycles"] == 1
     consume_meeting_alignment_jobs(store, dws, runner, now=NOW + timedelta(minutes=3), limit=1)
     assert "do not assign the disputed task without evidence" in runner.prompts[-1]
+    assert "msgLookup==" in runner.prompts[-1]
     assert len(store.list_meeting_alignment_runs(job_id)) == 3
     assert not dws.send_calls
 

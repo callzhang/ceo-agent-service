@@ -19,7 +19,8 @@ def test_meeting_history_rerun_refreshes_source_only_for_latest_attempt(
     latest_run = store.create_professional_run(task_id, status="failed", error="latest")
     calls = []
 
-    def refresh_source(store_arg, dws, *, now, limit, meeting_id, feature_registry):
+    def refresh_source(store_arg, dws, *, now, limit, meeting_id, feature_registry, source_message_id):
+        assert source_message_id is None
         calls.append((store_arg, dws, limit, meeting_id))
         return [{"outcome": "queued", "job_id": task_id, "meeting_id": meeting_id}]
 
@@ -63,11 +64,15 @@ def test_exact_meeting_history_rerun_accepts_duplicate_native_rows(tmp_path, mon
     monkeypatch.setattr("app.audit_web.DwsClient", lambda **_kwargs: dws)
 
     with _client(tmp_path) as client:
-        response = client.post(f"/api/console/meeting-attempts/{run_id}/rerun")
+        response = client.post(f"/api/console/meeting-attempts/{run_id}/rerun",
+                               json={"source_message_id": "msgLookup=="})
 
     assert response.status_code == 200
     assert response.json()["ok"] is True
     assert store.get_meeting_alignment_job(task_id).status == "pending"
+    import json
+    source = json.loads(store.get_meeting_alignment_job(task_id).source_json)
+    assert source["source_message_id"] == "msgLookup=="
     assert dws.info_calls == [meeting["taskUuid"]]
     assert store.list_meeting_alignment_runs(task_id)[0].id == run_id
     assert store.get_meeting_alignment_run(run_id).status == "failed"
