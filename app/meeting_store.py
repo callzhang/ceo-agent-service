@@ -939,6 +939,7 @@ class MeetingStoreMixin:
         participants_json: str,
         ended_at: str,
         eligible_at: str,
+        explicit_replay: bool = False,
     ) -> MeetingAlignmentJob | None:
         from app.meeting_alignment_models import previous_meeting_audit_feedback
         from app.task_entity_storage import get_task, update_task_cas
@@ -985,10 +986,12 @@ class MeetingStoreMixin:
             if changed is None:
                 return None
             feedback, _ = previous_meeting_audit_feedback(current.decision_json)
-            retained_decision = (
-                json.dumps({"_service_audit": json.loads(current.decision_json)["_service_audit"]}, ensure_ascii=False)
-                if feedback is not None else "{}"
-            )
+            retained_decision = "{}"
+            if feedback is not None:
+                audit = json.loads(current.decision_json)["_service_audit"]
+                if explicit_replay and current.status in {"failed", "needs_human"}:
+                    audit["feedback_cycles"] = 0
+                retained_decision = json.dumps({"_service_audit": audit}, ensure_ascii=False)
             db.execute("update task_results set decision_json=?,target_kind='',target_id='',target_title='',mentions_json='[]',final_message='',send_result_json='{}' "
                        "where task_id=? and result_kind='meeting_alignment'", (retained_decision, job_id))
             return self._native_meeting_alignment_job(db, job_id)

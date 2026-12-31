@@ -486,7 +486,8 @@ def queue_recent_meeting_alignment_replay(
         raise ValueError("meeting replay offset must not be negative")
     if meeting_id is not None and not meeting_id.strip():
         raise ValueError("meeting replay ID must not be blank")
-    lookup_ref = source_message_id if meeting_id is not None else None
+    explicit_replay = meeting_id is not None
+    lookup_ref = source_message_id if explicit_replay else None
     fetch_limit = limit + offset
     if fetch_limit > REPLAY_PAGE_SIZE_LIMIT:
         raise ValueError(
@@ -652,6 +653,7 @@ def queue_recent_meeting_alignment_replay(
                 )
             reopened = store.reopen_meeting_alignment_job_for_replay(
                 existing.id,
+                explicit_replay=explicit_replay,
                 title=metadata.title,
                 source_json=source_json,
                 participants_json=participants_json,

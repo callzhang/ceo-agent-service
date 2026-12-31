@@ -3127,7 +3127,8 @@ def test_meeting_audit_return_runs_bounded_feedback_revision(tmp_path):
     assert len(store.list_meeting_alignment_runs(job_id)) == 2
 
 
-def test_source_replay_keeps_return_feedback_after_failed_revision(tmp_path):
+@pytest.mark.parametrize("explicit", [True, False])
+def test_source_replay_keeps_return_feedback_after_failed_revision(tmp_path, explicit):
     store = AutoReplyStore(tmp_path / "worker.sqlite3")
     dws = ConsumerDws()
     job_id = seed_consumer_job(store, dws)
@@ -3166,14 +3167,15 @@ def test_source_replay_keeps_return_feedback_after_failed_revision(tmp_path):
     })
     source["source_message_id"] = "msgLookup=="
     reopened = store.reopen_meeting_alignment_job_for_replay(
-        job_id, title=failed.title, source_json=json.dumps(source),
+        job_id, title=failed.title, source_json=json.dumps(source), explicit_replay=explicit,
         participants_json=failed.participants_json, ended_at=failed.ended_at,
         eligible_at=failed.eligible_at,
     )
     assert reopened is not None and json.loads(reopened.source_json)["refreshed"]
     assert reopened.final_message == "" and reopened.target_id == ""
     assert set(json.loads(reopened.decision_json)) == {"_service_audit"}
-    assert json.loads(reopened.decision_json)["_service_audit"]["feedback_cycles"] == 1
+    assert json.loads(reopened.decision_json)["_service_audit"]["feedback_cycles"] == (0 if explicit else 1)
+    assert json.loads(failed.decision_json)["_service_audit"]["feedback_cycles"] == 1
     consume_meeting_alignment_jobs(store, dws, runner, now=NOW + timedelta(minutes=3), limit=1)
     assert "do not assign the disputed task without evidence" in runner.prompts[-1]
     assert "msgLookup==" in runner.prompts[-1]
