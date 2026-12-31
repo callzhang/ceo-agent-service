@@ -3139,11 +3139,12 @@ def test_source_replay_keeps_return_feedback_after_failed_revision(tmp_path):
 
         def decide(self, *, prompt, run_id=None, compact_prompt=None):
             self.prompts.append(prompt)
-            if len(self.prompts) > 1:
+            if len(self.prompts) == 2:
                 raise ValueError("structured output invalid")
             return self.decision
 
         def audit(self, *, prompt, run_id):
+            self.audit_prompt = prompt
             return MeetingAlignmentAuditResult(
                 outcome="return", summary="clarify assignment",
                 feedback=MeetingAlignmentAuditFeedback(
@@ -3159,6 +3160,10 @@ def test_source_replay_keeps_return_feedback_after_failed_revision(tmp_path):
     assert failed.status == "failed"
     source = json.loads(failed.source_json)
     source["refreshed"] = True
+    dws.read_exact_message_by_id = lambda mid: SimpleNamespace(raw_payload={
+        "messageId": mid, "sender": "Lead", "text": "Design goes to @Sam",
+        "atOpenDingTalkIds": ["open-sam"], "readStatus": "irrelevant-status",
+    })
     source["source_message_id"] = "msgLookup=="
     reopened = store.reopen_meeting_alignment_job_for_replay(
         job_id, title=failed.title, source_json=json.dumps(source),
@@ -3172,6 +3177,11 @@ def test_source_replay_keeps_return_feedback_after_failed_revision(tmp_path):
     consume_meeting_alignment_jobs(store, dws, runner, now=NOW + timedelta(minutes=3), limit=1)
     assert "do not assign the disputed task without evidence" in runner.prompts[-1]
     assert "msgLookup==" in runner.prompts[-1]
+    evidence = json.loads(runner.audit_prompt.split("## Read-only source and candidate\n")[-1])
+    assert evidence["source_message"] == {
+        "messageId": "msgLookup==", "sender": "Lead", "text": "Design goes to @Sam",
+        "atOpenDingTalkIds": ["open-sam"],
+    }
     assert len(store.list_meeting_alignment_runs(job_id)) == 3
     assert not dws.send_calls
 
