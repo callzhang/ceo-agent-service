@@ -2448,6 +2448,8 @@ def test_planner_and_audit_resolve_low_risk_spoken_alias_without_duplicate_assig
         assert "不要求其他系统重复记录这次指派" in prompt
         assert "多个合理人选" in prompt
         assert "仅凭同音" in prompt
+        assert "新任务无需已有同类履历" in prompt
+        assert "群内负责人也可有交付待办" in prompt
         assert "不扩大敏感私聊的收件范围" in prompt
         assert "不要求遍历无关群" in prompt
     assert "具体冲突或会改变决定的缺口" in routed.calls[0]["prompt"]

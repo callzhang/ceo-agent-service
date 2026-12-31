@@ -5000,3 +5000,11 @@ def test_replay_revision_restores_candidate_and_earlier_research_as_leads():
     current = {"action": "send", "final_message": "new", "_service_audit": {}}
     assert meeting_alignment._revision_context(current, runs)["final_message"] == "new"
     assert meeting_alignment._revision_context({"_service_audit": {}}, []) == {}
+
+
+def test_direct_source_replay_preserves_actions_without_repeating_old_verdicts():
+    prior = {"action": "send", "audit_summary": "demand a second assignment", "follow_up_todos": [{"title": "draft"}]}
+    runs = [SimpleNamespace(decision_json=json.dumps(prior), audit_summary=prior["audit_summary"]),
+            SimpleNamespace(decision_json="{}", audit_summary="older verdict")]
+    context = meeting_alignment._revision_context({}, runs, source_message_id="msg")
+    assert context == {"action": "send", "follow_up_todos": prior["follow_up_todos"]}
