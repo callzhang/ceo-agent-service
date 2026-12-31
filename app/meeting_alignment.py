@@ -506,14 +506,21 @@ def queue_recent_meeting_alignment_replay(
     start = (now - discovery_lookback).isoformat()
     end = now.isoformat()
     if meeting_id is not None:
-        # A native ID names one meeting even when provider pages/buckets repeat it.
-        raw_items = [
-            item
-            for item in _list_all_minutes(dws, start=start, end=end)
-            if minutes_meeting_id(item) == meeting_id
-        ][:1]
-        if not raw_items:
-            raise DwsError("requested meeting ID was not found in recent Minutes")
+        # Discovery is time-bounded. An exact replay already has its list
+        # record, including the creator needed for calendar matching.
+        job = store.get_meeting_alignment_job_by_meeting_id(meeting_id)
+        saved = json.loads(job.source_json).get("minutes_list_item") if job else None
+        if saved:
+            if minutes_meeting_id(saved) != meeting_id:
+                raise DwsError("stored Minutes ID differs from requested meeting")
+            raw_items = [saved]
+        else:
+            raw_items = [
+                item for item in _list_all_minutes(dws, start=start, end=end)
+                if minutes_meeting_id(item) == meeting_id
+            ][:1]
+            if not raw_items:
+                raise DwsError("requested meeting ID was not found in recent Minutes")
     else:
         page = dws.list_minutes_page(
             limit=fetch_limit,

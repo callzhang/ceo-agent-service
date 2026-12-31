@@ -76,3 +76,27 @@ def test_exact_meeting_history_rerun_accepts_duplicate_native_rows(tmp_path, mon
     assert dws.info_calls == [meeting["taskUuid"]]
     assert store.list_meeting_alignment_runs(task_id)[0].id == run_id
     assert store.get_meeting_alignment_run(run_id).status == "failed"
+
+
+def test_exact_history_rerun_refreshes_by_saved_id_outside_discovery_window(tmp_path, monkeypatch):
+    import json
+    from tests.test_meeting_alignment import FakeDws, ended_meeting, NOW
+
+    store = AutoReplyStore(tmp_path / "worker.sqlite3")
+    meeting = ended_meeting()
+    mid = meeting["taskUuid"]
+    task_id = store.upsert_meeting_alignment_job(
+        meeting_id=mid, title="Meeting", source_json=json.dumps({"minutes_list_item": meeting}),
+        participants_json="[]", ended_at=meeting["endTimeISO"],
+        eligible_at=NOW.isoformat(), status="failed",
+    )
+    run_id = store.create_professional_run(task_id, status="failed", error="failed")
+    dws = FakeDws(minutes_pages={"": {"items": [], "has_more": False}}, info={mid: meeting})
+    monkeypatch.setattr("app.audit_web.DwsClient", lambda **_kwargs: dws)
+    with _client(tmp_path) as client:
+        response = client.post(f"/api/console/meeting-attempts/{run_id}/rerun")
+    assert response.status_code == 200
+    assert not dws.minutes_calls
+    assert dws.info_calls == [mid]
+    assert store.get_meeting_alignment_job(task_id).status == "pending"
+    assert store.get_meeting_alignment_run(run_id).status == "failed"
