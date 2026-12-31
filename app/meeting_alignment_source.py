@@ -118,12 +118,27 @@ def minutes_meeting_id(payload: dict[str, Any]) -> str:
     )
 
 
+def _minutes_detail(info: dict[str, Any]) -> dict[str, Any]:
+    """DingTalk may return only a start timestamp and duration in milliseconds."""
+    data = _payload_data(info)
+    duration = data.get("duration")
+    if type(duration) is int and duration > 0:
+        fields = _discovery_metadata_fields(data)
+        if not fields["ended_at"] and fields["started_at"]:
+            try:
+                end = _parsed_time(fields["started_at"]) + timedelta(milliseconds=duration)
+            except (ValueError, OverflowError) as exc:
+                raise MeetingSourceIncomplete("invalid meeting duration") from exc
+            return {**data, "endTimeISO": end.isoformat()}
+    return data
+
+
 def normalize_minutes_discovery_metadata(
     list_item: dict[str, Any],
     info: dict[str, Any],
 ) -> MinutesDiscoveryMetadata:
     listed = _discovery_metadata_fields(_payload_data(list_item))
-    detailed = _discovery_metadata_fields(_payload_data(info))
+    detailed = _discovery_metadata_fields(_minutes_detail(info))
     meeting_id = _same_metadata_value(
         "meeting id", listed["meeting_id"], detailed["meeting_id"]
     )
@@ -486,7 +501,7 @@ def _merge_calendar_evidence(
     transcription: dict[str, Any] | list[dict[str, Any]],
     creator: MeetingParticipant | None,
 ) -> dict[str, Any]:
-    live = dict(_payload_data(info))
+    live = dict(_minutes_detail(info))
     _validate_metadata_aliases(live)
     _verify_calendar_evidence(
         live, evidence, current_user.user_id, transcription, creator=creator
@@ -570,7 +585,7 @@ def build_transcript_roster_evidence(
     to a calendar event.  A recording available to the current user proves the
     current-user membership; the transcript supplies the remaining speakers.
     """
-    data = _payload_data(info)
+    data = _minutes_detail(info)
     metadata = _discovery_metadata_fields(data)
     if not metadata["meeting_id"]:
         raise MeetingSourceIncomplete("meeting id is missing")

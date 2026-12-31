@@ -1318,3 +1318,29 @@ def test_read_meeting_source_ignores_a_segment_that_repeats_the_first_recording(
 
     assert source.segment_ids == ["minutes-1"]
 
+
+
+def test_duration_only_detail_has_same_end_at_discovery_and_readback():
+    detail = live_minutes_info()
+    data = detail["result"]
+    data.pop("endTime")
+    data["duration"] = 1998027
+    metadata = normalize_minutes_discovery_metadata(discovery_list_item(), detail)
+    assert metadata.ended_at == "2026-07-14T12:22:38.027000+00:00"
+
+    class DurationDws(FakeDws):
+        def get_minutes_info(self, meeting_id):
+            return detail
+
+    dws = DurationDws()
+    participant = meeting_alignment_source.MeetingParticipant
+    evidence = build_transcript_roster_evidence(
+        detail, dws.get_all_minutes_transcription("minutes-1"),
+        current_user=participant(name="Derek", user_id="u-derek"),
+        speakers=[participant(name="A", user_id="union-a"), participant(name="B", user_id="u-b")],
+    )
+    source = read_meeting_source(dws, "minutes-1", calendar_evidence=evidence)
+    assert source.ended_at == metadata.ended_at
+    data["endTime"] = 1784035644000
+    with pytest.raises(MeetingSourceIncomplete, match="stale or mismatched"):
+        read_meeting_source(dws, "minutes-1", calendar_evidence=evidence)
