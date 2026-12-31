@@ -1139,6 +1139,21 @@ class MeetingStoreMixin:
                 raise RuntimeError("Meeting Task changed while restoring the confirmed delivery")
             return True
 
+    def resume_verified_meeting_calendar(self, job: MeetingAlignmentJob) -> bool:
+        """Compare the exact snapshot checked by recover_meeting_todos, retaining sent JSON."""
+        from app.task_entity_storage import update_task_cas
+
+        with self._immediate_write_transaction() as db:
+            if (job.status != "failed" or job.locked_at or job.send_result_json == "{}"
+                    or self._native_meeting_alignment_job(db, job.id) != job):
+                return False
+            return bool(update_task_cas(
+                db, task_id=job.id, expected={"status": "failed", "locked_at": None,
+                                              "updated_at": job.updated_at},
+                changes={"status": "ready_to_send", "available_at": "", "error": "",
+                         "updated_at": db.execute("select current_timestamp").fetchone()[0]},
+            ))
+
     def requeue_failed_meeting_delivery(self, job_id: int) -> MeetingAlignmentJob | None:
         """Resume a reviewed unsent delivery after independent provider readback."""
         from app.meeting_alignment_models import (

@@ -47,11 +47,13 @@ def _matches_todo(
 
 def deliver_meeting_todos(
     store: AutoReplyStore, dws: Any, job_id: int, todos: list[MeetingFollowUpTodo],
+    *, inventory: list[dict[str, Any]] | None = None, allow_create: bool = True,
 ) -> None:
+    recheck = inventory is not None
     for todo in todos:
         key = meeting_todo_key(job_id, todo)
         receipt = meeting_todo_record(store, job_id, todo)
-        if receipt.get("status") == "verified":
+        if receipt.get("status") == "verified" and not recheck:
             continue
         task_id = receipt.get("task_id")
         executor_ids = {todo.executor_user_id}
@@ -64,17 +66,30 @@ def deliver_meeting_todos(
                 ):
                     raise ValueError("DingTalk TODO executor identity changed since audit")
             matches = set()
-            for item in dws.search_todo_tasks(todo.title):
+            if inventory is None and hasattr(dws, "list_created_todos"):
+                inventory = dws.list_created_todos()
+            for item in (inventory if inventory is not None else dws.search_todo_tasks(todo.title)):
                 if (item.get("subject") or item.get("title")) != todo.title:
                     continue
                 task_id = _payload_task_id(item)
-                if task_id and _matches_todo(dws.get_todo_task(task_id), todo, dws, executor_ids):
+                if not task_id:
+                    raise DwsError("Missing DingTalk TODO identity")
+                detail = dws.get_todo_task(task_id)
+                if _payload_task_id(detail) != task_id or not any(
+                    (x.get("subject") or x.get("title")) == todo.title
+                    and (x.get("executorIds") or x.get("executorUserIds"))
+                    for x in _payload_candidate_dicts(detail)
+                ):
+                    raise DwsError("Incomplete DingTalk TODO detail")
+                if _matches_todo(detail, todo, dws, executor_ids):
                     matches.add(task_id)
             if len(matches) > 1:
                 raise ValueError("Multiple matching DingTalk TODOs already exist")
             if matches:
                 task_id = matches.pop()
             else:
+                if not allow_create:
+                    continue
                 if receipt or not store.claim_meeting_todo_creation(key):
                     raise DwsError("DingTalk TODO creation outcome is unknown")
                 result = dws.create_todo_task(

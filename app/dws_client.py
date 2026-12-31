@@ -3308,18 +3308,43 @@ class DwsClient:
     def list_completed_todo_tasks(self, *, page: int = 1, size: int = 20) -> dict[str, Any]:
         return self.run_json(self.build_completed_todo_list_command(page=page, size=size))
 
+    def list_created_todos(self) -> list[dict[str, Any]]:
+        """Use native pages. Larger CLI sizes aggregate pages and lose hasMore."""
+        tasks = {}
+        for status in ("false", "true"):
+            page = 1
+            while True:
+                payload = self.run_json([
+                    self.dws_bin, "todo", "task", "list", "--role-types", "creator",
+                    "--status", status, "--page", str(page), "--size", "20", "--format", "json",
+                ])
+                result = payload.get("result") if isinstance(payload, dict) else None
+                if (not isinstance(result, dict) or payload.get("success") is not True
+                        or result.get("page") != page or not isinstance(result.get("hasMore"), bool)
+                        or not isinstance(result.get("todoCards"), list)
+                        or (result["hasMore"] and not result["todoCards"])):
+                    raise DwsError("Incomplete DingTalk creator TODO page")
+                before = len(tasks)
+                for item in result["todoCards"]:
+                    if (not isinstance(item, dict) or not item.get("taskId")
+                            or not item.get("subject") or tasks.get(item["taskId"], item) != item):
+                        raise DwsError("Inconsistent DingTalk creator TODO page")
+                    tasks[item["taskId"]] = item
+                if result["todoCards"] and len(tasks) == before:
+                    raise DwsError("Repeated DingTalk creator TODO page")
+                if not result["hasMore"]:
+                    break
+                page += 1
+        return list(tasks.values())
+
     def search_todo_tasks(self, title: str) -> list[dict[str, Any]]:
         try:
             payload = self.run_json([
                 self.dws_bin, "todo", "+search", "--query", title, "--status", "false", "--format", "json",
             ])
         except DwsError as exc:
-            # DingTalk may stop a broad TODO search at its page limit before
-            # returning the exact-title result. An empty partial page carries
-            # no evidence of an existing matching TODO, so let the caller
-            # continue with its normal idempotent create/readback path.
             if exc.code == "pagination_limit_reached" or "未耗尽待办分页" in str(exc):
-                return []
+                return [x for x in self.list_created_todos() if x["subject"] == title]
             raise
         result = payload.get("data") if isinstance(payload, dict) else None
         if (
