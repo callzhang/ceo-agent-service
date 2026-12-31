@@ -79,7 +79,12 @@ MEETING_ORDINARY_FOLLOW_UP_SCOPE = (
     "任务已明确指派本身不构成另发理由，同一负责人的多项独立提醒合成一条。"
     "普通跟进不能私发给当前用户或其已核实别名。会议要求同事直接联系当前用户时，"
     "保留会议原文指定的直接联系责任，审核不得要求分身补发普通私信给当前用户。"
-    "未参会负责人须有原文明确指派及通讯录唯一匹配。若总结发群，完整群名册须证明未覆盖该负责人；"
+    "低风险、可纠正的普通交付，会议原文就是分工依据，不要求其他系统重复记录这次指派。"
+    "结合上下文、读音、实际职责、协作关系和历史称呼判断，即使未参会或转录错名，"
+    "通讯录唯一匹配指通过语义定位一个已核实账号，不要求姓名逐字一致。仅凭同音或职位不够。"
+    "存在多个合理人选、事实冲突或重大后果时核实关键差异。此判断不扩大敏感私聊的收件范围。"
+    "群承接同一工作线即可讨论新任务，不要求遍历无关群或找到同题旧消息。"
+    "若总结发群，完整群名册须证明未覆盖该负责人；"
     "若没有合适业务群且总结单聊发给已核验参会人，有必要时通过 ordinary_follow_up_messages 给该负责人发普通跟进私聊，仅转达任务所需信息。"
 )
 MEETING_SENSITIVE_PRIVATE_SCOPE = (
@@ -351,7 +356,8 @@ class MeetingAlignmentAgent:
             "不能据此扩大到与该工作无关的内容；敏感内容须另按本次会议敏感私聊规则核验，职位本身也不构成授权。"
             "逐条核对 ordinary_follow_up_messages 的精确收件人、会议分工证据、独立提醒的必要性和正文，"
             "assignment_paragraphs 对应 meeting_source.transcript 的 paragraph 编号，assignment_evidence 是服务从这些段落提取的原文。"
-            "从完整会议原文确认确有明确分工。"
+            "从完整会议原文确认确有明确分工。独立判断普通待办的称呼与账号是否相符，"
+            "区分会议分工和身份核实。退回须指出具体冲突或会改变决定的缺口，不能反复索取同义证明。"
             "群正文的 <@user_id> 由候选的 mention_targets 绑定到钉钉账号。结合完整原文核对每个 @ 与同句任务。"
             "未参会的人只有在会议明确分配其工作的情况下才 @。姓名写法和分工措辞以语义判断。"
             "verified_ordinary_assignees 是服务为同一候选核验的精确通讯录身份。发群时还须核对完整群名册未覆盖该负责人；"
@@ -388,7 +394,7 @@ class MeetingAlignmentAgent:
             + "会议总结中的人员敏感内容必须始终从业务群正文和标题中拆出；即使目标群是 HR 群或参会人匹配度高，也不得把敏感详情放入群消息。普通业务群选群根据群讨论和参会人成员匹配，不逐一核实成员对普通业务内容的披露授权。\n"
             + "Meeting summaries always separate personnel-sensitive content from the business group message. "
             + "Never include sensitive details or indirect hints in the group body or title, even when the group is HR-only or attendee matching is high. "
-            + "Prefer the business group selected from relevant group discussion and attendee-member matching for the sanitized ordinary summary. If complete discovery finds no suitable group, send it by direct message to one source-identified meeting attendee; when there is only one attendee other than the principal, use that attendee, otherwise prefer the attendee most relevant to the discussion. The ordinary direct target may be any source-identified attendee other than the principal. Use the stable delivery account for the selected attendee and do not require an explicit owner assignment for the ordinary summary recipient. Never choose the principal. Do not review each group member's individual disclosure authorization for ordinary business content. "
+            + "Prefer the business group selected from relevant group discussion and attendee-member matching for the sanitized ordinary summary. If complete discovery of relevant candidates finds no suitable group, send it by direct message to one source-identified meeting attendee; when there is only one attendee other than the principal, use that attendee, otherwise prefer the attendee most relevant to the discussion. The ordinary direct target may be any source-identified attendee other than the principal. Use the stable delivery account for the selected attendee and do not require an explicit owner assignment for the ordinary summary recipient. Never choose the principal. Do not review each group member's individual disclosure authorization for ordinary business content. "
             + MEETING_BUSINESS_GROUP_SCOPE
             + MEETING_ORDINARY_FOLLOW_UP_SCOPE
             + "The group's recent topics need not repeat this meeting's topic (a project group that discussed annotation statistics fits a meeting about acceptance sampling for the same project). "
@@ -703,8 +709,8 @@ def build_meeting_alignment_prompt(
 - 没有可共享的信息量：整场会议没有普通或敏感的实质结论、事项或行动，只剩空泛概述时，action=skip_no_content，不要发一条空话。
 不发送时 final_message 为空串、target 为 null、sensitive_private_messages 为 []，原因写入 audit_summary。
 {MEETING_BUSINESS_GROUP_SCOPE}
-- 业务内容返回 audience_scope=business，优先选择经过核验的业务群（target.kind=group）。如果完整搜索后没有合适业务群，从来源明确的参会人中选择一人，以 target.kind=direct 发送单聊；多人时优先选与讨论最相关者，不要求会议明确指派其负责决定或行动。使用 DWS 做群发现，以实际内容、业务目的和披露范围选择群；人数和群名称不决定群受众。已有稳定 ID 时直接使用。只有本人和一位账号未标注的通话对象时，用原始通话标题和完整上下文识别对方，在 target.title 写对方姓名或别名供服务查通讯录，direct_user_id 留空。该办法只用于普通总结。不得选择本人或因没有合适群而跳过本可发送的业务总结。
-- 会议标题只是线索。优先核对会议材料中明确提及或分享的讨论群，再从会议结论、行动项和负责人提炼业务主题与预期受众。审阅下方预置候选，同时使用原文中的中文业务词与英文术语分别搜索 DWS，搜索会议标题和核心议题对应的群消息；必要时按工作线、项目、交付对象或行动负责人交叉搜索。没有预置候选或首次搜索零命中，不等于业务群发现失败。
+- 业务内容返回 audience_scope=business，优先选择经过核验的业务群（target.kind=group）。如果完整核对相关候选后没有合适业务群，从来源明确的参会人中选择一人，以 target.kind=direct 发送单聊；多人时优先选与讨论最相关者，不要求会议明确指派其负责决定或行动。使用 DWS 做群发现，以实际内容、业务目的和披露范围选择群；人数和群名称不决定群受众。已有稳定 ID 时直接使用。只有本人和一位账号未标注的通话对象时，用原始通话标题和完整上下文识别对方，在 target.title 写对方姓名或别名供服务查通讯录，direct_user_id 留空。该办法只用于普通总结。不得选择本人或因没有合适群而跳过本可发送的业务总结。
+- 会议标题只是线索。优先核对会议材料中明确提及或分享的讨论群，再从会议结论、行动项和负责人提炼业务主题与预期受众。结合预置候选和实际业务用语检索相关讨论，必要时按工作线或负责人交叉搜索。没有预置候选或首次搜索零命中，不等于业务群发现失败。
 - 读取候选群讨论时，按会议和工作线选择明确的 RFC3339 时间范围，使用 `dws chat +chat-messages --group <会话ID> --start <开始> --end <结束> --order asc --page-all --no-reactions --format json`。需要更早的证据时分段读取。当前时间段只有在 `complete=true` 且 `hasMore=false` 时才算读完。
 - 对每个可能的群，核对群内讨论是否涉及同一工作线、行动承接情况，以及参会人与完整群成员的准确匹配。普通业务内容不要求逐一证明群成员的披露授权；普通业务群选群不逐一核实成员披露授权，无需为每个成员单独判断是否适合接收普通业务总结。为每个有效候选写清候选群的来源、业务承接关系、成员匹配和受众证据；排除仅名称相似、成员重合但业务不符的群。多个合理群按本次议题和行动的实际归属排序，不按群规模或搜索顺序决定。不得为完成发送而选择宽泛群。讨论摘录没有时间戳、群是否可发送（服务在投递时核验）都不是选群条件。
 - 在 audit_summary 写清实际内容、近期群讨论、业务承接依据和参会人成员匹配；缺少实质受众证据时明确记录缺口，不猜测接收人。普通业务单聊采用上述参会人规则。敏感私聊使用下文的独立规则。从发言人身份推断组织者不可作为投递依据，群不可发送时按参会人规则重新选择。
@@ -715,7 +721,7 @@ def build_meeting_alignment_prompt(
 - {MEETING_ORDINARY_FOLLOW_UP_SCOPE}
 - 给已有的钉钉评审邀请填 follow_up_calendar_references，核对议题、时间和参会人，从 follow_up_calendar 选 event_id。标题和时间由服务填入。已约的会议由原邀请承接，把应准备的材料写进群纪要的相应行动，勿另建参会或组织待办。
 - 明确约了后续评审但尚无邀请时，若 follow_up_calendar 已成功读取且覆盖该日期，给唯一核实的项目组织者建一条 organize_meeting 待办，请其安排钉钉会议并邀请相关人。follow_up_calendar=null 或日期未覆盖时，纪要记录待核实的安排。当前用户参加评审与组织评审是不同职责。
-- 有明确交付的工作、确需本人处理的决定分别填 follow_up_todos；参会负责人的 user_id 来自来源名册，姓名由服务带入。明确指派给未参会负责人的普通交付也填 follow_up_todos，kind=delivery，用通讯录 user_id 和 assignment_paragraphs 指向分工原文，标题仅写完成任务所需信息。听记姓名和通讯录不一致时，结合原分工、群内实际工作和历史消息中的称呼与 @ 对象核对，勿只重复搜索同一姓名或凭同音猜测。协调安排与实际交付是不同职责，待办给原文分工的执行人。比如负责人安排同事演示时，演示待办给同事。同一项交付已填待办时，勿再填一条普通跟进私聊。一对一通话仅凭语义确定对方时，把原文中有依据的分工写进普通纪要。{MEETING_TODO_DEADLINE_RULE}标题可直接执行，包含业务对象和交付或决定，勿合并独立事项。跟进只含普通业务信息，人员敏感内容仍走敏感私聊。已有邀请、例行知会及已完成事项无需待办。principal_notification 三项为历史字段，均留空。
+- 有明确交付的工作、确需本人处理的决定分别填 follow_up_todos；参会负责人的 user_id 来自来源名册，姓名由服务带入。明确指派给未参会负责人的普通交付也填 follow_up_todos，kind=delivery，用通讯录 user_id 和 assignment_paragraphs 指向分工原文，标题仅写完成任务所需信息。在已有 audit_summary 简述称呼与账号的关联。协调安排与实际交付是不同职责，待办给原文分工的执行人。比如负责人安排同事演示时，演示待办给同事。同一项交付已填待办时，勿再填一条普通跟进私聊。一对一通话仅凭语义确定对方时，把原文中有依据的分工写进普通纪要。{MEETING_TODO_DEADLINE_RULE}标题可直接执行，包含业务对象和交付或决定，勿合并独立事项。跟进只含普通业务信息，人员敏感内容仍走敏感私聊。已有邀请、例行知会及已完成事项无需待办。principal_notification 三项为历史字段，均留空。
 - 原听记可通过钉钉官方身份解析确认实际发言人，日历没列到的人也可以是已核实参会人。公开纪要中，原文明确指派的普通交付可在对应事项旁 @ 已核实的负责人；即使没参会，也将待办交给他本人。使用其已核实的通讯录名称对应 @。
 - ordinary_follow_up_messages 只填写有必要单独发送、且会议明确分配的普通行动。参会负责人以来源名册为准。未参会负责人使用通讯录中的稳定 user_id。用 assignment_paragraphs 选择载明分工的逐字稿 paragraph 编号，并在 audit_summary 写清身份核对和为什么总结未覆盖该负责人。普通提醒不得带敏感细节或暗示，无符合项填 []。
 - sensitive_private_messages[].target 必须是 direct，稳定 user_id 必须唯一匹配来源参会人，recipient_evidence 写明具体敏感内容与收件人的参与、决定或后续工作关系。
@@ -730,7 +736,7 @@ def build_meeting_alignment_prompt(
     if group_candidates:
         group_candidates_text = (
             "Before selecting effects, verify live full relevant discussion, full group roster, "
-            "and each member's actual authorization for this exact content. Layoff and workforce "
+            "and the intended audience for the content. Layoff and workforce "
             "reduction plans are sensitive even without names or counts. Business relevance, "
             "matching attendees, member precision and titles never establish permission. "
             "Candidate excerpts and prior deliveries "

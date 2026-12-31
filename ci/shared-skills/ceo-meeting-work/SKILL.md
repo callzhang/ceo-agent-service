@@ -54,6 +54,27 @@ meeting content. Use a supplied exact read command as given; use the loaded
 operation Skill to discover any additional operation required by this workflow.
 Do not infer meeting content from a title, preview, link, or stale conclusion.
 
+## Resolve ordinary assignments
+
+The meeting itself establishes the assignment. For a low-risk, reversible
+business task, resolve a spoken alias or transcription error using the full
+discussion, who normally owns the work, team relationships and prior mentions.
+When these point to one credible directory account, use its stable ID and
+the original assignment paragraphs even for an absent owner. Do not require
+another message repeating the assignment or an exact name match. Explain the
+connection briefly in the existing rationale. A similar sound alone is weak.
+
+If there are competing plausible recipients or contradictory facts, investigate
+the distinction that could change the decision. Avoid repeated requests for
+the same proof. Route routine uncertainty to the relevant colleague through
+the approved workflow. Reserve principal decisions for material choices only
+the principal can make. Never use this inference to authorize sensitive private
+disclosures, access changes, payments or commitments.
+
+Choose a group by the work it owns. An existing team can handle a new task
+without discussing its exact wording before. Check relevant alternatives and
+the chosen roster. Do not exhaust unrelated groups.
+
 ## Decide And Deliver
 
 Do not treat a silent meeting as an ordinary notification. Silence in the

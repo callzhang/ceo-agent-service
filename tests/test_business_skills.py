@@ -775,3 +775,11 @@ def test_codex_override_composes_selected_and_inlined_skills(tmp_path):
     paths = {entry["path"]: entry["enabled"] for entry in entries if "path" in entry}
     assert paths == {str(inline): True, str(selected): True, str(other): False}
     assert entries[-1] == {"name": "inline", "enabled": False}
+
+
+def test_meeting_skill_resolves_low_risk_assignments_from_context():
+    skill = (Path(__file__).resolve().parents[1] / "ci/shared-skills/ceo-meeting-work/SKILL.md").read_text()
+    assert "The meeting itself establishes the assignment" in skill
+    assert "one credible directory account" in skill
+    assert "competing plausible recipients" in skill
+    assert "sensitive private" in skill

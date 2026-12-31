@@ -823,8 +823,8 @@ def test_prompt_requires_content_based_group_discovery_before_direct_fallback():
     assert "会议标题只是线索" in prompt
     assert "优先核对会议材料中明确提及或分享的讨论群" in prompt
     assert "从会议结论、行动项和负责人提炼业务主题" in prompt
-    assert "使用原文中的中文业务词与英文术语分别搜索" in prompt
-    assert "搜索会议标题和核心议题对应的群消息" in prompt
+    assert "结合预置候选和实际业务用语检索相关讨论" in prompt
+    assert "完整核对相关候选后没有合适业务群" in prompt
     assert "核对群内讨论是否涉及同一工作线" in prompt
     assert "写清候选群的来源、业务承接关系、成员匹配和受众证据" in prompt
     assert "排除仅名称相似、成员重合但业务不符的群" in prompt
@@ -2433,3 +2433,21 @@ def test_planner_passes_stable_mention_identity_with_complete_transcript_to_audi
     ]
     assert decision.mention_names == []
     assert decision.follow_up_todos == []
+
+
+def test_planner_and_audit_resolve_low_risk_spoken_alias_without_duplicate_assignment():
+    routed = FakeRoutedMeetingExecution(_audit_result_json())
+    meeting = source()
+    decision = MeetingAlignmentDecision.model_validate(valid_send_decision())
+    MeetingAlignmentAgent(MeetingAlignmentCodexRunner(routed_execution=routed)).audit(
+        meeting, decision, run_id=9,
+    )
+    for prompt in (build_meeting_alignment_prompt(meeting, work_profile="", work_profile_source="test"),
+                   routed.calls[0]["prompt"]):
+        assert "会议原文就是分工依据" in prompt
+        assert "不要求其他系统重复记录这次指派" in prompt
+        assert "多个合理人选" in prompt
+        assert "仅凭同音" in prompt
+        assert "不扩大敏感私聊的收件范围" in prompt
+        assert "不要求遍历无关群" in prompt
+    assert "具体冲突或会改变决定的缺口" in routed.calls[0]["prompt"]
