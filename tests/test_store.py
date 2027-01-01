@@ -2533,7 +2533,7 @@ def test_reconciliation_candidate_scan_uses_receipt_lookup_indexes(
     with store._connect() as db:
         plan = db.execute(f"explain query plan {candidate_query}").fetchall()
     details = " ".join(str(row[3]) for row in plan)
-    assert "idx_action_receipts_action" in details
+    assert details.index("SEARCH runs ") < details.index("idx_action_receipts_action")
     assert "idx_actions_errors_reply_task_settlement" in details
     assert "SCAN " not in details
 

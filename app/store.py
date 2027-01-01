@@ -16094,20 +16094,23 @@ class AutoReplyStore(
                 )
                 {native_receipt_exclusion}
             """
+            # Pin the join order: resolve the latest run before looking up
+            # input-bound receipts for the small subset of failed runs.
             candidates = db.execute(
                 f"""
                 select tasks.id, tasks.execution_generation, runs.id as run_id,
                        runs.structured_error_json
-                from ({NATIVE_REPLY_TASK_CURRENT_SQL}) as tasks
-                join runs on runs.id=(
+                from tasks source
+                cross join runs on runs.id=(
                     select latest.id
                     from runs as latest
-                    where latest.task_id=tasks.id and latest.role in ('consumer','audit')
-                      and latest.execution_generation=tasks.execution_generation
+                    where latest.task_id=source.id and latest.role in ('consumer','audit')
+                      and latest.execution_generation=source.execution_generation
                     order by latest.id desc
                     limit 1
                 )
-                where tasks.status='done' and runs.status='failed'
+                cross join ({NATIVE_REPLY_TASK_CURRENT_SQL}) as tasks on tasks.id=source.id
+                where source.kind='reply' and source.status='done' and runs.status='failed'
                   {shared_exclusions}
                   {duplicate_settlement_exclusion}
                 order by tasks.id
