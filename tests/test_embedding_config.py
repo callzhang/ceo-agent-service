@@ -20,7 +20,7 @@ def test_embedding_uses_email_provider_config_without_a_hardcoded_key(monkeypatc
     monkeypatch.setenv("CEO_EMBEDDING_API_KEY", "old-generic-key")
 
     assert embedding_enabled() is False
-    assert embedding_base_url() == "https://embed.preseen.ai/v1"
+    assert embedding_base_url() == "https://llm-api.preseen.ai/v1"
     assert embedding_model() == "jinaai/jina-embeddings-v5-text-small"
     assert embedding_api_key() == ""
     assert embedding_timeout_seconds() == 120
@@ -53,9 +53,9 @@ def test_embedding_email_endpoint_and_timeout_are_normalized(monkeypatch):
 
 def test_embedding_client_accepts_openai_versioned_base_url():
     client = EmbeddingClient(
-        base_url="https://embed.preseen.ai/v1",
+        base_url="https://llm-api.preseen.ai/v1",
         model="jinaai/jina-embeddings-v5-text-small",
         api_key="secret",
     )
 
-    assert client.embeddings_url == "https://embed.preseen.ai/v1/embeddings"
+    assert client.embeddings_url == "https://llm-api.preseen.ai/v1/embeddings"

@@ -822,7 +822,8 @@ Agent 明确判定的照常处理，Agent 自己也不确定的才存为 `pendin
 保留邮件下轮重试，不伪装成待确认，也不当作模型拒绝交给 Agent。
 所有 Embedding 客户端统一读取 `CEO_EMAIL_EMBEDDING_URL`、`CEO_EMAIL_EMBEDDING_API_KEY`、
 `CEO_EMAIL_EMBEDDING_MODEL`、`CEO_EMAIL_EMBEDDING_TIMEOUT_SECONDS` 和
-`CEO_EMAIL_EMBEDDING_DISABLED`，代码不提供 API Key 默认值。
+`CEO_EMAIL_EMBEDDING_DISABLED`，代码不提供 API Key 默认值。请求走统一模型网关
+`https://llm-api.preseen.ai/v1/embeddings`，密钥是允许该 Embedding 模型的网关虚拟密钥。
 Embedding 微批错误保留原始异常链；定时扫描通过该链识别 HTTP 500/502/503/504/530、请求超时与连接中断（连接失败、读写中断、对端断开，包括 `httpx.RemoteProtocolError` 表示的响应前断连；HTTP 530 表示 Cloudflare 无法连接 Embedding 源站；链上有 TLS/认证等更深层原因时按其判定），沿用单账户最多 3 次、间隔 1/2 秒的既有退避。耗尽后仍保留本轮失败，由现有持续故障门槛决定 Attention；格式错误的 Embedding 响应及其他永久协议错误、认证、TLS 或本地错误不按临时上游故障重试。历史批处理允许 120 秒的 Embedding 请求期限；实时调用仍保持
 2 秒期限，历史回填不会因为实时低延迟预算而永久卡在同一封邮件。分类过程不擅自改变邮件原有已读状态。训练只在冻结的
 provider-folder snapshot 上离线、分阶段执行，shadow 模型不进入实时扫描。晋升只看最新一个候选自己携带的证据：
