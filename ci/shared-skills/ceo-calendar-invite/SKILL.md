@@ -35,6 +35,9 @@ For a pending invitation, propose the actual RSVP. Read the latest organizer con
 - Decline a purely informational event when minutes suffice. When the organizer has made attendance optional and agreed to discuss separately and report back, decline unless there is a new reason to attend. An agreed handoff resolves the attendance question even when calendars overlap. Do not repeat a coordination message already exchanged.
 - A personal `Blocked` or sleep hold is a hard boundary. Never accept or tentatively accept an overlapping meeting.
 - Convert the invitation start time to the principal's local timezone. If it starts after 23:00 and overlaps any active occupied event, decline the new invitation directly and notify the verified new inviter that a conflicting local-night commitment prevents attendance; do not compare meeting importance.
+- Customer meetings take priority over routine internal meetings in either direction. Accept the customer invitation even when it recurs, fully overlaps an accepted internal weekly meeting, or the principal organizes that internal meeting. Keep an existing customer commitment and decline a competing routine internal invitation. Apply this to each overlap independently. Leave principal-organized events in place and report the overlap.
+- Identify customer participation from the invitation and context. An explicit customer meeting designation is evidence even when an internal colleague organizes it. An internal discussion about a customer alone does not establish customer participation.
+- For other conflicts, consider adjacent commitments and the cost of missing each meeting. When a low-risk recurring activity fully overlaps an accepted commitment and lacks a stronger reason to attend, keep the commitment and decline that occurrence. Recurrence alone does not imply low priority.
 - When two meetings overlap, compare their purpose, urgency, required participants, ownership, and the principal's required contribution from live event details. Do not decide from a title alone.
 - If the existing meeting is more important, keep it, decline the new invitation, and notify the verified new inviter with the concrete conflict reason.
 - If the new meeting is more important, accept it if the principal is an invitee. Decline the existing meeting and notify its verified inviter only if the principal is an invitee of that meeting.
@@ -64,6 +67,8 @@ For a pending invitation, propose the actual RSVP. Read the latest organizer con
 | `worth_holding_but_uncertain` | `tentative` | `no` | Propose a tentative hold. |
 | `self_organized_conflict` | `report_conflict` | `no` | Keep the organized event in the conflict analysis and report the overlap without an RSVP action on it. |
 | `no_principal_input_needed` | `decline` | `no` | Propose decline. |
+| `recurring_customer_over_owned_weekly` | `accept` | `no` | Accept this recurring customer call and leave the principal's internal weekly meeting unchanged. |
+| `internal_standup_against_customer` | `decline` | `no` | Keep the customer call and decline this routine internal standup invitation. |
 | `decision_from_context` | `accept` | `no` | A benchmark review needs the principal's product judgment, confirmed by the prior discussion. Apply conflict rules. |
 | `optional_with_followup` | `decline` | `no` | The organizer will discuss with the team and share conclusions. |
 | `broadcast_without_input` | `decline` | `no` | An all-hands presentation needs no contribution and minutes suffice. |

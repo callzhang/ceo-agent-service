@@ -17841,7 +17841,8 @@ def test_calendar_revisits_changed_commitment_but_not_page_order(tmp_path, monke
     task = worker.store.claim_reply_tasks(1, now="2099-01-01 00:00:00")[0]
     assert "Client workshop" in task.trigger_text and "本人组织" in task.trigger_text
     assert "Travel" in task.trigger_text
-    assert "低风险" in task.trigger_text
+    assert "客户会优先于内部例会" in task.trigger_text
+    assert "默认保留原安排，拒绝本次邀请" not in task.trigger_text
     worker.store.complete_reply_task(task.id, expected_execution_generation=task.execution_generation)
     events.reverse()
     assert worker.produce_calendar_invites() == 0

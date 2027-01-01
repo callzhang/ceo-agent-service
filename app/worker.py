@@ -1138,10 +1138,8 @@ class DingTalkAutoReplyWorker:
                 if following:
                     when, title = min(following)
                     text += f"\n会后紧接的已接受安排：{title}（{when.isoformat()}）"
-                text += ("\n读回双方详情，结合前后行程判断缺席代价。低风险周期邀请与已接受的本人安排"
-                         "完全重叠，且没有需本人优先出席的新依据时，默认保留原安排，拒绝本次邀请。"
-                         "无需证明原安排不可改期或本次一定能另约。只处理本次，保留本人组织的日程，"
-                         "已通知过冲突就不再发消息。")
+                text += ("\n按 ceo-calendar-invite 核对双方详情和前后行程。客户会优先于内部例会。"
+                         "只处理本次，保留本人组织的日程，已通知过冲突就不再发消息。")
             if event.comments:
                 text += "\n日程评论：" + "\n".join(event.comments)
             if followup:

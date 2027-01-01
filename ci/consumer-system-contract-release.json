@@ -17,9 +17,9 @@
     {
       "source": "ci/shared-skills/ceo-calendar-invite/SKILL.md",
       "target": "skills/ceo-calendar-invite/SKILL.md",
-      "old_sha256": "19e879f31537aa223701ca6a78a7b8adf0a01912f65a2664c1466294f969a783",
-      "new_sha256": "9d950917c730fd0d57bc0f4695eed7cdf01a5f5ef09ecfce7ca470bf1c11f136",
-      "old_managed_sha256": "19e879f31537aa223701ca6a78a7b8adf0a01912f65a2664c1466294f969a783"
+      "old_sha256": "9d950917c730fd0d57bc0f4695eed7cdf01a5f5ef09ecfce7ca470bf1c11f136",
+      "new_sha256": "fae797a1b81cd60cd871c7eecfc46324105dc4e77c14ef6bd75203529ada6310",
+      "old_managed_sha256": "9d950917c730fd0d57bc0f4695eed7cdf01a5f5ef09ecfce7ca470bf1c11f136"
     },
     {
       "source": "ci/shared-skills/ceo-daily-report/SKILL.md",

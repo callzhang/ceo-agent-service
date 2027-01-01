@@ -29,6 +29,8 @@ def _skill_text() -> str:
         ("worth_holding_but_uncertain", "tentative", "no"),
         ("self_organized_conflict", "report_conflict", "no"),
         ("no_principal_input_needed", "decline", "no"),
+        ("recurring_customer_over_owned_weekly", "accept", "no"),
+        ("internal_standup_against_customer", "decline", "no"),
         ("decision_from_context", "accept", "no"),
         ("optional_with_followup", "decline", "no"),
         ("broadcast_without_input", "decline", "no"),
