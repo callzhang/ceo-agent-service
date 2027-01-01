@@ -17830,13 +17830,18 @@ def test_calendar_revisits_changed_commitment_but_not_page_order(tmp_path, monke
     )
     booked = invite.model_copy(update=dict(event_id="accepted", title="Client workshop",
         organizer_details={"self": True}, self_response_status="accepted"))
-    events = [invite, booked]
+    adjacent = booked.model_copy(update=dict(event_id="next", title="Travel",
+        start_time=(now + timedelta(hours=5)).isoformat(),
+        end_time=(now + timedelta(hours=6)).isoformat()))
+    events = [invite, booked, adjacent]
     def page(*, start, end, cursor):
         return dict(events=events if datetime.fromisoformat(start) == now else [], has_more=False)
     monkeypatch.setattr(dws, "list_calendar_events_page", page, raising=False)
     assert worker.produce_calendar_invites() == 1
     task = worker.store.claim_reply_tasks(1, now="2099-01-01 00:00:00")[0]
     assert "Client workshop" in task.trigger_text and "本人组织" in task.trigger_text
+    assert "Travel" in task.trigger_text
+    assert "低风险" in task.trigger_text
     worker.store.complete_reply_task(task.id, expected_execution_generation=task.execution_generation)
     events.reverse()
     assert worker.produce_calendar_invites() == 0

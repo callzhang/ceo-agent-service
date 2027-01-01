@@ -1123,10 +1123,25 @@ class DingTalkAutoReplyWorker:
                                     f"{booked.start_time} — {booked.end_time}）")
             if overlaps:
                 text += "\n同一时段已有安排：" + "；".join(overlaps)
-                text += ("\n读回双方详情，比较行程能否改期、替代成本和缺席后果。"
-                         "固定的对外行程与可另约的常规活动冲突时，通常应保留前者并拒绝后者。"
-                         "没有新紧急依据时，不必等对方回复才判断。本人组织的日程保持原状。"
-                         "已有冲突通知就复用，只处理本场出席状态。")
+                end = self._parse_calendar_time(event.end_time)
+                if end.tzinfo is None:
+                    end = end.replace(tzinfo=now.tzinfo)
+                following = []
+                for booked in commitments.values():
+                    when = self._parse_calendar_time(booked.start_time)
+                    if when is None or booked.self_response_status != "accepted":
+                        continue
+                    if when.tzinfo is None:
+                        when = when.replace(tzinfo=now.tzinfo)
+                    if end <= when <= end + timedelta(hours=2):
+                        following.append((when, booked.title))
+                if following:
+                    when, title = min(following)
+                    text += f"\n会后紧接的已接受安排：{title}（{when.isoformat()}）"
+                text += ("\n读回双方详情，结合前后行程判断缺席代价。低风险周期邀请与已接受的本人安排"
+                         "完全重叠，且没有需本人优先出席的新依据时，默认保留原安排，拒绝本次邀请。"
+                         "无需证明原安排不可改期或本次一定能另约。只处理本次，保留本人组织的日程，"
+                         "已通知过冲突就不再发消息。")
             if event.comments:
                 text += "\n日程评论：" + "\n".join(event.comments)
             if followup:
