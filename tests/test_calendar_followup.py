@@ -13,7 +13,7 @@ def test_followup_timing_and_series_identity():
     for when, start, msg in (
         (now + timedelta(hours=1), later, question),
         (now, now + timedelta(minutes=90), question),
-        (now, later, replace(question, replied=True)),
+        (now, later, replace(question, latest_message=12)),
     ):
         assert "Which topic?" in followup_text(question.key, "a", [msg], when, start)
     assert "Which topic?" in followup_text("calendar:a_2", "a", [question], now, later)
@@ -26,3 +26,19 @@ def test_calendar_list_preserves_series():
         "startTime": "2027-01-01T00:00:00Z", "endTime": "2027-01-01T01:00:00Z",
     })
     assert event.series_master_id == "series"
+
+
+def test_followup_reopens_on_new_message_and_deadlines_without_per_tick_churn():
+    now = datetime.now(timezone.utc)
+    question = Clarification("calendar:a_1", 7, now - timedelta(hours=2), "Which topic?", 41)
+    start = now + timedelta(days=3)
+
+    def render(at, message):
+        return followup_text("calendar:a_2", "a", [message], at, start, ["earlier accepted"])
+
+    initial = render(now, question)
+    assert "earlier accepted" in initial
+    assert render(now + timedelta(minutes=5), question) == initial
+    assert render(now, replace(question, latest_message=42)) != initial
+    assert len({initial, render(start - timedelta(hours=20), question),
+                render(start - timedelta(hours=1), question)}) == 3

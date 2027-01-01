@@ -1033,6 +1033,7 @@ class DingTalkAutoReplyWorker:
         cursor = ""
         cursors: set[str] = set()
         invitations: dict[str, DwsCalendarEvent] = {}
+        decisions: dict[str, dict[datetime, str]] = {}
         while True:
             page = self.dws.list_calendar_events_page(
                 start=now.isoformat(timespec="seconds"),
@@ -1040,6 +1041,11 @@ class DingTalkAutoReplyWorker:
                 cursor=cursor,
             )
             for event in page["events"]:
+                if (event.series_master_id and self._calendar_event_is_active(event)
+                        and event.self_response_status in {"accepted", "tentative", "declined"}):
+                    previous = self._parse_calendar_time(event.start_time)
+                    if previous is not None and previous.tzinfo is not None:
+                        decisions.setdefault(event.series_master_id, {})[previous] = event.self_response_status
                 if (event.self_response_status != "needsAction"
                         or not self._calendar_event_is_active(event)
                         or event.is_organized_by(principal)):
@@ -1072,7 +1078,12 @@ class DingTalkAutoReplyWorker:
             start = self._parse_calendar_time(event.start_time)
             if start is not None and start.tzinfo is None:
                 start = start.replace(tzinfo=now.tzinfo)
-            followup = followup_text(key, series, messages, now, start)
+            prior = [
+                f"{when.isoformat()} {status}"
+                for when, status in sorted(decisions.get(series, {}).items())
+                if start is not None and when < start
+            ]
+            followup = followup_text(key, series, messages, now, start, prior[-3:])
             if followup is None:
                 continue
             text = (
