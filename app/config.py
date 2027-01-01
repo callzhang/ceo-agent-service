@@ -425,11 +425,11 @@ def repository_upgrade_enabled() -> bool:
 def embedding_base_url() -> str:
     endpoint = os.getenv(
         "CEO_EMAIL_EMBEDDING_URL",
-        "https://embed.preseen.ai/v1/embeddings",
+        "https://llm-api.preseen.ai/v1/embeddings",
     ).strip().rstrip("/")
     if endpoint.endswith("/embeddings"):
         endpoint = endpoint[: -len("/embeddings")]
-    return endpoint or "https://embed.preseen.ai/v1"
+    return endpoint or "https://llm-api.preseen.ai/v1"
 
 
 def embedding_model() -> str:

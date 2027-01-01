@@ -1059,7 +1059,8 @@ The GPU4 check requires `CEO_LIVE_EMAIL_EMBEDDING_E2E=1` plus the normal
 `EmailEmbeddingClient.from_environment` variables. All Embedding clients use the same
 `CEO_EMAIL_EMBEDDING_URL`, `CEO_EMAIL_EMBEDDING_API_KEY`, `CEO_EMAIL_EMBEDDING_MODEL`,
 `CEO_EMAIL_EMBEDDING_TIMEOUT_SECONDS`, and `CEO_EMAIL_EMBEDDING_DISABLED` configuration.
-There is no API-key default in code. The cached check
+There is no API-key default in code. Requests go through the model gateway,
+`https://llm-api.preseen.ai/v1/embeddings`, with a gateway virtual key that allows the embedding model. The cached check
 runs the same normalized message through the warmed production `PromotedEmailClassifierRuntime`,
 including normalization, cache lookup, description-aware MLP head, and result validation, and proves
 cache hits before requiring P95 below 100 ms. Distinct uncached GPU requests require P95 below 500 ms.
