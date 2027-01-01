@@ -471,29 +471,32 @@ class _TaskQueueAdapter(_LedgerClaimLifecycle):
                             oldest_available_at=_source_time(str(oldest), fallback=now) if oldest else None)
 
     def claim(self, now: datetime, *, owner: str, owner_pid: int | None = None,
-              lease: timedelta) -> DispatchEnvelope | None:
+              lease: timedelta, live_only: bool = False) -> DispatchEnvelope | None:
         owner_pid = os.getpid() if owner_pid is None else owner_pid
         _validate_claim(owner, lease)
         now_text = _sqlite_time(now)
         eligible, params = self._due(now_text)
         ready = self._ready_at()
+        replay = "0"
+        if self.name in ("meeting", "reply"):
+            replay = ("(task.status='retry' or task.attempts>0 or "
+                      "exists(select 1 from runs prior where prior.task_id=task.id))")
+            if self.name == "reply":
+                # A revised, live invitation remains time-sensitive.
+                replay = f"({replay} and task.conversation_id not glob 'calendar:*')"
+        if live_only:
+            eligible += " and not " + replay
 
         def candidate(db):
             def fetch_page(after, limit):
                 keyset, keys = "", []
                 if after is not None:
-                    if self.kind == "meeting_alignment":
-                        keyset = " and (" + ready + ">datetime(?) or (" + ready + "=datetime(?) and task.id>?))"
-                        keys = [after["ready_at"], after["ready_at"], after["id"]]
-                    else:
-                        keyset, keys = " and task.id>?", [after["id"]]
-                elif self.kind != "meeting_alignment":
-                    # The source adapters start their public ID keyset at zero.
-                    keyset, keys = " and task.id>?", [0]
+                    keyset = f" and ({replay},{ready},task.id) > (?,?,?)"
+                    keys = [after["replay"], after["ready_at"], after["id"]]
                 return db.execute(
-                    "select task.*," + ready + " as ready_at "
+                    f"select task.*,{ready} as ready_at,{replay} as replay "
                     f"from ({self.source}) task where "
-                    + eligible + keyset + " order by " + ready + ",task.id limit ?",
+                    + eligible + keyset + " order by replay,ready_at,task.id limit ?",
                     (*params, *keys, limit)).fetchall()
             return _scan_claimable_candidate(fetch_page, now=now_text, owner_alive=self.owner_alive)
 

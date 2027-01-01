@@ -2486,3 +2486,44 @@ def test_reply_lease_completion_compacts_deferred_settled_input(tmp_path, schedu
     settled = store.get_reply_task(task.id)
     assert settled is not None and settled.input_compacted
     assert settled.trigger_text == ""
+
+
+def test_live_meeting_precedes_old_retry_and_reserved_slot_stays_free(tmp_path):
+    store = _store(tmp_path)
+    old = _meeting(store)
+    store.update_meeting_alignment_job(old, status="retry", available_at="")
+    fresh = store.upsert_meeting_alignment_job(
+        meeting_id="new", title="Live", source_json="{}", participants_json="[]",
+        ended_at=NOW.isoformat(), eligible_at=NOW.isoformat(), status="pending",
+    )
+    adapter = MeetingQueueAdapter(store)
+    opts = dict(owner="test", lease=timedelta(minutes=5))
+    assert adapter.claim(NOW, **opts).source_id == str(fresh)
+    assert adapter.claim(NOW, live_only=True, **opts) is None
+    assert adapter.claim(NOW, **opts).source_id == str(old)
+
+
+def test_dispatcher_keeps_shared_slot_for_new_invitation_during_meeting_replay(tmp_path):
+    store = _store(tmp_path)
+    for key in ("old", "older"):
+        store.upsert_meeting_alignment_job(
+            meeting_id=key, title=key, source_json="{}", participants_json="[]",
+            ended_at=NOW.isoformat(), eligible_at=NOW.isoformat(), status="retry",
+        )
+    executor = _RecordingExecutor()
+    dispatcher = ConsumerDispatcher(
+        adapters=(MeetingQueueAdapter(store), ReplyQueueAdapter(store)),
+        consumers=dict.fromkeys(("meeting", "reply"), lambda *args: None),
+        executors=dict.fromkeys(("meeting", "reply"), executor),
+        max_in_flight={"meeting": 3, "reply": 3},
+        shared_capacity_adapters=frozenset({"meeting", "reply"}), shared_max_in_flight=2,
+        owner="test", lease=timedelta(minutes=5),
+    )
+    assert dispatcher.dispatch_available(NOW, limit=3) == 1
+    assert store.enqueue_reply_task(
+        conversation_id="calendar:live", conversation_title="Daily",
+        single_chat=False, trigger_message_id="calendar:live",
+        trigger_create_time=NOW.isoformat(), trigger_sender="Alex", trigger_text="Invite",
+    )
+    assert dispatcher.dispatch_available(NOW, limit=3) == 1
+    assert [e.adapter_name for _, e in executor.submissions] == ["meeting", "reply"]

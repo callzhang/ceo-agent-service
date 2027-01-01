@@ -1029,6 +1029,22 @@ class DingTalkAutoReplyWorker:
         if max_tasks == 0 or not self.feature_registry.feature_enabled("calendar_invite"):
             return None
         now = self._now().astimezone(DINGTALK_MESSAGE_TIME_ZONE)
+        queued = self._scan_invite_window(now, 0, max_tasks)
+        self.store.set_service_state(CALENDAR_INVITE_FAST_PATH_CHECKED_AT_STATE_KEY, now.astimezone(timezone.utc).isoformat())
+        if max_tasks is None or queued < max_tasks:
+            # Commit nearby invitations first. Advance only after a complete
+            # page chain so a provider outage never loses a window.
+            state_key = "calendar_invites_distant_window"
+            window = int(self.store.get_service_state(state_key) or 1)
+            remaining = None if max_tasks is None else max_tasks - queued
+            added = self._scan_invite_window(now, window, remaining)
+            queued += added
+            if remaining is None or added < remaining:
+                self.store.set_service_state(state_key, str(window % 26 + 1))
+        return queued
+
+    def _scan_invite_window(self, now: datetime, window: int, max_tasks: int | None) -> int:
+        lower = now + timedelta(days=14 * window)
         principal = self.store.get_current_user_id() or ""
         cursor = ""
         cursors: set[str] = set()
@@ -1036,8 +1052,8 @@ class DingTalkAutoReplyWorker:
         decisions: dict[str, dict[datetime, str]] = {}
         while True:
             page = self.dws.list_calendar_events_page(
-                start=now.isoformat(timespec="seconds"),
-                end=(now + timedelta(days=14)).isoformat(timespec="seconds"),
+                start=lower.isoformat(timespec="seconds"),
+                end=(lower + timedelta(days=14)).isoformat(timespec="seconds"),
                 cursor=cursor,
             )
             for event in page["events"]:
@@ -1055,6 +1071,10 @@ class DingTalkAutoReplyWorker:
                     raise ValueError("pending calendar invitation missing event ID or end time")
                 if end.tzinfo is None:
                     end = end.replace(tzinfo=now.tzinfo)
+                # Long-running series are expanded into many instances by
+                # DingTalk. Handle them in the rolling near window only.
+                if window and event.series_master_id:
+                    continue
                 if end > now:
                     invitations[event.event_id] = event
             if page["has_more"] is False:
@@ -1091,6 +1111,8 @@ class DingTalkAutoReplyWorker:
                 f"组织者：{event.organizer}\n{event.description}\n"
                 "请核对已有沟通，按当前日程作出参会决定，避免重复追问或回复。"
             ).strip()
+            if event.comments:
+                text += "\n日程评论：" + "\n".join(event.comments)
             if followup:
                 text += "\n" + followup
             trigger = DingTalkMessage(
@@ -1114,7 +1136,6 @@ class DingTalkAutoReplyWorker:
                 queued += 1
                 if max_tasks is not None and queued >= max_tasks:
                     break
-        self.store.set_service_state(CALENDAR_INVITE_FAST_PATH_CHECKED_AT_STATE_KEY, now.astimezone(timezone.utc).isoformat())
         return queued
 
     def produce_once(

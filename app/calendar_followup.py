@@ -62,6 +62,9 @@ def followup_text(key, series, messages, now, start, precedents=()):
             return None
         context.append(f"跟进本场已发询问 #{own.receipt}：{own.question}")
 
+        if now >= own.sent + timedelta(hours=1):
+            context.append("询问已满一小时。低风险日程形式未定但值得保留且无冲突时可暂定。"
+                           "有冲突时比较已有承诺和本场所需贡献，复用已送达的协调说明，不重复发消息。")
         context.append("核对邀请人的最新回复并作出本场参会决定。不要重复询问。")
     relevant = [m for m in messages if m.key == key or (series and m.key.startswith(f"calendar:{series}_"))]
     if relevant:

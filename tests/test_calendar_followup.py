@@ -42,3 +42,15 @@ def test_followup_reopens_on_new_message_and_deadlines_without_per_tick_churn():
     assert render(now, replace(question, latest_message=42)) != initial
     assert len({initial, render(start - timedelta(hours=20), question),
                 render(start - timedelta(hours=1), question)}) == 3
+
+
+def test_unanswered_invite_gets_distinct_stable_deadline_and_reply_revisions():
+    now = datetime.now(timezone.utc)
+    q = Clarification("calendar:a", 9, now - timedelta(hours=3), "Format?", True)
+    start = now + timedelta(hours=4)
+    def render(at, message=q):
+        return followup_text(q.key, "", [message], at, start)
+    assert render(now) == render(now + timedelta(minutes=1))
+    assert render(now) != render(start - timedelta(hours=1))
+    assert render(now) != render(now, replace(q, latest_message=99))
+    assert "暂定" in render(now)

@@ -142,8 +142,24 @@ class ConsumerDispatcher:
             if not self._reserve_capacity(adapter.name):
                 empty_in_row += 1
                 continue
+            # Reserve the final pool or shared slot for live work. A single
+            # worker still drains retries when no live item is due.
+            from app.dispatcher.adapters import MeetingQueueAdapter, ReplyQueueAdapter
+
+            options = {}
+            if isinstance(adapter, (MeetingQueueAdapter, ReplyQueueAdapter)) and adapter.name in ("reply", "meeting"):
+                with self._capacity_lock:
+                    limit_for_pool = self.max_in_flight[adapter.name]
+                    pool_full = limit_for_pool > 1 and self._in_flight[adapter.name] == limit_for_pool
+                    shared_full = (
+                        adapter.name in self.shared_capacity_adapters
+                        and (self.shared_max_in_flight or 0) > 1
+                        and self._shared_in_flight == self.shared_max_in_flight
+                    )
+                options["live_only"] = pool_full or shared_full
             envelope = adapter.claim(
                 now,
+                **options,
                 owner=self.owner,
                 owner_pid=self.owner_pid,
                 lease=self.lease,

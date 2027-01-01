@@ -17795,3 +17795,24 @@ def test_direct_calendar_scan_series_and_clarification_followup(tmp_path, monkey
     following = worker.store.claim_reply_tasks(1, now="2099-01-01 00:00:00")[0]
     assert following.id != task.id and "同系列已发询问" in following.trigger_text
     assert worker.produce_calendar_invites() == 0
+
+
+def test_calendar_scans_near_first_and_rotates_distant_windows(tmp_path, monkeypatch):
+    dws = FakeDws([], {})
+    worker = make_worker(tmp_path, dws, FakeCodex([]), monkeypatch)
+    now = worker._now()
+    calls = []
+    event = DwsCalendarEvent(
+        event_id="far", title="Remote", organizer="Alex",
+        start_time=(now + timedelta(days=16)).isoformat(),
+        end_time=(now + timedelta(days=16, hours=1)).isoformat(),
+        status="confirmed", self_response_status="needsAction",
+    )
+    def page(*, start, end, cursor):
+        offset = (datetime.fromisoformat(start) - now).days
+        calls.append(offset)
+        return dict(events=[event] if offset == 14 else [], has_more=False)
+    monkeypatch.setattr(dws, "list_calendar_events_page", page, raising=False)
+    assert worker.produce_calendar_invites() == 1
+    assert worker.produce_calendar_invites() == 0
+    assert calls == [0, 14, 0, 28]
