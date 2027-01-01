@@ -17816,3 +17816,29 @@ def test_calendar_scans_near_first_and_rotates_distant_windows(tmp_path, monkeyp
     assert worker.produce_calendar_invites() == 1
     assert worker.produce_calendar_invites() == 0
     assert calls == [0, 14, 0, 28]
+
+
+def test_calendar_revisits_changed_commitment_but_not_page_order(tmp_path, monkeypatch):
+    dws = FakeDws([], {})
+    worker = make_worker(tmp_path, dws, FakeCodex([]), monkeypatch)
+    now = worker._now()
+    invite = DwsCalendarEvent(
+        event_id="new", title="Recurring review", organizer="Alex",
+        start_time=(now + timedelta(hours=3)).isoformat(),
+        end_time=(now + timedelta(hours=4)).isoformat(),
+        status="confirmed", self_response_status="needsAction",
+    )
+    booked = invite.model_copy(update=dict(event_id="accepted", title="Client workshop",
+        organizer_details={"self": True}, self_response_status="accepted"))
+    events = [invite, booked]
+    def page(*, start, end, cursor):
+        return dict(events=events if datetime.fromisoformat(start) == now else [], has_more=False)
+    monkeypatch.setattr(dws, "list_calendar_events_page", page, raising=False)
+    assert worker.produce_calendar_invites() == 1
+    task = worker.store.claim_reply_tasks(1, now="2099-01-01 00:00:00")[0]
+    assert "Client workshop" in task.trigger_text and "本人组织" in task.trigger_text
+    worker.store.complete_reply_task(task.id, expected_execution_generation=task.execution_generation)
+    events.reverse()
+    assert worker.produce_calendar_invites() == 0
+    events.remove(booked)
+    assert worker.produce_calendar_invites() == 1

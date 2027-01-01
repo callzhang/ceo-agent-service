@@ -1049,6 +1049,7 @@ class DingTalkAutoReplyWorker:
         cursor = ""
         cursors: set[str] = set()
         invitations: dict[str, DwsCalendarEvent] = {}
+        commitments: dict[str, DwsCalendarEvent] = {}
         decisions: dict[str, dict[datetime, str]] = {}
         while True:
             page = self.dws.list_calendar_events_page(
@@ -1057,6 +1058,9 @@ class DingTalkAutoReplyWorker:
                 cursor=cursor,
             )
             for event in page["events"]:
+                if (event.event_id and self._calendar_event_is_active(event)
+                        and event.self_response_status in {"accepted", "tentative"}):
+                    commitments[event.event_id] = event
                 if (event.series_master_id and self._calendar_event_is_active(event)
                         and event.self_response_status in {"accepted", "tentative", "declined"}):
                     previous = self._parse_calendar_time(event.start_time)
@@ -1111,6 +1115,18 @@ class DingTalkAutoReplyWorker:
                 f"组织者：{event.organizer}\n{event.description}\n"
                 "请核对已有沟通，按当前日程作出参会决定，避免重复追问或回复。"
             ).strip()
+            overlaps = []
+            for _, booked in sorted(commitments.items()):
+                if self._calendar_events_conflict(event, booked):
+                    role = "本人组织" if booked.is_organized_by(principal) else "受邀"
+                    overlaps.append(f"{booked.title}（{role}，{booked.self_response_status}，"
+                                    f"{booked.start_time} — {booked.end_time}）")
+            if overlaps:
+                text += "\n同一时段已有安排：" + "；".join(overlaps)
+                text += ("\n读回双方详情，比较行程能否改期、替代成本和缺席后果。"
+                         "固定的对外行程与可另约的常规活动冲突时，通常应保留前者并拒绝后者。"
+                         "没有新紧急依据时，不必等对方回复才判断。本人组织的日程保持原状。"
+                         "已有冲突通知就复用，只处理本场出席状态。")
             if event.comments:
                 text += "\n日程评论：" + "\n".join(event.comments)
             if followup:
@@ -4985,7 +5001,11 @@ class DingTalkAutoReplyWorker:
         existing_end = DingTalkAutoReplyWorker._parse_calendar_time(existing.end_time)
         if not all((invite_start, invite_end, existing_start, existing_end)):
             return False
-        return invite_start < existing_end and existing_start < invite_end
+        def local_time(value):
+            return value if value.tzinfo else value.replace(tzinfo=DINGTALK_MESSAGE_TIME_ZONE)
+
+        return (local_time(invite_start) < local_time(existing_end)
+                and local_time(existing_start) < local_time(invite_end))
 
     @staticmethod
     def _calendar_event_blocks_time(event: DwsCalendarEvent) -> bool:
