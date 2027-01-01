@@ -231,13 +231,12 @@ def test_retry_api_path_settles_current_sent_task_without_constructing_sender(mo
 
 
 @pytest.mark.parametrize("readback_matches", [True, False])
-def test_sender_recovery_settles_sent_failed_task_only_after_exact_readback(
+def test_sent_failed_task_settles_only_after_exact_readback(
     tmp_path, readback_matches,
 ):
     from datetime import datetime, timedelta, timezone
 
     from app import task_entity_storage
-    from app.wechat import service
     from tests.wechat.support import reviewed_wechat_delivery_fixture, wechat_account as _account
 
     store, task, row, action, prepared = reviewed_wechat_delivery_fixture(tmp_path)
@@ -259,7 +258,7 @@ def test_sender_recovery_settles_sent_failed_task_only_after_exact_readback(
     )
     reader = _Reader([message])
 
-    service.recover_before_sender(store, reader, account=_account())
+    wechat_reconciliation.reconcile_sent_wechat_tasks(store, reader, _account())
 
     assert store.get_reply_task(task.id).status == ("done" if readback_matches else "failed")
     assert store.get_wechat_delivery_by_id(delivery_id).status == "sent"
@@ -267,7 +266,7 @@ def test_sender_recovery_settles_sent_failed_task_only_after_exact_readback(
     assert bool(evidence) is readback_matches
     if readback_matches:
         assert 'out-1' in evidence.detail
-        service.recover_before_sender(store, reader, account=_account())
+        wechat_reconciliation.reconcile_sent_wechat_tasks(store, reader, _account())
         assert len(reader.calls) == 1
 
 

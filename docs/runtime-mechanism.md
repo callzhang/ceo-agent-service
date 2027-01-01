@@ -3,6 +3,7 @@
 ### 本人交接选项与反馈闭环
 
 任何 `handoff_*` 交接在显示给本人前都必须有 1 到 3 个当前事项选项。本人可以选择一个，也可以填写自定义处理要求和反馈。系统保存选择或文字的原始内容，使用现有人工重跑入口建立新的执行代次，并把反馈作为下一代 Agent 的输入证据。选项只影响当前事项，不会未经单独确认改变可复用规则。交接源 Attempt 保留历史事实，后续代次按正常 Consumer、Audit、执行和回执流程推进，防止重复发送。
+交接必须以 target 的会话 ID 和消息 ID 指向原钉钉消息；evidence_refs 建议写 `message:<message_id>`，只写消息 ID 也接受，不因写法不同拒绝。
 
 安装向导和组织通讯录缓存分别由各自的存储模块负责。运行时 Skill 的配置版本、启用绑定和加载回执由 `app/runtime_skill_store.py` 管理。调用沿用原 Store 接口及连接和事务入口。
 
@@ -18,7 +19,7 @@
 
 Attempt HTML／JSON详情只接受当前公开Attempt ID；不再把Actions物理ID转换成公开ID或重定向。History链接沿用公开身份。旧service-bugfix候选的生产／查询入口及DTO已退休，其唯一历史记录保留在原存储中，不形成当前待执行任务。同步outbox与跟进回执的应用读取只保留真实运行调用；单元测试使用测试目录内的当前投影窄查询，不在应用中保留测试专用DAO。 Run 按原生 ID 读取；memory 写入事件保留现行写入与重建，测试按当前投影读取。同步和任务投递的测试造数放在测试支持层，不保留测试专用应用写入口。
 
-Derek于2026-10-24批准分阶段退役历史迁移链：部署路径 `prepare_database_schema_release` 只处理当前 Store／Email 版本、Store `2026-10-29.2`→`2026-10-30.1` 的 Email Action 所有权迁移、Store `2026-10-30.1`→`2026-12-16.1` 的 business/task kind 枚举退役迁移（见下），以及仅 Email 变化的发布；其他版本一律以 `Store schema release needs a verified inverse for this transition` 或 `unsupported current Action source schema; explicit paired release required` 拒绝，较旧提交不再有自动逆迁。部署进度 DAO（`ExistingSchemaUpgradeStateStore`）只接受 Email 账本版本 52／53／54，Email 51 及更早的账本报 `unsupported committed Email schema role`。
+Derek于2026-10-24批准分阶段退役历史迁移链：部署路径 `prepare_database_schema_release` 只处理当前 Store／Email 版本、Store `2026-10-30.1`→`2026-12-16.1` 的 business/task kind 枚举退役迁移（见下），以及仅 Email 变化的发布；其他版本一律以 `Store schema release needs a verified inverse for this transition` 或 `unsupported current Action source schema; explicit paired release required` 拒绝，较旧提交不再有自动逆迁。部署进度 DAO（`ExistingSchemaUpgradeStateStore`）只接受 Email 账本版本 52／53／54，Email 51 及更早的账本报 `unsupported committed Email schema role`。
 
 Derek于2026-12-16批准通用数据结构方向："应该做到非常通用的数据结构，不至于一个新的 connector 或者渠道就要改 schema"。第一步（`app/business_task_kind_enum_release.py`，Store `2026-10-30.1`→`2026-12-16.1`）去掉了 `business.record_type` 和 `tasks.kind` 上封闭的 `CHECK(... IN (...))` 枚举，改由 Python 侧 kind 注册表把关：`business` 的非 candidate kind 走 `app/business_legacy_fields.py` 的 `CURRENT_BUSINESS_FIELDS`，candidate kind 走 `app/business_candidate_definitions.py` 的 `CANDIDATE_KINDS`（两者已存在，未新增）；`tasks.kind` 新增 `app/task_entity_storage.py` 的 `TASK_KINDS`，在 `create_task()` 里校验。每个现有 kind 的生成列、按 kind 的 CHECK 校验块、索引、外键、触发器全部保留不动——只去掉了那两条总览式枚举 CHECK，和 `delivery_channel` 列（`4f9a58288`）的先例同一思路。之后新增一个 kind（或连接新 connector/渠道）只需要在对应 Python 注册表里加一项，不再需要动 DDL 或走一次 schema 迁移。
 
@@ -45,7 +46,7 @@ Meeting 的业务结果由 `task_results` 中的 `(task_id, result_kind)` 唯一
 
 Reply Attempt 的摘要与独立原因使用当前同一 owner 编码；相同文本不重复保存，空字符串不同于缺省引用。完全一致的 session/start/end 三元组只引用精确的终态 Run，其他三元组保留在 Attempt。读取通过当前固定投影按类型解析引用，保留原 TEXT／INTEGER 比较亲和性与 BLOB／非数字值；没有按旧 schema、route 或历史类型回退。条件更新在原有事务／CAS 内还原旧事实后修改，再归一存储，仍只执行一次实际 Action 更新。Email、定时和消息三种编排终结调用都传一个最终摘要与 Run 身份；不重复传送 Run 的来源字段。
 
-显式发布只支持准确 Store29.2／Email54 源到 Store30.1／Email54。直接 Email Action 的 classification、account 和当前 operation 参数由精确不可变 Plan 持有；共同 Action 不存这些重复字段。发布预检逐行比较源值及类型并拒绝不一致，逆迁从精确 Plan 还原这些字段，包括迁移后新增记录；其余 payload、身份、分配水位及 FK 异常集合保留。Action JSON 对象键顺序不是业务事实。旧29.1→29.2转换器及其专用夹具／工具随发布窗口退休，运行时初始化只接受当前声明。
+直接 Email Action 的 classification、account 和当前 operation 参数由精确不可变 Plan 持有；共同 Action 不存这些重复字段。Action JSON 对象键顺序不是业务事实。已完成的 Store29.2→30.1 转换器及其专用夹具／工具随发布窗口退休，运行时初始化只接受当前声明。
 
 业务会议总结的私聊显示名由当前名册提供。仅在显示名去掉标点和空白后唯一匹配、且稳定用户 ID 一致时，Consumer 才采用名册原显示名。普通私聊与敏感附录均使用这条规则，继续由现有目标校验和独立 Audit 审核。
 
@@ -1323,9 +1324,9 @@ Reader 会把 WeChat 共享文章的标题、摘要和 URL 解码为文本，因
 
 任务工作进程在 Supervisor 未要求退出时中止，Supervisor 在自动重启前记录进程故障。连续启动失败沿用首次故障的时间。替换进程首次成功完成派发检查后关闭进程故障。已有调度扫描故障以原调度、触发 ID 和冻结命令定位。只有同一配置命令之后完成的执行才关闭原故障。暂时性故障仍按既有重试及持续时间判断何时报告。
 
-默认业务生产任务通过稳定 migration key 幂等 seed，共 12 个（9 个服务命令；CEO 日报、CEO 管理周报和 OKR 管理周报是 Agent 任务）：邮件、钉钉消息、钉钉日历邀请、每小时
+默认业务生产任务通过稳定 migration key 幂等 seed，共 13 个（9 个服务命令；CEO 日报、CEO 管理周报、OKR 管理周报和听记长期记忆整理是 Agent 任务）：邮件、钉钉消息、钉钉日历邀请、每小时
 `:30` 的“恢复近期 DingTalk 消息”、会议、OA、会议行动项、听记权限申请、CEO 日报、CEO 管理周报、每周 OKR，以及每天
-`20:00`（`Asia/Shanghai`）的 AI 听记同步；清单以 `app/agent_cron/seeds.py` 为准。服务命令任务不创建 Agent run，旧的 producer timing loops
+`20:00`（`Asia/Shanghai`）的 AI 听记同步，以及每 10 分钟的“整理会议纪要并写入长期记忆”；清单以 `app/agent_cron/seeds.py` 为准。服务命令任务不创建 Agent run，旧的 producer timing loops
 已移除。以 Agent 形式创建的旧 `dingtalk-message-check-v1`、会议、OA、工作来源和
 `ceo-minutes-sync-daily-v1` 在启动时原地转换为命令形式（保留名称、Cron、时区和启用状态，已删除的不动）。
 仓库已退役的调度（`RETIRED_MIGRATION_KEYS`）在启动时走控制台同一软删除入口。调度和运行记录保留，运行仍可在 History 追溯。删除、启动恢复和在途命令结束时依据真实退役状态以及原失败触发的精确调度与事件身份关闭内部命令故障。暂停的调度仍保留未解决故障。
@@ -2454,7 +2455,7 @@ input_sha256、input_bytes、identity_sha256 及来源引用。完成后重新�
 分类的零值 legacy_processed_without_plan 和计划的零值 legacy_serialization_pre_v16
 已退休；新 processed 分类必须有准确当前计划。已完成的 Store28.5→29.1 发布曾检验中性数据与身份并转换三张表；其转换器已退休。
 计划的缺失授权快照保留为缺失，不转换成空的 v2 授权。当前显式发布支持精确
-Store29.2→30.1，运行时只接受当前 Store30.1 声明；不重新连接已关闭的更早自动迁移链。
+Store 2026-10-30.1→2026-12-16.1，运行时只接受当前 Store 2026-12-16.1 声明；不重新连接已关闭的更早自动迁移链。
 
 冻结迁移来源的测试夹具将建表、索引／触发器与来源标记写入置于同一原有事务中，避免逐条 DDL 自动提交及失败时遗留部分 schema。冻结 SQL、行值和迁移／回退断言保持不变；正式 gate 继续完整覆盖，600 秒／2 GB 上限不变。
 

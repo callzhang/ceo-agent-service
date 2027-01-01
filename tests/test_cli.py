@@ -4071,7 +4071,7 @@ def test_main_initializes_runtime_routes_before_rerun_message(
     monkeypatch.setattr(
         cli,
         "initialize_agent_runtime_routes",
-        lambda settings: calls.append("initialize"),
+        lambda settings, *, force_probe: calls.append(("initialize", force_probe)),
     )
     monkeypatch.setattr(
         cli,
@@ -4081,7 +4081,8 @@ def test_main_initializes_runtime_routes_before_rerun_message(
 
     cli.main()
 
-    assert calls == ["initialize", "rerun"]
+    # A historical rerun must not wait for a fresh runtime probe.
+    assert calls == [("initialize", False), "rerun"]
 
 
 def test_parser_supports_send_attempt_command():
@@ -7182,6 +7183,12 @@ def test_run_service_starts_cron_dispatcher_without_legacy_producer_loops(
     )
     monkeypatch.setattr(
         cli,
+        "run_operator_reminder_reconcile_loop",
+        lambda settings: calls.append(("operator-reminder-reconcile", settings.db_path))
+        or stop("operator-reminder-reconcile"),
+    )
+    monkeypatch.setattr(
+        cli,
         "run_agent_cron_scheduler_loop",
         lambda settings, runtime_skill_snapshot, *, wake_event, dispatcher_wake_event: calls.append(
             (
@@ -7265,6 +7272,8 @@ def test_run_service_starts_cron_dispatcher_without_legacy_producer_loops(
         ("database-backup", tmp_path / "worker.sqlite3"),
         ("start", "ceo-agent-service-runtime-attempt-reclaim", True),
         ("runtime-attempt-reclaim", tmp_path / "worker.sqlite3"),
+        ("start", "ceo-agent-service-operator-reminder-reconcile", True),
+        ("operator-reminder-reconcile", tmp_path / "worker.sqlite3"),
         ("start", "ceo-agent-service-agent-cron-scheduler", True),
         (
             "agent-cron-scheduler",
@@ -7286,11 +7295,12 @@ def test_run_service_starts_cron_dispatcher_without_legacy_producer_loops(
         ("service-heartbeat", "stop service-heartbeat"),
         ("database-backup", "stop database-backup"),
         ("runtime-attempt-reclaim", "stop runtime-attempt-reclaim"),
+        ("operator-reminder-reconcile", "stop operator-reminder-reconcile"),
         ("agent-cron-scheduler", "stop agent-cron-scheduler"),
         ("agent-cron-dispatcher", "stop agent-cron-dispatcher"),
         ("meeting-delivery", "stop meeting-delivery"),
     ]
-    assert exits == [1, 1, 1, 1, 1, 1]
+    assert exits == [1, 1, 1, 1, 1, 1, 1]
 
 
 def test_service_component_failure_persists_scheduler_error_health(

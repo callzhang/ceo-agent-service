@@ -63,7 +63,8 @@ def native_consumer_stream_for_command(stdout: str, command: list[str]) -> str:
     if purpose is None:
         return stdout
     model = consumer_wire_model(purpose)
-    validator = Draft202012Validator(native_output_schema("consumer", purpose=purpose))
+    native_schema = native_output_schema("consumer", purpose=purpose)
+    validator = Draft202012Validator(native_schema)
     schema = model.model_json_schema()
     encoded_lines = []
     for line in stdout.splitlines():
@@ -80,10 +81,13 @@ def native_consumer_stream_for_command(stdout: str, command: list[str]) -> str:
                                   if part["properties"]["action"]["const"] == value["action"])
                     encoded = {key: _encode(val, root["properties"][key], schema["$defs"])
                                for key, val in value.items()
-                               if key not in CONSUMER_DECISION_FIELDS}
+                               if key in native_schema["properties"]}
+                    decision_fields = next(
+                        part["properties"] for part in native_schema["properties"]["decision"]["anyOf"]
+                        if part["properties"]["action"]["enum"] == [value["action"]])
                     encoded["decision"] = {
                         **{key: _encode(value[key], root["properties"][key], schema["$defs"])
-                           for key in CONSUMER_DECISION_FIELDS[3:]},
+                           for key in decision_fields if key not in CONSUMER_DECISION_FIELDS[:3]},
                         "action": value["action"],
                         "target": _encode(value["target"], branch["properties"]["target"],
                                           schema["$defs"]),

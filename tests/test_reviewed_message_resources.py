@@ -1,4 +1,5 @@
 import copy
+import json
 from dataclasses import replace
 
 import pytest
@@ -114,8 +115,11 @@ def test_signed_url_outside_native_resource_remains_internal_source_evidence(tmp
 def test_unknown_resource_fields_are_not_silently_dropped(tmp_path):
     context = resource_context(tmp_path)
     context.trigger_raw_payload["quotedMessage"]["resources"][0]["unknown"] = "new fact"
-    with pytest.raises(ValueError):
-        capture_candidate_sources(candidate(), context, Reader())
+    prepared = capture_candidate_sources(candidate(), context, Reader())
+    assert "new fact" in json.dumps([binding.value for binding in prepared.source_bindings])
+    raw = copy.deepcopy(context.trigger_raw_payload)
+    raw["quotedMessage"]["resources"][0]["unknown"] = "changed fact"
+    assert changed_candidate_sources(prepared, replace(context, trigger_raw_payload=raw), Reader())
 
 
 @pytest.mark.parametrize("field,value", [("openConversationId", "other"), ("openMessageId", "")])

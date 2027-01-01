@@ -25,7 +25,7 @@ def _public_business_fixture(store, prefix):
     """Exact synthetic call sequence run against deployed 83c1d7f0 in root's dry run."""
     from app.task_business_resolution import BusinessResolutionService
     from app.project_context_service import ProjectContextService
-    from app.wechat.memory import ExtractedMemoryCandidate
+    from types import SimpleNamespace
 
     service = BusinessResolutionService(store)
     anchor = service.register_anchor(
@@ -86,7 +86,9 @@ def _public_business_fixture(store, prefix):
             task_id=task2, anchor_id=anchor, status="proposed", active=True,
             evidence_signal_id=signal, reason="Synthetic local-copy anchor", _db=db)
     statement = "Synthetic local-copy memory candidate " + prefix
-    proposed = ExtractedMemoryCandidate(
+    # The extractor is retired; the Store keeps its candidate rows, and this fixed
+    # call sequence pins the public ids they share with the other kinds.
+    proposed = SimpleNamespace(
         statement=statement, category="fact", confidence=0.9, sensitivity="normal",
         source_message_ids=["copy-only-message:" + prefix],
         source_conversation_ids=["copy-only-conversation:" + prefix],
@@ -97,17 +99,10 @@ def _public_business_fixture(store, prefix):
         import_run_id="copy-only-import:" + prefix,
         account_id="copy-only-account:" + prefix, candidate=proposed)
     assert wechat is not None
-    store.review_wechat_memory_candidate(wechat, "approve", reviewer="copy-proof",
-                                         final_statement=statement)
-    assert store.claim_wechat_memory_candidate_write(wechat)["outcome"] == "claimed"
-    store.finish_wechat_memory_candidate_write(
-        wechat, status="written", memory_id="copy-only-fake-memory-receipt:" + prefix)
-    row = store.get_wechat_memory_candidate(wechat)
-    assert row["memory_write_status"] == "written"
     return dict(anchor_id=anchor, project_id=project, task_id=task,
                 signal_id=signal, cluster_id=cluster, project_candidate_id=candidate,
                 attention_item_id=attention, attention_event_id=event,
-                wechat_candidate_id=wechat, fake_memory_receipt=row["memory_id"],
+                wechat_candidate_id=wechat,
                 related_task_id=task2, date_evidence_id=date,
                 relation_rowid=relation, anchor_link_id=link)
 
@@ -122,7 +117,6 @@ def test_current_public_business_fixture_matches_genuine_deployed_native_ids(tmp
         "anchor_id": 1, "project_id": 1, "task_id": 1, "signal_id": 1,
         "cluster_id": 1, "project_candidate_id": 1, "attention_item_id": 1,
         "attention_event_id": 1, "wechat_candidate_id": 1,
-        "fake_memory_receipt": "copy-only-fake-memory-receipt:native-actions-dry",
         "related_task_id": 2, "date_evidence_id": 1,
         "relation_rowid": 1, "anchor_link_id": 2,
     }

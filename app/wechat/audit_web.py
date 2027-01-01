@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Callable, Literal
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, model_validator
 
 from app.wechat.models import WechatReplyScope

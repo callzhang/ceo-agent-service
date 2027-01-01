@@ -35,7 +35,7 @@ Meeting 的业务结果由 `task_results` 中的 `(task_id, result_kind)` 唯一
 
 Attempt HTML／JSON详情只接受当前公开Attempt ID；不再把Actions物理ID转换成公开ID或重定向。History链接沿用公开身份。旧service-bugfix候选的生产／查询入口及DTO已退休，其唯一历史记录保留在原存储中，不形成当前待执行任务。同步outbox与跟进回执的应用读取只保留真实运行调用；单元测试使用测试目录内的当前投影窄查询，不在应用中保留测试专用DAO。 Run 按原生 ID 读取；memory 写入事件保留现行写入与重建，测试按当前投影读取。同步和任务投递的测试造数放在测试支持层，不保留测试专用应用写入口。
 
-当前发布选择器只处理当前 Store／Email 声明、明确的单一上一版本（Store 2026-10-29.2／Email54）迁移和仅 Email 变化的迁移；不匹配的 schema 在任何写入前失败关闭。
+当前发布选择器只处理当前 Store／Email 声明、明确的单一上一版本（Store 2026-10-30.1／Email54）迁移和仅 Email 变化的迁移；不匹配的 schema 在任何写入前失败关闭。
 
 ### 历史业务读取归一（2026-10-25）
 
@@ -2602,11 +2602,11 @@ Store29.1/Email54 的分类不保存 legacy_processed_without_plan，当前 proc
 引用已持久化 ActionPlan；计划的 legacy_serialization_pre_v16 零值槽位及虚拟列也已移除。
 NULL authorization snapshot 和历史 category 仍是原有事实，计划 ID、正文来源及回执不改变。
 已完成的 Store28.5→29.1 发布曾核实零值/NULL、固定 channel 及重复输入身份，
-其转换器已退休；当前发布入口只支持 Store29.2→30.1。历史转换不另存旧正文。
+其转换器已退休；当前发布入口只支持 Store 2026-10-30.1→2026-12-16.1。历史转换不另存旧正文。
 
 ### 直接邮件 Action 的字段归属
 
-直接邮件 Action 以 Plan ID 和 operation 定位不可变 Plan；classification、account 和对应 operation 参数从该 Plan 投影，Action 本身只保存执行状态等自身事实。账号变更和分类计划切换的 processing 阻挡经相同 Plan 关联检查。Store29.2 到 Store30.1 发布对全部源值及类型作精确核对，逆迁按同一 Plan 还原；其他 Action、回执和 Attempt payload 保留。
+直接邮件 Action 以 Plan ID 和 operation 定位不可变 Plan；classification、account 和对应 operation 参数从该 Plan 投影，Action 本身只保存执行状态等自身事实。账号变更和分类计划切换的 processing 阻挡经相同 Plan 关联检查。已完成的 Store29.2 到 Store30.1 发布曾逐行核对全部源值及类型，其转换器已退休。
 
 钉钉文件交付复用已审核候选和 SystemExecutor 动作账本：Consumer 提出当前任务文件名、SHA-256 和唯一收件目标，Audit 只读审核文件与受众；System 复制并核对文件摘要后用原生 DWS `send_file` 发送。原生发送任务先持久化，再查询到成功及消息/会话 ID 才算交付。上传超时不自动重发，恢复只核对已保存的原发送任务；缺少发送身份时保留未确认事实。文件交付不增加公开链接，不更改文件内容或账户信息；正文消息仍使用原有署名与反馈处理。
 

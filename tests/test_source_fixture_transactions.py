@@ -4,11 +4,11 @@ import sqlite3
 
 import pytest
 
-from tests.support.store29_2_source import source_database
+from tests.support.store30_1_source import source_database
 from tests.test_action_entity_schema_release import _source_database
 
 
-@pytest.mark.parametrize('build', [source_database, _source_database], ids=['store29', 'action-source'])
+@pytest.mark.parametrize('build', [source_database, _source_database], ids=['store30', 'action-source'])
 def test_failed_source_schema_build_leaves_no_partial_catalog(tmp_path, monkeypatch, build):
     original = sqlite3.connect
     path = tmp_path / 'failed-source.sqlite3'
