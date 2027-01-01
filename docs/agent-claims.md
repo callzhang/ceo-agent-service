@@ -70,6 +70,8 @@ reverts committed work they did not author.
 
 ## Current claims
 
+| claude-ci-red-20261231 | `tests/` files failing in Quality CI on main (stale expectations); `app/email_action_owner_release.py`, its fixture, tool and tests (retire the superseded 29.2 to 30.1 release); `app/store_schema_release.py` dispatch entry; `docs/action-entity-current-target.sql`, `docs/task-run-entity-assembly-target.sql`, `docs/action-entity-field-map.json`; seed count lines in `docs/runtime-mechanism.md` and `docs/operations-reference.md`; `ci/shared-skills/ceo-message-triage/SKILL.md` generic wording and its manifest digest | Make Quality CI green again | 2026-12-31 |
+
 
 
 
