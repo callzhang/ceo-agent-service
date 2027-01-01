@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from urllib.parse import parse_qs, unquote, urlparse, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
+from app.calendar_followup import followup_text
 from app.agent_context import (
     AgentContextMessage,
     AgentTaskContext,
@@ -1035,7 +1036,7 @@ class DingTalkAutoReplyWorker:
         while True:
             page = self.dws.list_calendar_events_page(
                 start=now.isoformat(timespec="seconds"),
-                end=(now + timedelta(days=7)).isoformat(timespec="seconds"),
+                end=(now + timedelta(days=14)).isoformat(timespec="seconds"),
                 cursor=cursor,
             )
             for event in page["events"]:
@@ -1057,15 +1058,30 @@ class DingTalkAutoReplyWorker:
                 raise ValueError("incomplete calendar listing: missing or repeated cursor")
             cursors.add(cursor)
 
+        if not invitations:
+            active, messages = set(), []
+        else:
+            active, messages = self.store.calendar_invitation_history()
         queued = 0
         for event in invitations.values():
             # Stable instance identity, independent of scan time and Cron run.
             key = f"calendar:{event.event_id}"
+            series = event.series_master_id
+            if series and any(k.startswith(f"calendar:{series}_") for k in active):
+                continue
+            start = self._parse_calendar_time(event.start_time)
+            if start is not None and start.tzinfo is None:
+                start = start.replace(tzinfo=now.tzinfo)
+            followup = followup_text(key, series, messages, now, start)
+            if followup is None:
+                continue
             text = (
                 f"[日程] {event.title}\n{event.start_time} — {event.end_time}\n"
                 f"组织者：{event.organizer}\n{event.description}\n"
                 "请核对已有沟通，按当前日程作出参会决定，避免重复追问或回复。"
             ).strip()
+            if followup:
+                text += "\n" + followup
             trigger = DingTalkMessage(
                 open_conversation_id=key, open_message_id=key,
                 conversation_title=event.title, single_chat=False,
@@ -1083,6 +1099,7 @@ class DingTalkAutoReplyWorker:
             )
             if (self.store.enqueue_reply_task(**fields)
                     or self.store.requeue_terminal_reply_task_for_revised_trigger(**fields)):
+                active.add(key)
                 queued += 1
                 if max_tasks is not None and queued >= max_tasks:
                     break

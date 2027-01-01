@@ -17758,3 +17758,40 @@ def test_producer_resumes_unscanned_conversations_without_another_message(
     assert {t.trigger_message_id for t in worker.store.list_reply_tasks(limit=10)} == {
         "msg-first", "msg-second"
     }
+
+
+def test_direct_calendar_scan_series_and_clarification_followup(tmp_path, monkeypatch):
+    from app.calendar_followup import Clarification
+
+    dws = FakeDws([], {})
+    worker = make_worker(tmp_path, dws, FakeCodex([]), monkeypatch)
+    now = worker._now()
+    event = DwsCalendarEvent(
+        event_id="series_1", series_master_id="series", title="Design", organizer="Morgan",
+        start_time=(now + timedelta(days=11)).isoformat(),
+        end_time=(now + timedelta(days=11, hours=1)).isoformat(),
+        status="confirmed", self_response_status="needsAction",
+    )
+    second = event.model_copy(update={"event_id": "series_2"})
+
+    def page(*, start, end, cursor):
+        assert datetime.fromisoformat(end) - datetime.fromisoformat(start) == timedelta(days=14)
+        return dict(events=[event, second], has_more=False)
+
+    monkeypatch.setattr(dws, "list_calendar_events_page", page, raising=False)
+    assert worker.produce_calendar_invites() == 1
+    assert worker.produce_calendar_invites() == 0
+    task = worker.store.claim_reply_tasks(1, now="2099-01-01 00:00:00")[0]
+    worker.store.complete_reply_task(task.id, expected_execution_generation=task.execution_generation)
+    question = Clarification("calendar:series_1", 17, now - timedelta(hours=2), "Which design?", False)
+    history = worker.store.calendar_invitation_history
+    monkeypatch.setattr(worker.store, "calendar_invitation_history", lambda: (history()[0], [question]))
+    assert worker.produce_calendar_invites() == 1
+    current = worker.store.claim_reply_tasks(1, now="2099-01-01 00:00:00")[0]
+    assert current.id == task.id and current.execution_generation != task.execution_generation
+    assert "Which design?" in current.trigger_text
+    worker.store.complete_reply_task(current.id, expected_execution_generation=current.execution_generation)
+    assert worker.produce_calendar_invites() == 1
+    following = worker.store.claim_reply_tasks(1, now="2099-01-01 00:00:00")[0]
+    assert following.id != task.id and "同系列已发询问" in following.trigger_text
+    assert worker.produce_calendar_invites() == 0

@@ -260,6 +260,7 @@ class DwsCalendarAttendee(BaseModel):
 
 
 class DwsCalendarEvent(BaseModel):
+    series_master_id: str = ""
     event_id: str = ""
     title: str = ""
     start_time: str = ""
@@ -5791,6 +5792,7 @@ class DwsClient:
         if not start_time or not end_time:
             return None
         return DwsCalendarEvent(
+            series_master_id=DwsClient._first_identifier(record, "seriesMasterId", "series_master_id"),
             event_id=event_id,
             title=DwsClient._first_string(
                 record,

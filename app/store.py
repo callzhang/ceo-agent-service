@@ -8712,6 +8712,12 @@ class AutoReplyStore(
             rows = db.execute(query, args).fetchall()
             return [self._reply_task_from_row(row) for row in rows]
 
+    def calendar_invitation_history(self):
+        from app.calendar_followup import calendar_history
+
+        with self._connect() as db:
+            return calendar_history(db)
+
     def get_reply_task_for_message(
         self, conversation_id: str, trigger_message_id: str, *,
         channel: str = "dingtalk",
