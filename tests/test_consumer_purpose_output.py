@@ -200,6 +200,10 @@ def test_dingtalk_operator_handoff_has_no_outbound_plan(action):
         'summary': 'Authentication needs the account holder.',
         'risk': 'high', 'confidence': 1.0, 'rule_coverage': 1.0,
         'information_completeness': 1.0,
+        'handoff_options': [{
+            'key': 'continue', 'label': 'Continue', 'instruction': 'Continue after the account holder acts.',
+            'consequence': 'The task proceeds to review.',
+        }],
     }
     wire = consumer_wire_model('general')
     result = wire.model_validate(request).to_result()
@@ -222,7 +226,7 @@ def test_handoff_contract_states_original_message_reference_format():
     assert 'message:<message_id>' in description
 
 
-def test_handoff_rejection_names_the_required_message_reference(tmp_path):
+def test_handoff_rejection_names_the_original_message(tmp_path):
     from test_agent_orchestrator import task_and_context
     from app.agent_result import ResultParseError
     from app.agent_wire_contracts import consumer_wire_model
@@ -231,12 +235,16 @@ def test_handoff_rejection_names_the_required_message_reference(tmp_path):
     store, task, context = task_and_context(tmp_path)
     result = consumer_wire_model('general').model_validate({
         'action': 'handoff_authentication', 'reason': 'Needs authentication.',
-        'target': {'conversation_id': task.conversation_id, 'message_id': task.trigger_message_id},
-        'payload': {}, 'evidence_refs': [task.trigger_message_id],
+        'target': {'conversation_id': task.conversation_id, 'message_id': 'another-message'},
+        'payload': {}, 'evidence_refs': [f'message:{task.trigger_message_id}'],
         'summary': 'handoff', 'risk': 'high', 'confidence': 1.0, 'rule_coverage': 1.0,
         'information_completeness': 1.0,
+        'handoff_options': [{
+            'key': 'continue', 'label': 'Continue', 'instruction': 'Continue after the account holder acts.',
+            'consequence': 'The task proceeds to review.',
+        }],
     }).to_result()
     with pytest.raises(ResultParseError) as error:
         _prepare_reviewable_candidate(result, store=store, task=task, context=context,
                                        proposal_revision=1, source_client=None)
-    assert f'message:{task.trigger_message_id}' in str(error.value)
+    assert task.trigger_message_id in str(error.value)

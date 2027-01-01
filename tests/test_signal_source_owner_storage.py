@@ -185,24 +185,25 @@ def test_signal_rows_are_immutable_and_source_lookup_uses_parent_indexes(current
     assert "USE TEMP B-TREE" not in plan
 
 
-def test_current_manifest_preserves_463_object_digest():
+def test_current_manifest_preserves_460_object_digest():
+    from app.business_task_kind_enum_release import source_objects
     from app.current_schema_manifest import current_objects
 
     objects = current_objects(email_ledger=True)
     encoded = json.dumps(objects, ensure_ascii=False, separators=(",", ":")).encode()
-    assert len(objects) == 463
-    # The exact predecessor differs only in Action and its three existing blockers.
-    from app.email_action_owner_release import source_objects
-
+    assert len(objects) == 460
+    # The exact predecessor differs only in the two kind enums and the retired
+    # wechat_import declarations.
     source = {(kind, name, owner): sql for kind, name, owner, sql in source_objects()}
     target = {(kind, name, owner): sql for kind, name, owner, sql in objects}
-    assert source.keys() == target.keys()
-    assert {key[1] for key in source if source[key] != target[key]} == {
-        "actions", "trg_configs_direct_account_delete", "trg_configs_direct_account_update",
-        "trg_emails_direct_action_blocks_plan_switch",
+    assert target.keys() <= source.keys()
+    assert {key[1] for key in source.keys() - target.keys()} == {
+        "idx_tasks_wechat_import_status", "trg_tasks_parameters_wechat_import_insert",
+        "trg_tasks_parameters_wechat_import_update",
     }
+    assert {key[1] for key in target if source[key] != target[key]} == {"business", "tasks"}
     assert hashlib.sha256(encoded).hexdigest() == (
-        "79902793a135114ccd140c3125d8d468177c3004245273a890d9e4c559e55fa6"
+        "1f383a40201bb8dd7c4e334ad69aa5f499e9d309e0d28eb7b7f0e8cd63f6728e"
     )
 
 

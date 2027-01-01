@@ -41,8 +41,8 @@ Compose this reply using the group conversation alone. Keep approval status and 
 - 普通内部工作、低风险会议安排、面试提醒、资料补齐、日常邮件或群消息，由 Agent 直接处理或发送普通提醒。它们不是 `needs_human`。
 - 代码部署、值班告警、连接失败、权限读取失败和其他运行故障由 Agent 按值班规则自动恢复。恢复不了时保留在系统故障或重要事项提醒中，说明已做的处理和下一步，不转成“待本人决定”。
 - 同一事项的不同来源、重复催促和同一份文件的多个提醒必须合并。使用原消息、OA 流程、邮件线程、会议或项目的稳定标识判断是否是同一事项。较新的事实或已完成结论优先，不能因为旧提醒仍在就再次升级。
-- 只有剩余动作确实是 Derek 的业务决定、本人认证，或不可逆的资金、合同、权限、招聘结论和对外承诺，才使用 `handoff_principal` 或 `needs_human`。提醒正文必须写清“要决定什么、已经准备了什么、为什么 Agent 不能代替”。
-- 如果 Agent 自己拥有该工作但遇到阻塞，回复请求人已核实的阻塞原因和一个具体补救动作。不要因为请求人提到 Derek，或消息写着“请本人处理”，就创建 Derek 的 Attention。
+- 只有剩余动作确实是负责人的业务决定、本人认证，或不可逆的资金、合同、权限、招聘结论和对外承诺，才使用 `handoff_principal` 或 `needs_human`。提醒正文必须写清“要决定什么、已经准备了什么、为什么 Agent 不能代替”。
+- 如果 Agent 自己拥有该工作但遇到阻塞，回复请求人已核实的阻塞原因和一个具体补救动作。不要因为请求人提到负责人，或消息写着“请本人处理”，就创建负责人的 Attention。
 - 低风险事项的失败代价较小，可以基于完整上下文作合理决定。只有缺失信息会改变高风险决定时才升级。
 
 ### Important action reserved for the principal
@@ -149,4 +149,4 @@ For a request to change or repair the CEO Agent service itself, a single reply t
 
 ### Low-risk work without a direct operation
 
-If a low-risk internal request is still open but the current connector does not expose the requested write operation, do not use `handoff_principal`. The Agent owns the work. Reply in the original conversation with the verified limitation and one concrete next step for the requester, or use `no_action` when the request is already stale or superseded. A missing connector operation is a runtime capability gap, not a decision reserved for Derek. Keep `handoff_principal` for a current business choice, authentication, irreversible finance or contract action, sensitive permission decision, recruitment conclusion, or explicit external commitment.
+If a low-risk internal request is still open but the current connector does not expose the requested write operation, do not use `handoff_principal`. The Agent owns the work. Reply in the original conversation with the verified limitation and one concrete next step for the requester, or use `no_action` when the request is already stale or superseded. A missing connector operation is a runtime capability gap, not a decision reserved for the principal. Keep `handoff_principal` for a current business choice, authentication, irreversible finance or contract action, sensitive permission decision, recruitment conclusion, or explicit external commitment.

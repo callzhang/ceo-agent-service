@@ -87,7 +87,8 @@ def _consumer_result_json_schema(schema: dict[str, object]) -> None:
                 },
                 "proposal": {"type": "null"},
                 "decision_options": {"type": "array", "maxItems": 0},
-                "handoff_options": {"type": "array", "maxItems": 0},
+                # An operator handoff is a no_action outcome that carries one to
+                # three handoff_options; the model validators bound them.
                 "requested_input": {"type": "null"},
                 "needs_human_reason": {"type": "null"},
                 "decision_basis": {"type": "null"},

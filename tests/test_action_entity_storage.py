@@ -1,3 +1,4 @@
+import json
 import sqlite3
 
 import pytest
@@ -221,3 +222,17 @@ def test_current_receipt_accepts_run_owner_and_rejects_predecessor_owner():
     assert db.execute("select execution_run_id from action_receipts where id=?", (receipt_id,)).fetchone()[0] is None
     with pytest.raises(ValueError, match="execution_id"):
         append_action_receipt(db, action["id"], values={"execution_id": None})
+
+
+def test_generic_action_rejects_retired_plan_fields_and_omits_keys():
+    db = entity_db()
+    action = create_action(db, values={"operation": "send", "status": "pending"})
+    retired = {"classification_id", "account_id", "parameters_json"}
+    stored = json.loads(db.execute("select json(action_data) from actions where id=?", (action["id"],)).fetchone()[0])
+    assert retired.isdisjoint(stored)
+    assert retired.isdisjoint(action)
+    for field in retired:
+        with pytest.raises(ValueError, match="unknown"):
+            create_action(db, values={field: "x"})
+        with pytest.raises(ValueError, match="unknown"):
+            claim_action(db, action["id"], expected={"status": "pending"}, changes={field: "x"})

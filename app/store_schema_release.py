@@ -87,12 +87,6 @@ def prepare_database_schema_release(root: Path, path: Path, *, recovery_source_p
             email_version = (db.execute(
                 "select max(version) from main.email_schema_migrations"
             ).fetchone()[0] if "email_schema_migrations" in tables else None)
-        from app.email_action_owner_release import (
-            SOURCE_STORE_VERSION as EMAIL_OWNER_SOURCE_STORE_VERSION,
-            prepare_email_action_owner_release,
-        )
-        if marker == (EMAIL_OWNER_SOURCE_STORE_VERSION,) and email_version == CURRENT_EMAIL_VERSION:
-            return prepare_email_action_owner_release(path)
         from app.business_task_kind_enum_release import (
             SOURCE_STORE_VERSION as KIND_ENUM_SOURCE_STORE_VERSION,
             prepare_business_task_kind_enum_release,

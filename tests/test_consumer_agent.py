@@ -3086,7 +3086,7 @@ def test_consumer_preserves_provider_rendered_historical_feedback_sources(
     source = json.dumps({"text": historical}) if serialized else historical
     context = replace(context, messages=(AgentContextMessage(
         message_id="historical-synthetic", sender="quoted_message" if quoted else "Synthetic", text=source, create_time="2026-10-04T00:00:00Z",
-    ),), trigger_raw_payload=json.dumps({"text": historical}))
+    ),), trigger_raw_payload={"text": historical})
     result = ConsumerAgentRunner(
         store=store, workspace=Path("/workspace"), executor=CapturingExecutor(_result_jsonl()),
     ).run(task, context, proposal_revision=0, parent_agent_run_id=None)

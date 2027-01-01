@@ -717,10 +717,6 @@
           "maxItems": 0,
           "type": "array"
         },
-        "handoff_options": {
-          "maxItems": 0,
-          "type": "array"
-        },
         "requested_input": {
           "type": "null"
         },

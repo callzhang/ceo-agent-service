@@ -552,6 +552,10 @@ def test_principal_handoff_needs_the_original_message_not_a_ref_spelling(tmp_pat
         'evidence_refs': [task.trigger_message_id],
         'risk': 'high', 'confidence': 1.0, 'rule_coverage': 1.0,
         'information_completeness': 1.0,
+        'handoff_options': [{
+            'key': 'continue', 'label': 'Continue', 'instruction': 'Continue after the account holder acts.',
+            'consequence': 'The task proceeds to review.',
+        }],
     }).to_result()
     prepared = _prepare_reviewable_candidate(handoff, store=store, task=task,
         context=context, proposal_revision=0, source_client=None)

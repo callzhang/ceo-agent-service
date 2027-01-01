@@ -76,8 +76,8 @@ def test_attention_severity_keeps_routine_work_agent_owned():
     assert "不是 `needs_human`" in section
     assert "值班规则自动恢复" in section
     assert "必须合并" in section
-    assert "只有剩余动作确实是 Derek 的业务决定" in section
-    assert "不要因为请求人提到 Derek" in section
+    assert "只有剩余动作确实是负责人的业务决定" in section
+    assert "不要因为请求人提到负责人" in section
 
 
 def test_principal_handoff_rule_starts_with_the_applicable_workflow():

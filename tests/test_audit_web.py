@@ -6332,8 +6332,7 @@ def test_failure_reason_uses_human_stage_label_without_double_punctuation(
     reason = audit_web_module._agent_failure_reason_text(attempt, [run])
 
     assert reason == (
-        "生成回复阶段：Agent 执行进程未成功完成，因此本轮没有得到可验证结果；"
-        "按普通失败流程重试或反馈。"
+        "生成回复阶段：Agent 执行进程未成功完成，因此本轮没有得到可验证结果。"
     )
     assert "consumer:" not in reason
 

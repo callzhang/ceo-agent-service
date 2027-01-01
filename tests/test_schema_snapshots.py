@@ -109,13 +109,6 @@ NO_SINGLE_MODEL: dict[str, str] = {
         "manual one-field output contract for ReleaseSummaryAgent; "
         "app.repository_release_notes._summary enforces the same 1..500 characters"
     ),
-    "wechat_memory_candidates.schema.json": (
-        "envelope around a list of app.wechat.memory_import.ExtractedMemoryCandidate"
-    ),
-    "wechat_memory_dedupe.schema.json": (
-        "envelope around a list of app.wechat.memory_import.DurableMemoryMatch"
-    ),
-
 }
 
 

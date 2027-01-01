@@ -1,7 +1,6 @@
 import pytest
 from pydantic import ValidationError
 
-from app.agent_contracts import ConsumerAgentResult
 from app.agent_wire_contracts import ConsumerAgentWireResult
 
 

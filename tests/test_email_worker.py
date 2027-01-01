@@ -5527,6 +5527,7 @@ def test_execution_resolves_selected_candidate_before_executing(
     effect = SimpleNamespace(
         account_id="account-1",
         entry_reference=selected.reference,
+        operations=(),
     )
     assert (
         operation.execute_effect(

@@ -175,7 +175,6 @@ class FakeMeetingRunner:
                         "answer_owner_names": ["A", "B"],
                     }
                 ],
-                "mention_names": ["A", "B"],
                 "target": {
                     "kind": "group",
                     "conversation_id": "cid-first",
@@ -194,7 +193,7 @@ class FakeMeetingRunner:
                         },
                     ],
                 },
-                "final_message": "会后对齐：@A @B 可接受的最大故障半径是多少？",
+                "final_message": "会后对齐：<@u-a> <@u-b> 可接受的最大故障半径是多少？",
                 "audit_summary": "发现上线范围分歧，尚未明确对齐。",
                 "confidence": 0.9,
             }
