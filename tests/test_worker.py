@@ -17848,3 +17848,14 @@ def test_calendar_revisits_changed_commitment_but_not_page_order(tmp_path, monke
     assert worker.produce_calendar_invites() == 0
     events.remove(booked)
     assert worker.produce_calendar_invites() == 1
+
+
+@pytest.mark.parametrize("kind", ["richText", "text", "reply"])
+def test_mixed_image_caption_is_not_a_notification(kind):
+    image = "[图片消息](mediaId=@example)"
+    ask = "@Alex Chen(明哥) 明天能确认吗？"
+    skip = DingTalkAutoReplyWorker._is_system_or_notification_message
+    for body in (image + ask, ask + image, image + image + ask):
+        assert not skip(message(body, message_type=kind))
+    assert skip(message(image, message_type="richText"))
+    assert skip(message(image + ask, message_type="system"))

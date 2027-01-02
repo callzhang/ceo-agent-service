@@ -241,7 +241,7 @@ DWS_TRANSIENT_ERROR_STATE_PREFIX = "dws_transient_error_count:"
 DWS_TRANSIENT_NOTIFY_THRESHOLD = 3
 T = TypeVar("T")
 CALENDAR_ACTION_SEND_STATUS = "calendar"
-TEXT_MESSAGE_TYPES = {"text", "reply"}
+TEXT_MESSAGE_TYPES = {"text", "reply", "richtext"}
 RENDERED_NON_TEXT_PREFIXES = (
     "[文件]",
     "[图片]",
@@ -5122,7 +5122,10 @@ class DingTalkAutoReplyWorker:
         if message_type and message_type not in TEXT_MESSAGE_TYPES:
             return True
         content = message.content.strip()
-        if message_type == "reply" and not content:
+        if message_type == "richtext":
+            # Classify the caption only. Keep the original message for media loading.
+            content = IMAGE_MESSAGE_MEDIA_ID_PATTERN.sub(" ", content).strip()
+        if message_type in {"reply", "richtext"} and not content:
             return True
         if DINGTALK_APPROVAL_LINK_PATTERN.search(content):
             return False
